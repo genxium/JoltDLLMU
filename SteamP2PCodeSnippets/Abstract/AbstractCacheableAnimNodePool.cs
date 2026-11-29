@@ -50,6 +50,46 @@ public abstract class AbstractCacheableAnimNodePool<T, S, C, G, A> where A : Abs
         }
     }
 
+    /// <summary>
+    /// Retires EVERY active node: parks it at the effectively-infinitely-far spot and puts it back into the cache.
+    ///
+    /// <see cref="HideInactiveAnimNodes"/> can never do this for an optional overlay whose updates are switched off,
+    /// because a node only counts as "inactive" when it was NOT used in the last render frame -- a node that stops being
+    /// updated entirely is indistinguishable from a node that is still in use, so it keeps its last world position and
+    /// stays on screen forever. This is what left a stale debug capsule hanging in mid-air after "Collider Debug Draw"
+    /// was turned off.
+    /// </summary>
+    public virtual void HideAllAnimNodes() {
+        if (null == activeAnimNodes || 0 >= activeAnimNodes.Count) {
+            return;
+        }
+        if (null == transientActiveAnimNodeKeysToRemove) {
+            transientActiveAnimNodeKeysToRemove = new List<ulong>();
+        }
+        if (null == cachedAnimNodes) {
+            cachedAnimNodes = new Dictionary<G, LinkedList<A>>();
+        }
+
+        transientActiveAnimNodeKeysToRemove.Clear();
+        transientActiveAnimNodeKeysToRemove.AddRange(activeAnimNodes.Keys);
+        foreach (var ud in transientActiveAnimNodeKeysToRemove) {
+            A g;
+            if (!activeAnimNodes.TryGetValue(ud, out g) || null == g) {
+                continue;
+            }
+            activeAnimNodes.Remove(ud);
+            G cacheGroupId = g.GetCacheGroupId();
+            positionHolder.Set(effectivelyInfinitelyFar, effectivelyInfinitelyFar, g.gameObject.transform.position.z);
+            g.gameObject.transform.position = positionHolder;
+            g.hideSelfCleanUp();
+            if (!cachedAnimNodes.ContainsKey(cacheGroupId)) {
+                cachedAnimNodes[cacheGroupId] = new LinkedList<A>();
+            }
+            cachedAnimNodes[cacheGroupId].AddLast(g);
+        }
+        transientActiveAnimNodeKeysToRemove.Clear();
+    }
+
     public void ResetUponBattlePreparation(int rdfId, int specifiedLayer = -1) {
         if (null == cachedAnimNodes) {
             cachedAnimNodes = new Dictionary<G, LinkedList<A>>();

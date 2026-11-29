@@ -686,6 +686,7 @@ enum BulletType {
     MagicalFireball = 4;
     GroundWave = 5;
     TerrainMelee = 6;
+    Summon = 7;
 }
 
 enum MultiHitType {
@@ -830,6 +831,9 @@ message BulletConfig {
     optional float collider_density = 79;
     optional float gravity_factor = 80; 
     optional PbQuat init_q = 81;
+
+    optional float air_linear_damping = 82;
+    repeated CharacterSpawnerConfig summon_seq = 83;
 
     BuffConfig buff_config = 1031;
 
@@ -1306,8 +1310,7 @@ message BulletImmuneRecord {
 
 enum InventorySlotStockType {
     NoneIv = 0;
-    DummyIv = 1; // For "slot D", just skip everything for this type
-    PocketIv = 2; // For "slot D", reserved for pickables
+    reserved 1, 2; // "DummyIv"(1) and "PocketIv"(2) were removed; an empty slot is "NoneIv" and keeps occupying its FIXED index for the whole battle
     TimedIv = 3; // Reusable after cooldown
     QuotaIv = 4;
     TimedMagazineIv = 5; // Has certain quotas before required to cooldown
@@ -1345,6 +1348,8 @@ message PlayerSettings {
     uint64 btn_d_binding = 6;
     uint64 btn_e_binding = 7;
     uint64 btn_f_binding = 8;
+
+    Language language = 9;
 }
 
 message PlayerRegionProgress {
@@ -1388,6 +1393,12 @@ enum PlayerStoryModeSelectView {
 enum FinishedLvOption {
     BOSS_ONLY = 0;
     STORY_AND_BOSS = 1;
+}
+
+enum Language {
+    EN_US = 0; // The default English used by 
+    ZH_CN = 1; // Simplified Chinese
+    ZH_HANT = 2; // Traditional Chinese
 }
 
 message PlayerStoryProgress {
@@ -1497,6 +1508,7 @@ message CharacterSpawnerConfig {
     int32 cutoff_rdf_id = 1;
     repeated uint32 species_id_list = 2; // the k-th subcycle tick corresponds to species_id_list[k]   
     repeated uint64 init_op_list = 3;    
+    repeated PbVec2 init_offset_list = 4;    
 }
 
 message PickableSpawnerConfig {

@@ -7,12 +7,14 @@
 #include <set>
 #include <utility>
 #include <unordered_set>
+#include <unordered_map>
 
 using namespace jtshared;
 
 extern JOLTC_EXPORT const PrimitiveConsts* globalPrimitiveConsts;
 extern JOLTC_EXPORT const ConfigConsts* globalConfigConsts;
 extern JOLTC_EXPORT std::unordered_set<uint32_t> waivingConstraintHelperTpts;
+extern JOLTC_EXPORT std::unordered_map<int32_t, int> inputPatternToSlotIndex; // input pattern id -> "CharacterDownsync.inventory_slots" index
 
 const std::unordered_set<CharacterState> onWallSet = {
     OnWallIdle1, 

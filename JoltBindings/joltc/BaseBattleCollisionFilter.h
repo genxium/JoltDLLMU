@@ -743,6 +743,42 @@ public:
         }
         return encodedPatternId;
     }
+
+    inline void DampLinearly(float& ioXVal, float& ioYVal, const float damping, const float dt) {
+        // [REMINDER] This is how "MotionProperties::mLinearDamping" works in JoltPhysics.
+        float multiplier = max(0.0f, 1.0f - damping * dt);
+        ioXVal *= multiplier;
+        ioYVal *= multiplier;
+    }
+
+    inline bool isAirLinearDampingApplicable(const BulletConfig* blConfig) const {
+        return nullptr != blConfig
+            && Melee != blConfig->b_type()
+            && TerrainMelee != blConfig->b_type()
+            && Summon != blConfig->b_type()
+            && blConfig->has_air_linear_damping()
+            && 0 < blConfig->air_linear_damping();
+    }
+
+    virtual void FindTrapConfig(const uint32_t trapSpeciesId, const uint32_t trapId, const std::unordered_map<uint32_t, const TrapConfigFromTiled*> inTrapConfigFromTileDict, const TrapConfig*& outTpConfig, const TrapConfigFromTiled*& outTpConfigFromTiled, const google::protobuf::Map<uint32_t, TrapConfig>& trapConfigs) const = 0;
+
+    virtual void FindBulletConfig(const uint32_t skillId, const uint32_t skillHit, const Skill*& outSkill, const BulletConfig*& outBulletConfig, const google::protobuf::Map<uint32_t, Skill>& skillConfigs) const = 0;
+
+    inline bool isInBlockStun(const CharacterDownsync& currChd) const {
+        return (Def1 == currChd.ch_state() && 0 < currChd.frames_to_recover());
+    }
+
+    inline bool isStaticCrouching(const CharacterState chState) const {
+        return (CrouchIdle1 == chState || CrouchAtk1 == chState);
+    }
+
+    inline bool isCrouching(const CharacterState chState, const CharacterConfig* cc) const {
+        return (CrouchIdle1 == chState || CrouchAtk1 == chState || (Sliding == chState && cc->crouching_enabled()));
+    }
+
+    inline bool isEffInAir(const CharacterDownsync& chd, bool notDashing) const {
+        return (inAirSet.count(chd.ch_state()) && notDashing);
+    }
 }; 
 
 #endif

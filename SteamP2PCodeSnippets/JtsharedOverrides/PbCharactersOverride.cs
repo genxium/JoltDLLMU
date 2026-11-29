@@ -48,6 +48,39 @@ namespace JoltCSharp {
             BLADEGIRL.JumpingSfxName = "Jump1";
             BLADEGIRL.LandingSfxName = "Landing1";
 
+            // [BladeGirl] Super attack gauge. The spend side lives on "PbSkillsOverride.BladeGirlGroundSlash4"
+            // ("SuperAtkGaugeDelta == 1", "BoundChState == CharacterState.Atk4"), this is only the capacity/charging side.
+            /*
+            - "GaugedMagazineIv" is the stock type that actually OWNS a gauge bar (see "InventorySlotBadge.toggleGaugeModeOn"); "QuotaIv" would be identical inside
+              "BaseBattle::elapse1RdfForIvSlot" (both fall into the "default" branch, i.e. no auto-replenish), but it is also the type the HUD refuses to draw a gauge for.
+            - "GaugeRequired" is how much accumulated gauge converts into +1 quota, "Quota" is the CAP -- see the "transientOffenderUdToSuperAtkGaugeInc" loop in
+              "BaseBattle::CalcSingleStep"; once the cap is reached the leftover "gauge_charged" is dropped, so the bar always restarts empty after a full refill.
+            - The gauge is fed by "GaugeIncWhenExhausted" (already 80 below) and by hits, the same way as "BOUNTYHUNTER"/"RED_RIDINGHOOD".
+            - "FramesToRecover" is only consumed by "TimedMagazineIv"/"TimedIv", hence 0 here.
+            - "BadgeName" is the icon the HUD loads for the badge, i.e. Addressables "IvBadges/{BadgeName}" (see "InventorySlotBadge.updateData");
+              "fastSlash" is the 3-crossed-slash-trails icon of "Assets/Resources_moved/IvBadges/fastSlash.png".
+            */
+            BLADEGIRL.SuperAtkGauge = new InventorySlotConfig {
+                StockType = InventorySlotStockType.GaugedMagazineIv,
+                Quota = 2,
+                GaugeRequired = 100,
+                FramesToRecover = 0,
+                BadgeName = "fastSlash",
+            };
+
+            /*
+            [BladeGirl] Invoking the super attack -- "BtnC" ("PatternInventorySlotC") ON THE GROUND ONLY, both standing and walking.
+            - The key is "EncodePatternForInitSkill(patternId, currEffInAir, currCrouching, currOnWall, currDashing, currWalking, currInBlockStun, currAtked, currParalyzed)";
+              the leading "false" is what keeps her from using it in the air, the 5th flag is the only one that differs between the two entries, and every
+              other pose flag stays "false" because the base "BLADEGIRL" ground slashes are wired for exactly those two ground poses too.
+            - [WARNING] A crouching/dashing/air press therefore falls through to no init skill at all -- add further entries here if that changes.
+            - The quota is checked inside "BaseBattle::verifyAndApplySkill" through "SuperAtkGaugeDelta == 1" on "PbSkillsOverride.BladeGirlGroundSlash4",
+              hence pressing "BtnC" at 0 quota is rejected there instead of being filtered out here (the HUD still shows the uncharged badge).
+            */
+            var primitiveConstsUnderlying = PbPrimitivesOverride.Instance.getUnderlying();
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, false, false, false, false), PbSkillsOverride.BladeGirlGroundSlash4Id);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, true, false, false, false), PbSkillsOverride.BladeGirlGroundSlash4Id);
+
             var BOUNTYHUNTER = underlying[PbPrimitivesOverride.SPECIES_BOUNTYHUNTER];
             BOUNTYHUNTER.AccMagX = 0.13f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             BOUNTYHUNTER.AngYSpeed = 1.5f * PbPrimitivesOverride.StdYAxisAngularSpeedPerRdf * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
@@ -60,6 +93,17 @@ namespace JoltCSharp {
             RED_RIDINGHOOD.JumpingSfxName = "Jump1";
             RED_RIDINGHOOD.LandingSfxName = "Landing1";
             RED_RIDINGHOOD.LoopingChStates.Add((int)CharacterState.Sliding, 28);
+
+            /*
+            [RedRidinghood] Drop her "SuperAtkGauge" entirely (base config: "GaugedMagazineIv", quota 5, "GaugeRequired" 120).
+            - Nothing ever spent it: unlike "BladeGirlGroundSlash4"/"Wolverine1Summon1", no RRH skill carries "SuperAtkGaugeDelta == 1",
+              and the HUD never drew it either because its base "BadgeName" is empty (see "AbstractJoltMapController").
+            - Her ammo pressure lives in "Atk1Magazine" instead ("PbSkills.RedRidinghoodGroundPistol1..3" now carry "Atk1MagazineDelta == 1",
+              badge "Pistol", quota 15).
+            - Clearing the message makes "has_super_atk_gauge()" false, so "BaseBattle::FillInventoryFromConfig" no longer instantiates the
+              slot at all -- no per-rdf elapse, no kill-charge accumulation, no HUD branch.
+            */
+            RED_RIDINGHOOD.SuperAtkGauge = null;
 
             var BAT1 = underlying[PbPrimitivesOverride.SPECIES_BAT1];
             BAT1.VisionOffsetX = (10.0f);
@@ -75,6 +119,8 @@ namespace JoltCSharp {
             BLACKTHROWER1.InplacePromptYOffset = 42f;
 
             var BLACKSABER1 = underlying[PbPrimitivesOverride.SPECIES_BLACKSABER1];
+            BLACKSABER1.Speed = 0.55f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+            BLACKSABER1.JumpAccMagY = 4.8f * PbPrimitivesOverride.GRAVITY_Y_MAGNITUDE;
             BLACKSABER1.VisionOffsetX = (8.0f);
             BLACKSABER1.VisionOffsetY = (12.0f);
             BLACKSABER1.VisionHalfHeight = (24.0f);
@@ -106,6 +152,7 @@ namespace JoltCSharp {
             //WOLVERINE1.HasTurnAroundAnim = false;
             WOLVERINE1.AwakingFramesToRecover = 135;
             WOLVERINE1.AwakingFramesInvinsible = 135;
+            WOLVERINE1.LoopingChStates.Add((int)CharacterState.Atk4, -55);
             WOLVERINE1.InplacePromptYOffset = 48f;
             rectifyByPPU();
 

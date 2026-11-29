@@ -620,6 +620,9 @@ namespace JoltCSharp {
                 SpeciesId = SPECIES_WOLVERINE1,
                 SpeciesName = "Wolverine1",
                 Hp = 220,
+                Mp = 500,
+                MpRegenPerInterval = 100,
+                MpRegenInterval = 60,
                 LayDownFramesToRecover = 16,
                 GetUpInvinsibleFrames = 34,
                 GetUpFramesToRecover = 30,
@@ -652,6 +655,18 @@ namespace JoltCSharp {
                 Ifc = IfaceCat.Flesh,
                 LoopingChStates = {
                     {(int)CharacterState.Walking, 10},
+                },
+
+                /*
+                [WARNING]
+                - "QuotaIv" never auto-replenishes, see the "default" branch of "BaseBattle::elapse1RdfForIvSlot", hence "Wolverine1Summon1Id" is usable only once per battle.
+                - "GaugeRequired" MUST stay > 0, because "BaseBattle::CalcSingleStep" divides the accumulated "gauge_charged" by it when harvesting gauge from exhausting blows.
+                */
+                SuperAtkGauge = new InventorySlotConfig {
+                    StockType = InventorySlotStockType.QuotaIv,
+                    Quota = 1,
+                    GaugeRequired = 1000000,
+                    FramesToRecover = 0,
                 },
 
                 PseudoKinematicFactor = 1.0f,
@@ -1126,10 +1141,20 @@ namespace JoltCSharp {
             WOLVERINE1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), Wolverine1GroundSlash1Id);
             WOLVERINE1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), Wolverine1GroundSlash1Id);
             WOLVERINE1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), Wolverine1AirSlash1Id);
+
+            /*
+            "Wolverine1Summon1Id" is bound to the inventory-slot-C (i.e. "super atk") pattern, and gated by "SuperAtkGauge" rather than "MpDelta".
+
+            [WARNING] "primitiveConsts.PatternInventorySlotC" is the RUNTIME value loaded from "PrimitiveConsts.pb" (currently 1024) and NOT the proto default of 141, hence always use this property instead of a literal.
+            */
+            WOLVERINE1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternInventorySlotC, false, false, false, false, false, false, false, false), Wolverine1Summon1Id);
+            WOLVERINE1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternInventorySlotC, false, false, false, false, true, false, false, false), Wolverine1Summon1Id);
+            WOLVERINE1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternInventorySlotC, true, false, false, false, false, false, false, false), Wolverine1Summon1Id);
+            WOLVERINE1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternInventorySlotC, true, false, false, false, true, false, false, false), Wolverine1Summon1Id);
             underlying.Add(WOLVERINE1.SpeciesId, WOLVERINE1);
 
-            WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), Wolverine1GroundSlash1Id);
-            WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), Wolverine1GroundSlash1Id);
+            WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), Wolverine1GroundSlash1NoComboId);
+            WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), Wolverine1GroundSlash1NoComboId);
             WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), Wolverine1AirSlash1Id);
             underlying.Add(WOLVERINE1_TEST_WITH_VISION.SpeciesId, WOLVERINE1_TEST_WITH_VISION);
 

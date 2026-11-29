@@ -80,6 +80,12 @@ public abstract partial class AbstractSingleSelectGroup : MonoBehaviour {
     }
 
     protected virtual void initSelectedIndicesForCells() {
+        // [REMINDER] "cells" is assigned by "resetCells" from the owning panel's Start(), which can run after
+        // this group's own Start(). Bail out instead of throwing; "resetCells" assigns the indices as well.
+        if (null == cells) {
+            return;
+        }
+
         for (int idx = 0; idx < cells.Length; idx++) {
             var cell = cells[idx];
             cell.SetSelectedIdx(this, idx);

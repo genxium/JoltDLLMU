@@ -103,6 +103,12 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     public BGMSource bgmSource;
     public Camera gameplayCamera;
 
+    // [REMINDER] Lazily initialized from the first detected "gameplayCamera.orthographicSize" inside "cameraTrack",
+    // i.e. a scene that never touches it keeps its authored zoom. Anything that wants to zoom the gameplay camera
+    // (e.g. a story cutscene) can simply assign a new value; "cameraTrack" then lerps towards it every frame.
+    public float targetCamOrthosize = 0f;
+    protected bool camOrthosizeInitialized = false;
+
     [Header("Hit stun camera shake")]
     [SerializeField] protected float hitSelfStunShakeAmplitude = 0.0325f;
     [SerializeField] protected float hitSelfStunShakeFrequency = 13.0f;
@@ -491,6 +497,10 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                             colliderAttr.ProvidesStairsP = colliderOptions.providesStairsP;
                             colliderAttr.ProvidesStairsN = colliderOptions.providesStairsN;
                             colliderAttr.ProhibitsWallGrabbing = !colliderOptions.providesWallGrabbing;
+
+                            if (barrierPlaceholder.particleBlocking) {
+                                EnsureParticleBlockerCollider(child, shapeChild);
+                            }
                         }
                         if (null != serializedConvexPolygon) {
                             var barrierCollider = new SerializedBarrierCollider {
@@ -607,6 +617,68 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         result.SelfParsedRdf = startRdf;
 
         return result;
+    }
+
+    /// <summary>
+    /// Unity's ParticleSystem collision module only sees 3D (PhysX) colliders, while the authored
+    /// barriers are 2D. Instead of mutating the authored collider object, mirror each flagged
+    /// barrier into a dedicated 3D BoxCollider GameObject parented to the MapLayer group at the
+    /// same relative transform. Keeps gameplay parsing untouched and makes blockers easy to spot.
+    /// </summary>
+    protected const float PARTICLE_BLOCKER_DEPTH = 10f;
+    protected const string PARTICLE_BLOCKER_SUFFIX = "_ParticleBlocker";
+
+    protected static void EnsureParticleBlockerCollider(in Transform layerRoot, in Transform shapeChild) {
+        if (null == layerRoot || null == shapeChild) {
+            return;
+        }
+
+        var blockerName = shapeChild.name + PARTICLE_BLOCKER_SUFFIX;
+        if (null != layerRoot.Find(blockerName)) {
+            return; // already mirrored for this barrier
+        }
+
+        Vector3 blockerCenter;
+        Vector3 blockerSize;
+
+        var boxCollider2D = shapeChild.GetComponent<BoxCollider2D>();
+        if (null != boxCollider2D) {
+            blockerCenter = new Vector3(boxCollider2D.offset.x, boxCollider2D.offset.y, 0f);
+            blockerSize = new Vector3(boxCollider2D.size.x, boxCollider2D.size.y, PARTICLE_BLOCKER_DEPTH);
+        } else {
+            var polygonCollider2D = shapeChild.GetComponent<PolygonCollider2D>();
+            if (null == polygonCollider2D || polygonCollider2D.points.Length == 0) {
+                return;
+            }
+            var points = polygonCollider2D.points;
+            float minX = points[0].x, maxX = points[0].x, minY = points[0].y, maxY = points[0].y;
+            for (int i = 1; i < points.Length; ++i) {
+                var point = points[i];
+                if (point.x < minX) minX = point.x;
+                if (point.x > maxX) maxX = point.x;
+                if (point.y < minY) minY = point.y;
+                if (point.y > maxY) maxY = point.y;
+            }
+            blockerCenter = new Vector3(
+                0.5f * (minX + maxX) + polygonCollider2D.offset.x,
+                0.5f * (minY + maxY) + polygonCollider2D.offset.y,
+                0f);
+            blockerSize = new Vector3(maxX - minX, maxY - minY, PARTICLE_BLOCKER_DEPTH);
+        }
+
+        var blockerGo = new GameObject(blockerName);
+        blockerGo.layer = shapeChild.gameObject.layer;
+
+        var blockerTransform = blockerGo.transform;
+        blockerTransform.SetParent(layerRoot, false);
+        blockerTransform.localPosition = shapeChild.localPosition;
+        blockerTransform.localRotation = shapeChild.localRotation;
+        blockerTransform.localScale = shapeChild.localScale;
+
+        var blockerCollider = blockerGo.AddComponent<BoxCollider>();
+        blockerCollider.isTrigger = false;
+        blockerCollider.center = blockerCenter;
+        blockerCollider.size = blockerSize;
     }
 
     protected float camFovW, camFovH, camPaddingX, camPaddingY;
@@ -785,6 +857,35 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected float CAM_REGULAR_ACC_PER_SECOND = 6.5f;
     protected float CAM_FAST_ACC_PER_SECOND = 8.0f;
 
+    // [REMINDER] Expressed per second, and consumed the same way as "CAM_SPEED_BOUNDARY_CLAMPING" -- the lerping
+    // factor of a frame is "CAM_ORTHOSIZE_LERP_SPEED_PER_SECOND * Time.deltaTime".
+    protected const float CAM_ORTHOSIZE_LERP_SPEED_PER_SECOND = 0.1f;
+
+    /// <summary>
+    /// Keeps the gameplay camera's zoom chasing "targetCamOrthosize". The target is latched from the first
+    /// detected "gameplayCamera.orthographicSize", so a map that never assigns it keeps its authored zoom,
+    /// while assigning it (e.g. from a cutscene) zooms smoothly instead of snapping.
+    /// </summary>
+    protected virtual void syncGameplayCamOrthosize(in float dt) {
+        if (null == gameplayCamera) return;
+
+        float currOrthosize = gameplayCamera.orthographicSize;
+        if (!camOrthosizeInitialized) {
+            targetCamOrthosize = currOrthosize; // First detection
+            camOrthosizeInitialized = true;
+            return;
+        }
+
+        if (Mathf.Approximately(currOrthosize, targetCamOrthosize)) {
+            // Snap away the residual of the asymptotic lerp so that the two actually settle on one value,
+            // which keeps the derived values (e.g. "camFovW"/"camPaddingX") stable for the frame.
+            gameplayCamera.orthographicSize = targetCamOrthosize;
+            return;
+        }
+
+        gameplayCamera.orthographicSize = Mathf.Lerp(currOrthosize, targetCamOrthosize, CAM_ORTHOSIZE_LERP_SPEED_PER_SECOND * dt);
+    }
+
     protected virtual void shakeCameraIfApplicable(ref Vector3 posHolder) {
         if (!shouldShakeCamera) {
             return;
@@ -816,9 +917,15 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
     protected virtual void cameraTrack(RenderFrame rdf, RenderFrame prevRdf) {
         float dt = Time.deltaTime;
+        // [NOTE] Kept ahead of the "forceCameraTeleport"/"null == rdf" early returns on purpose: the zoom must
+        // keep settling even on the frames where the camera itself is pinned or the frame has been torn down.
+        syncGameplayCamOrthosize(dt);
         uint targetJoinIndex = selfJoinIndex; // TODO
         ulong playerUd = APP_CalcPlayerUserData(targetJoinIndex);
         int joinIndexArrIdx = (int)targetJoinIndex - 1;
+        // [NOTE] "Players" is empty whenever the battle has been torn down ("onBattleStopped" -> "PreemptRenderFrameBeforeMerge"),
+        // and LateUpdate keeps calling this every frame in that window, so index only after a bounds check.
+        if (null == rdf || 0 > joinIndexArrIdx || joinIndexArrIdx >= rdf.Players.Count) return;
         var playerChd = rdf.Players[joinIndexArrIdx];
         var chd = playerChd.Chd;
         var chConfig = characters[chd.SpeciesId];
@@ -963,7 +1070,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
                 if (null != chConfig.Atk1Magazine) {
                     var slotData = currCharacterDownsync.Atk1Magazine;
-                    if (null != slotData && InventorySlotStockType.NoneIv != slotData.StockType && InventorySlotStockType.DummyIv != slotData.StockType) {
+                    if (null != slotData && InventorySlotStockType.NoneIv != slotData.StockType) {
                         var ivSlotGui = iptmgr.btnB.GetComponent<InventorySlotBadge>();
                         ivSlotGui.updateData(slotData, chConfig.Atk1Magazine);
                         iptmgr.btnB.gameObject.SetActive(true);
@@ -982,6 +1089,32 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                     iptmgr.btnB.gameObject.SetActive(true);
                 }
 
+                /*
+                [BladeGirl] The super attack gauge owns "BtnC" -- that is the button bound to "pattern_inventory_slot_c", i.e. the one that
+                fires a character's super attack ("BladeGirlGroundSlash4" for BladeGirl, "Wolverine1Summon1" for Wolverine1), and "BtnC" is
+                the only badge in "VirtualJoystick.prefab" whose "Gauge"/"GaugeForeground"/"PositiveGaugeInterpolator" ring is wired.
+                Hence inventory slot 0 moved to "BtnD" below.
+
+                [WARNING] "BadgeName" must be non-empty, otherwise "InventorySlotBadge.updateData" would request the Addressables address
+                "IvBadges/" and fail -- "BOUNTYHUNTER" still carries a "SuperAtkGauge" config without one, so its gauge stays
+                hidden until it gets a badge icon. "GaugeRequired == 0" must be rejected too, it is the divisor of the ring fill.
+                ("RED_RIDINGHOOD" had the same dead config but it is cleared in "PbCharactersOverride", hence "superAtkGaugeData" is null.)
+                */
+                var superAtkGaugeConfig = ((null != chOverride && null != chOverride.SuperAtkGauge) ? chOverride.SuperAtkGauge : chConfig.SuperAtkGauge);
+                var superAtkGaugeData = currCharacterDownsync.SuperAtkGauge;
+                bool hasSuperAtkGauge = (null != superAtkGaugeConfig
+                    && null != superAtkGaugeData
+                    && InventorySlotStockType.NoneIv != superAtkGaugeData.StockType
+                    && !string.IsNullOrEmpty(superAtkGaugeConfig.BadgeName)
+                    && 0 < superAtkGaugeConfig.GaugeRequired);
+                if (hasSuperAtkGauge) {
+                    var superAtkGaugeGui = iptmgr.btnC.GetComponent<InventorySlotBadge>();
+                    superAtkGaugeGui.updateData(superAtkGaugeData, superAtkGaugeConfig);
+                    iptmgr.btnC.gameObject.SetActive(true);
+                } else {
+                    iptmgr.btnC.gameObject.SetActive(false);
+                }
+
                 int effSlotsCountLimit = (currCharacterDownsync.InventorySlots.Count < chConfig.InitInventorySlots.Count ? currCharacterDownsync.InventorySlots.Count : chConfig.InitInventorySlots.Count);
                 int effInventoryCount = 0;
 
@@ -991,17 +1124,21 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                     if (null != chOverride && null != chOverride.InitInventorySlots && i < chOverride.InitInventorySlots.Count) {
                         slotConfig = chOverride.InitInventorySlots[i];
                     }
-                    if (InventorySlotStockType.NoneIv == slotData.StockType) break;
-                    if (InventorySlotStockType.DummyIv == slotData.StockType) continue;
-                    var targetBtn = (0 == i ? iptmgr.btnC : iptmgr.btnD);
+                    if (InventorySlotStockType.NoneIv == slotData.StockType) continue; // [WARNING] An empty slot keeps its fixed index for the whole battle, hence "continue" instead of "break".
+                    // [WARNING] "BtnC" belongs to the super attack gauge now, hence slot 0 starts at "BtnD". "BtnF" is NOT assigned in
+                    // "VirtualJoystick.prefab" yet, so a second inventory slot is simply not rendered until it is.
+                    var targetBtn = (0 == i ? iptmgr.btnD : iptmgr.btnF);
+                    if (null == targetBtn) continue;
                     targetBtn.gameObject.SetActive(true);
                     var ivSlotGui = targetBtn.GetComponent<InventorySlotBadge>();
                     ivSlotGui.updateData(slotData, slotConfig);
+                    ++effInventoryCount;
                 }
 
+                // Only the inventory-slot widgets are cleared here; "BtnC" is owned by the super attack gauge branch above.
                 if (0 >= effInventoryCount) {
-                    iptmgr.btnC.gameObject.SetActive(false);
-                    iptmgr.btnD.gameObject.SetActive(false);
+                    if (null != iptmgr.btnD) iptmgr.btnD.gameObject.SetActive(false);
+                    if (null != iptmgr.btnF) iptmgr.btnF.gameObject.SetActive(false);
                 }
 
                 if (allowSelfEmittingLight && null != keyChLightSource2DPrefab) {
@@ -1303,6 +1440,13 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 lazyInitDebugColliderAnimPool(rdfId);
                 debugColliderAnimPool.HideInactiveAnimNodes(rdfId);
             }
+        } else if (null != debugColliderAnimPool) {
+            // [WARNING] The overlay was switched OFF. Retire whatever it left on screen: the per-entity update blocks above
+            // are all guarded by "debugDrawingEnabled", so from now on these nodes are never updated again and
+            // "HideInactiveAnimNodes" would never see them as unused -- they used to stay frozen in mid-air (e.g. a capsule
+            // left at the player's last airborne position) until the map was rebuilt. Idempotent: the second call finds
+            // "activeAnimNodes" empty and returns immediately.
+            debugColliderAnimPool.HideAllAnimNodes();
         }
     }
 #nullable enable
