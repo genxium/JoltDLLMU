@@ -34,6 +34,40 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected const int frozenGracePeriodRdfCountMax = (int)(1.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS);
     protected const int frozenGracePeriodRdfCountMin = (int)(0.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS);
 
+    /*
+    [RESYNC] "timer-gap brake" for a non-owner peer whose battle clock has run ahead of the host's.
+
+    Scenario: a peer is the lobby owner, its process stalls (e.g. Wi-Fi switch) and then Unity's fixed-timestep
+    catch-up loop steps a burst of rdf, so its "csharpTimerRdfId" (and thus the on-screen countdown) ends up e.g.
+    180 rdf == 3s ahead of the host's. The lobby owner migrates to the other player, so the ahead peer is no longer
+    the frame authority. From then on the existing "ifd lag" brake is useless: it is keyed on a 300ms tolerance,
+    it is time-boxed by "frozenRdfCountLimit" + "startFrozenGracePeriod" (450... 90 rdf max), and it is symmetric,
+    hence it produces a mutual-freeze "avalanche" that preserves the offset instead of closing it.
+
+    This brake instead uses a 2s deadband (release at "freezeRdfLagThresHold", i.e. the same 300ms tolerance the
+    fast path uses) and NEVER enters a frozen grace period while engaged, so the ahead peer really stays put for
+    the ~3s the host needs to catch up. It only ever applies to a non-owner: the lobby owner is the frame
+    authority and must keep making progress (its own force-confirm machinery already unbrakes it).
+    */
+    protected const int RESYNC_ENGAGE_RDF = 2 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+    protected const int RESYNC_BRAKE_MAX_RDF = 20 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // [WARNING] Safety valve, a stuck resync must never freeze the match forever
+    protected const int RESYNC_RETRANSMIT_INTERVAL_RDF = 8;
+    protected const int RESYNC_RETRANSMIT_MIN_FROZEN_RDF = 8; // Only repair holes from the legacy freeze path after ~133ms of being stuck
+    protected const int RESYNC_RETRANSMIT_WINDOW_IFD = 320; // ~21s of battle (1 ifd == 4 rdf), i.e. wider than RESYNC_BRAKE_MAX_RDF
+    protected const int RESYNC_RETRANSMIT_BATCH_IFD = 320;
+    protected const int RESYNC_WAIT_LOG_INTERVAL_RDF = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // ~1s between "[RESYNC-WAIT]" heartbeat lines
+    protected bool resyncTimerGapBrake = false;
+    protected int resyncBrakeRdfCnt = 0;
+    protected int resyncLastRetransmitRdfId = -1;
+    // Diagnostics only, for the "[RESYNC-WAIT]" heartbeat and the engage/release lines
+    protected bool resyncLogEnabled = true;
+    protected int resyncWaitLogRdfCnt = 0;
+    protected int resyncRetransmitSentCnt = 0;
+    protected int resyncRetransmitEmptyCnt = 0;
+    protected int resyncRetransmitLastBytes = 0;
+    protected int resyncRetransmitLastStIfdId = -1;
+    protected int resyncRetransmitLastEdIfdId = -1;
+
     protected int frozenGracePeriodRdfCount = frozenGracePeriodRdfCountMax;
 
     protected const int acIfdLagThresHold = (PbPrimitivesOverride.FRONTEND_WS_RECV_BYTE_LENGTH / 5);
@@ -429,6 +463,79 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
     }
 
+    /**
+    [RESYNC] Replays our own already-produced input frames over a fixed window ending at "toGenIfdId", so that a
+    peer which fell behind can re-confirm the hole that keeps its own "ifdFrontShouldFreeze" engaged. This is the
+    "twin" of the timer-gap brake: braking without this would stall BOTH peers, because a braked peer emits nothing
+    and the other peer's "udpLcacIfdId" would then never advance (the "lag-induced-freezing avalanche").
+
+    [WARNING] The window deliberately does NOT start at "newUdpLcacIfdId + 1": on the peer that used to be the
+    lobby owner, "udpLcacIfdId" gets dragged forward to "lcacIfdId" by its own force-confirm DaRegular handling
+    (see "if (lcacIfdId > udpLcacIfdId) udpLcacIfdId = lcacIfdId;" in the C++ counterpart), i.e. it sits at our
+    front at the moment of the host migration and knows nothing about the older frames the new host still lacks.
+    A fixed-width window is therefore the only reliable lower bound available from C#, and the receiver simply skips
+    the ifd ids it already has ("if (ifdId <= lcacIfdId) continue;").
+
+    "FRONTEND_ProduceUpsyncSnapshotRequest" is callable with an arbitrary range -- the regular send path only ever
+    asks for "[lastSentIfdId + 1, toGenIfdId + 1)", which by construction can never repair an already-sent-and-lost
+    hole. The resulting "WsReq(UA_CMD)" travels on the UPSYNC channel, which (unlike the DOWNSYNC channel) is neither
+    owner-gated on send nor filtered by sender identity on receive, and it carries only "cmd_list" (never a
+    "ref_rdf"), so it can never hijack the receiver's "chaserRdfIdLowerBound".
+
+    Deliberately NOT advancing "lastSentIfdId" here: that field belongs to the regular send path.
+    */
+    protected unsafe void trySendResyncRetransmit(in int refRdfId, in int toGenIfdId) {
+        if (0 <= resyncLastRetransmitRdfId && refRdfId < resyncLastRetransmitRdfId + RESYNC_RETRANSMIT_INTERVAL_RDF) {
+            return;
+        }
+        if (0 > toGenIfdId) {
+            return;
+        }
+        int stIfdId = (toGenIfdId - RESYNC_RETRANSMIT_WINDOW_IFD + 1);
+        if (0 > stIfdId) {
+            stIfdId = 0;
+        }
+        int edIfdId = toGenIfdId;
+        if (stIfdId > edIfdId) {
+            return;
+        }
+        if (stIfdId + RESYNC_RETRANSMIT_BATCH_IFD < edIfdId) {
+            edIfdId = stIfdId + RESYNC_RETRANSMIT_BATCH_IFD - 1;
+        }
+        upsyncSnapshotReqBufferBytesCnt = pbBufferSizeLimit;
+        fixed (byte* upsyncSnapshotPtr = upsyncSnapshotReqBuffer)
+        fixed (long* outBytesCntPtr = &upsyncSnapshotReqBufferBytesCnt) {
+            int actualLastIfdInBatch = -1;
+            FRONTEND_ProduceUpsyncSnapshotRequest(battle, upsyncSeqNo++, stIfdId, edIfdId + 1, &actualLastIfdInBatch, (char*)upsyncSnapshotPtr, outBytesCntPtr);
+            resyncLastRetransmitRdfId = refRdfId;
+            if (0 < upsyncSnapshotReqBufferBytesCnt) {
+                byte[] copiedBytes = new byte[(int)upsyncSnapshotReqBufferBytesCnt];
+                Buffer.BlockCopy(upsyncSnapshotReqBuffer, 0, copiedBytes, 0, copiedBytes.Length);
+                p2pSessionManager.EnqueSenderBuffer(copiedBytes);
+                ++resyncRetransmitSentCnt;
+                resyncRetransmitLastBytes = copiedBytes.Length;
+                resyncRetransmitLastStIfdId = stIfdId;
+                resyncRetransmitLastEdIfdId = actualLastIfdInBatch;
+                //Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC] retransmitted self cmds for ifd[{stIfdId}, {actualLastIfdInBatch}], bytesCnt={copiedBytes.Length}, toGenIfdId={toGenIfdId}");
+            } else {
+                ++resyncRetransmitEmptyCnt;
+            }
+        }
+    }
+
+    protected string formatResyncDiagnostics(in int localRequiredIfdId, in int toGenIfdId, in int chaserRdfIdLowerBound) {
+        int gapRdf = (localRequiredIfdId - newUdpLcacIfdId);
+        if (0 > gapRdf) {
+            gapRdf = 0;
+        }
+        gapRdf <<= PbPrimitivesOverride.INPUT_SCALE_FRAMES;
+        int hostFrontEstRdf = (newUdpLcacIfdId << PbPrimitivesOverride.INPUT_SCALE_FRAMES);
+        int localRemainingRdf = (battleDurationFrames - csharpTimerRdfId);
+        int hostRemainingEstRdf = (battleDurationFrames - hostFrontEstRdf);
+        float fps = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+        return $"gap={gapRdf}rdf({gapRdf / fps:F2}s), localCountdown={localRemainingRdf}rdf({localRemainingRdf / fps:F2}s), hostCountdownEst={hostRemainingEstRdf}rdf({hostRemainingEstRdf / fps:F2}s), localRequiredIfdId={localRequiredIfdId}, udpLcacIfdId={newUdpLcacIfdId}, lcacIfdId={newLcacIfdId}, toGenIfdId={toGenIfdId}, chaserRdfIdLowerBound={chaserRdfIdLowerBound}, waitedRdf={resyncBrakeRdfCnt}({resyncBrakeRdfCnt / fps:F2}s)";
+    }
+
     public void OnWaitingInterrupted() {
         Debug.Log($"{GetType()}.onWaitingInterrupted, calling cleanupNetworkSessionsReentrantSafe");
         cleanupNetworkSessionsReentrantSafe(); // Make sure that all resources are properly deallocated        
@@ -525,6 +632,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         if (null != networkInfoPanel) {
             networkInfoPanel.gameObject.SetActive(true);
         }
+        playerWaitingPanel.ClearAvatars(); // [REMINDER] Clear before the panel is hidden, so that the next lobby can't inherit any avatar of the previous round.
         playerWaitingPanel.gameObject.SetActive(false);
         characterSelectPanel.gameObject.SetActive(false);
 
@@ -832,6 +940,54 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     }
                     ifdFrontShouldFreeze = (!inFrozenGracePeriod && tooFastOrNot);
 
+                    // [RESYNC] See the comment block above "RESYNC_ENGAGE_RDF". "ifdLag" is measured in ifd ids
+                    // (1 ifd == 4 rdf == 66.7ms), so it is the host's battle-clock distance in disguise; using a 2s
+                    // deadband avoids mistaking normal prediction latency for a clock skew.
+                    bool resyncPeerConnected = (p2pSessionManager.GetDisconnectedPeerJoinIndices().Count + 1 < roomCapacity);
+                    bool resyncSelfIsOwner = p2pSessionManager.GetIsCurrentLobbyOwner();
+                    int ifdLagInRdf = (ifdLag << PbPrimitivesOverride.INPUT_SCALE_FRAMES);
+                    if (resyncSelfIsOwner || !resyncPeerConnected) {
+                        if (resyncTimerGapBrake) {
+                            if (resyncLogEnabled) {
+                                Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] stopped waiting without the host catching up, because (selfIsOwner={resyncSelfIsOwner}, peerConnected={resyncPeerConnected}); ifdLag={ifdLag}, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
+                            }
+                            resyncTimerGapBrake = false;
+                        } else if (resyncLogEnabled && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
+                            // [RESYNC] We can't be the one waiting here (we're the owner, or the peer is gone), but the
+                            // same large "ifdLag" means OUR front is stuck for lack of the other side's confirmations.
+                            if (0 >= resyncWaitLogRdfCnt) {
+                                resyncWaitLogRdfCnt = RESYNC_WAIT_LOG_INTERVAL_RDF;
+                                Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT-OWNER] cannot wait (selfIsOwner={resyncSelfIsOwner}, peerConnected={resyncPeerConnected}) but own front is stuck: ifdLag={ifdLag}ifd == {ifdLagInRdf}rdf >= RESYNC_ENGAGE_RDF={RESYNC_ENGAGE_RDF}rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
+                            } else {
+                                --resyncWaitLogRdfCnt;
+                            }
+                        }
+                    } else if (!resyncTimerGapBrake && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
+                        resyncTimerGapBrake = true;
+                        resyncBrakeRdfCnt = 0;
+                        resyncWaitLogRdfCnt = 0;
+                        resyncLastRetransmitRdfId = -1;
+                        resyncRetransmitSentCnt = 0;
+                        resyncRetransmitEmptyCnt = 0;
+                        resyncRetransmitLastBytes = 0;
+                        resyncRetransmitLastStIfdId = -1;
+                        resyncRetransmitLastEdIfdId = -1;
+                        if (resyncLogEnabled) {
+                            Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] DETECTED that this non-owner peer is AHEAD OF THE HOST and must wait: ifdLag={ifdLag}ifd == {ifdLagInRdf}rdf >= RESYNC_ENGAGE_RDF={RESYNC_ENGAGE_RDF}rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
+                        }
+                    } else if (resyncTimerGapBrake && ifdLagInRdf <= freezeRdfLagThresHold) {
+                        if (resyncLogEnabled) {
+                            Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] RESUMED, host caught up after waitedRdf={resyncBrakeRdfCnt}: ifdLag={ifdLag}ifd == {ifdLagInRdf}rdf <= freezeRdfLagThresHold={freezeRdfLagThresHold}rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}, retransmit(sent={resyncRetransmitSentCnt}, empty={resyncRetransmitEmptyCnt}, lastBytes={resyncRetransmitLastBytes}, lastIfd=[{resyncRetransmitLastStIfdId}, {resyncRetransmitLastEdIfdId}])");
+                        }
+                        resyncTimerGapBrake = false;
+                    }
+                    ifdFrontShouldFreeze = (ifdFrontShouldFreeze || resyncTimerGapBrake);
+                    if (resyncTimerGapBrake && RESYNC_BRAKE_MAX_RDF <= resyncBrakeRdfCnt) {
+                        Debug.LogError($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] GIVING UP after resyncBrakeRdfCnt={resyncBrakeRdfCnt} >= RESYNC_BRAKE_MAX_RDF={RESYNC_BRAKE_MAX_RDF}: proceeding with a divergent clock rather than freezing forever, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}, retransmit(sent={resyncRetransmitSentCnt}, empty={resyncRetransmitEmptyCnt}, lastBytes={resyncRetransmitLastBytes}, lastIfd=[{resyncRetransmitLastStIfdId}, {resyncRetransmitLastEdIfdId}])");
+                        resyncTimerGapBrake = false;
+                        ifdFrontShouldFreeze = false;
+                    }
+
                     if (null != networkInfoPanel) {
                         networkInfoPanel.SetValues(sendingFps, peerUpsyncFps, ifdLag, ifdFrontLockedStepsCnt, rollbackFrames);
                     }
@@ -868,12 +1024,40 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             }
 
             if (acLagShouldLockStep || ifdFrontShouldFreeze || ifdFrontShouldLockStep) {
+                if (resyncTimerGapBrake) {
+                    // [RESYNC] Hard brake: deliberately NOT touching "frozenRdfCount"/"frozenGracingRdfCnt" such that
+                    // "inFrozenGracePeriod" can never release it, and NO periodic DaRegular is broadcast from here
+                    // (a non-owner can't do that anyway). Instead keep replaying our own already-produced input frames
+                    // to the host, which is the only thing that can unblock the host's "udpLcacIfdId" while we stand still.
+                    ++resyncBrakeRdfCnt;
+                    frozenRdfCount = 0;
+                    frozenGracingRdfCnt = 0;
+                    SteamNetworkDoctor.Instance.LogIfdFrontLockedStepCnt();
+                    trySendResyncRetransmit(csharpTimerRdfId, toGenIfdId);
+                    if (resyncLogEnabled) {
+                        ++resyncWaitLogRdfCnt;
+                        if (resyncWaitLogRdfCnt >= RESYNC_WAIT_LOG_INTERVAL_RDF) {
+                            resyncWaitLogRdfCnt = 0;
+                            Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] STILL WAITING for the host to catch up: {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}, retransmit(sent={resyncRetransmitSentCnt}, empty={resyncRetransmitEmptyCnt}, lastBytes={resyncRetransmitLastBytes}, lastIfd=[{resyncRetransmitLastStIfdId}, {resyncRetransmitLastEdIfdId}])");
+                        }
+                    }
+                    ifdFrontShouldLockStep = false;
+                    ifdFrontShouldFreeze = false;
+                    acLagShouldLockStep = false;
+                    return;
+                }
                 if (acLagShouldLockStep) {
                     Debug.LogWarning($"Frozen by acLagShouldLockStep @csharpTimerRdfId={csharpTimerRdfId}");
                     frozenRdfCount = 0;
                     frozenGracingRdfCnt = 0;
                 } else if (ifdFrontShouldFreeze) {
                     SteamNetworkDoctor.Instance.LogIfdFrontLockedStepCnt();
+                    // [RESYNC] Even in the legacy (300ms-threshold) freeze path, keep replaying our own commands once
+                    // the freeze has lasted long enough to look like a real hole rather than a transient hiccup --
+                    // this is what lets the other peer confirm our frames and release whichever of us is stuck.
+                    if (frozenRdfCount >= RESYNC_RETRANSMIT_MIN_FROZEN_RDF) {
+                        trySendResyncRetransmit(csharpTimerRdfId, toGenIfdId);
+                    }
                     //Debug.LogWarning($"Frozen by ifdFrontShouldLockStep @csharpTimerRdfId={csharpTimerRdfId}, frozenRdfCount={frozenRdfCount}/{frozenRdfCountLimit}");
                     if (!inFrozenGracePeriod && frozenRdfCount + 1 >= frozenRdfCountLimit) {
                         //startFrozenGracePeriod($"ifdLag={networkInfoPanel.ifdLagValue.text}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}, frozenRdfCount={frozenRdfCount}");
@@ -1074,9 +1258,11 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 }
             }
 
-            if (csharpTimerRdfId > battleDurationFrames) {
+            if (csharpTimerRdfId > battleDurationFrames && !resyncTimerGapBrake) {
                 localTimerEnded = true;
-            } else {
+            } else if (!resyncTimerGapBrake) {
+                // [RESYNC] While the timer-gap brake holds, the battle clock must look STOPPED -- otherwise this peer
+                // keeps counting down while the host is still 3s behind, which is the very symptom being fixed.
                 readyGoPanel.setCountdown(csharpTimerRdfId, battleDurationFrames);
             }
 
@@ -1116,6 +1302,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         // Reset lockstep
         ifdFrontShouldLockStep = false;
         ifdFrontShouldFreeze = false;
+        resyncTimerGapBrake = false;
+        resyncBrakeRdfCnt = 0;
+        resyncLastRetransmitRdfId = -1;
         frozenRdfCount = 0;
         frozenGracingRdfCnt = 0;
         localTimerEnded = false;

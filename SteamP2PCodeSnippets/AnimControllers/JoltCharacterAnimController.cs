@@ -30,6 +30,10 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     private bool hasInAirIdleCharging = false;
     private bool hasCrouchCharging = false;
 
+    // [NEGATIVE "LoopingChStates"] First post-impact "framesInNewState" of the state being played, see "updateAnimUnderlying".
+    // -1 means "not in the post-impact phase".
+    private int impactAnchorRdf = -1;
+
     protected static HashSet<CharacterState> INTERRUPT_WAIVE_SET = new HashSet<CharacterState> {
         Idle1,
         Atk1Charging,
@@ -203,6 +207,42 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
             effNewChState = Idle1; // Ultimate Fallback
         }
         var targetClip = lookUpTable[effNewChState];
+        /*
+        [NEGATIVE "LoopingChStates" ENTRY] A NEGATIVE value means: cycle the FIRST (|value|) RDFs of the clip for as long as the state
+        keeps going, then -- once an IMPACT truncates the state -- play the REST of the clip once, so the "commit" part is not skipped.
+
+        The engine stamps "frames_in_ch_state" past "MagicRdfCntInfinite" when "WallImpactMeleeCollision"/"GroundImpactMeleeCollision"
+        truncates a state (see "BaseBattle::postStepSingleChdStateCorrection"), which is the phase switch this needs; before that the
+        value is just the elapsed time. This is for charge/held states whose duration is bounded by the world (e.g. a retreat that ends
+        on a wall) instead of by the clip, where a plain non-looping state would freeze on its last frame for an arbitrary time.
+
+        [WARNING] The impact stamp is "active_frames + startup_frames" (i.e. 65535 + startup for an infinite active phase), NOT a
+        constant, hence the anchor below: using "framesInNewState - MagicRdfCntInfinite" directly would start the commit part
+        "startup_frames" too late.
+        */
+        int loopCfg;
+        if (null != chConfig.LoopingChStates && chConfig.LoopingChStates.TryGetValue(((int)effNewChState), out loopCfg) && 0 > loopCfg) {
+            var loopPrefixRdf = -loopCfg;
+            var primitives = PbPrimitivesOverride.Instance.getUnderlying();
+            var totRdfCnt = (primitives.BattleDynamicsFps * targetClip.length);
+            bool impactTruncated = (framesInNewState >= primitives.MagicRdfCntInfinite);
+            float frameIdxInAnim;
+            if (impactTruncated) {
+                if (0 > impactAnchorRdf) {
+                    impactAnchorRdf = framesInNewState;
+                }
+                frameIdxInAnim = (loopPrefixRdf + (framesInNewState - impactAnchorRdf));
+            } else {
+                impactAnchorRdf = -1;
+                frameIdxInAnim = (framesInNewState % loopPrefixRdf);
+            }
+            float normalizedTime = (frameIdxInAnim / totRdfCnt);
+            if (1.0f < normalizedTime) {
+                normalizedTime = 1.0f;
+            }
+            animator.Play(targetClip.name, targetLayer, normalizedTime);
+            return true;
+        }
         /*
         if (BlownUp1 == newCharacterState || LayDown1 == newCharacterState || GetUp1 == newCharacterState) {
             Debug.Log($"@currRdfId={rdfId}, ud={GetUd()} playing framesInNewState={framesInNewState} and newCharacterState={newCharacterState}/effNewChState={effNewChState} while playingAnimName={playingAnimName}");

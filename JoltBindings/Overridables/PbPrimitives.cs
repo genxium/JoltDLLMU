@@ -35,7 +35,19 @@ namespace JoltCSharp {
         public static uint BlackShooter2CannonId = 1033;
         public static float BlackShooter2CannonOffsetY = 20f;
 
-        public static uint Wolverine1GroundSlash1Id = 1034, Wolverine1GroundSlash2Id = 1035, Wolverine1GroundSlash3Id = 1036, Wolverine1AirSlash1Id = 1037, Wolverine1BackDashingId = 1038;
+        public static uint Wolverine1GroundSlash1Id = 1034, Wolverine1GroundSlash2Id = 1035, Wolverine1GroundSlash3Id = 1036, Wolverine1AirSlash1Id = 1037, Wolverine1BackDashingId = 1038, Wolverine1GroundSlash1NoComboId = 1039;
+
+        public static uint Wolverine1Summon1Id = 1040;
+
+        /*
+        [WARNING] "summon_seq" spawn offsets are ABSOLUTE world units (not capsule-radius multiples) and their x-components are mirrored by the summoner's facing direction.
+
+        Derived from "Wolverine1.CapsuleRadius = 12" and "BlackSaber1.CapsuleRadius = 6":
+        - nearest >= 12 + 6 + 6 = 24
+        - stagger >= 2*6 + 6 = 18
+        */
+        public static float Wolverine1SummonOffsetX1 = 24f, Wolverine1SummonOffsetX2 = 42f, Wolverine1SummonOffsetX3 = 60f;
+        public static float Wolverine1SummonOffsetY = 0f;
 
         public static uint TerrainSpikeId = 8192;
         public const uint DefaultAirJumpSkillId = 8193;

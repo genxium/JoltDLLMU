@@ -30,6 +30,11 @@ const ConfigConsts* globalConfigConsts = nullptr;
 std::unordered_map<uint32_t, BaseNpcReaction*> globalNpcReactionMap;
 std::unordered_set<uint32_t> waivingConstraintHelperTpts; 
 
+/*
+[WARNING] "inputPatternToSlotIndex" is populated in "PrimitiveConsts_Init" using the runtime pattern ids from "PrimitiveConsts.pb", and is IMMUTABLE afterwards -- it's read concurrently from the multi-threaded "prePhysicsUpdateMTBarrier" jobs (via "useInventorySlot"), which is safe as long as nothing mutates it.
+*/
+std::unordered_map<int32_t, int> inputPatternToSlotIndex;
+
 bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
     if (nullptr != globalPrimitiveConsts) {
         delete globalPrimitiveConsts;
@@ -59,6 +64,12 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
         globalPrimitiveConsts->tpts().spring(), 
         globalPrimitiveConsts->tpts().brick(),  
         globalPrimitiveConsts->tpts().boss_door(), 
+    };
+
+    inputPatternToSlotIndex = {
+        { globalPrimitiveConsts->pattern_inventory_slot_d(), 0 },
+        { globalPrimitiveConsts->pattern_l(), 1 },
+        { globalPrimitiveConsts->pattern_r(), 2 },
     };
 
     return true;

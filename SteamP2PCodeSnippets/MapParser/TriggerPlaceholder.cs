@@ -43,6 +43,8 @@ namespace Assets.Scripts.MapParser {
 
         public OptionalUint publishingToTriggerIdUponExhausted; // [WARNING] Points to a "topo_lv" smaller than itself, and "A.topo_lv < B.topo_lv" means "A" is an ancestor of "B".
 
+        public OptionalBool subCycleDriven; 
+
         public bool shouldRender;
 
         public CharacterSpawner[] characterSpawnerTimeSeq;
@@ -80,6 +82,10 @@ namespace Assets.Scripts.MapParser {
                 ret.Quota = quota.value;
             } else {
                 ret.Quota = 0;
+            }
+
+            if (subCycleDriven.configured) {
+                ret.SubCycleDriven = subCycleDriven.value;
             }
 
             if (subCycleQuota.configured) {

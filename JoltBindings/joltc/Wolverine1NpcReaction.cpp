@@ -87,30 +87,100 @@ int Wolverine1NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, con
 
     int newVisionReaction = BaseNpcReaction::deriveNpcVisionReactionAgainstOppoChUd(rdfId, baseBattleFilter, selfNpcCollider, selfNpcBodyID, selfNpcUd, currChd, massProps, currChdFacing, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, canJumpWithinInertia, visionDirection, toHandleOppoChUd, selfNpcPositionDiffForOppoChUd, outOpponentBehindMe, outOpponentAboveMe, outOpponentIsAttacking, outOpponentIsFacingMe);
 
-    if (0 >= currChd.frames_to_recover()) {
-        // Check melee reachable or not.
-        if (!outOpponentBehindMe && !outOpponentAboveMe) {
-            const CharacterDownsync* rhsCurrChd = baseBattleFilter->immutableCurrChdPtrFromUd(toHandleOppoChUd);
-            if (nullptr == rhsCurrChd) {
-                return newVisionReaction;
-            }
-            float candAbsX = std::abs(selfNpcPositionDiffForOppoChUd.GetX());
-            auto& ccs = globalConfigConsts->character_configs();
-            auto& rhsCc = ccs.at(rhsCurrChd->species_id());
+    /*
+    [REMINDER] "Wolverine1Summon1Id" is a super attack bound to "pattern_inventory_slot_c" and gated by "super_atk_gauge" (InventorySlotStockType::QuotaIv, quota 1, non-replenishable).
 
-            auto refAbsDx = (cc->capsule_radius()+rhsCc.capsule_radius()); 
-            auto refAbsDy = (cc->capsule_half_height()+rhsCc.capsule_half_height()); 
-            if (candAbsX <= (cc->capsule_radius()+refAbsDx) && -(refAbsDy+cc->capsule_half_height()) <= selfNpcPositionDiffForOppoChUd.GetY() && selfNpcPositionDiffForOppoChUd.GetY() <= (refAbsDy+cc->capsule_half_height())) {
-#ifndef NDEBUG
-            /*
-                std::ostringstream oss;
-                oss << "@currRdfId=" << rdfId << ", Wolverine1 selfNpcUd=" << selfNpcUd << " uses melee because selfNpcPositionDiffForOppoChUd=(x:" << selfNpcPositionDiffForOppoChUd.GetX() << "," << " y:" << selfNpcPositionDiffForOppoChUd.GetY() << ")";
-                Debug::Log(oss.str(), DColor::Yellow);
-            */
-#endif
-                newVisionReaction = TARGET_CH_REACTION_USE_MELEE;
+    Wolverine1 only commits to it below 10% HP. The skill then retreats him into the wall behind him via a negative "self_lock_vel_x", and the summon is triggered by the wall impact.
+
+    [WARNING] The button MUST be RELEASED on every frame where the cast couldn't actually start, i.e. this condition has to be "not pressed" rather than "pressed as well" when it's not satisfiable:
+
+    - "deriveCharacterOpPattern" reports "pattern_hold_inventory_slot_c" instead of "pattern_inventory_slot_c" as soon as "btn_c_holding_rdf_cnt" is non-zero, and only the latter is mapped in "init_skill_transit". A single refused press would therefore consume the rising edge permanently.
+    - Releasing is sufficient to recover, because "updateBtnHoldingByInput" resets the counter as soon as the bit is 0, and "jamBtnHolding" saturates it upon taking damage.
+    - "currChd.btn_c_holding_rdf_cnt() == 0" is the stateless way of demanding a clean rising edge: a refused attempt is followed by a release, hence the next attempt is a fresh edge again.
+    - "nextChd->frames_to_recover()" is checked instead of "currChd"'s because this decision is consumed on the NEXT frame, where "useSkill" tests exactly that value.
+    */
+    if (0 >= nextChd->frames_to_recover()
+        && (!noOpSet.count(nextChd->ch_state()) || Awaking == nextChd->ch_state())
+        && currChd.hp() * 10 < cc->hp()
+        && 0 < currChd.super_atk_gauge().quota()
+        && 0 == currChd.btn_c_holding_rdf_cnt()) {
+        return TARGET_CH_REACTION_USE_SLOT_C;
+    }
+
+    bool meleeCheckValve1 = (!outOpponentBehindMe && !outOpponentAboveMe);
+
+    if (!meleeCheckValve1) {
+        return newVisionReaction;
+    }
+
+    bool meleeCheckValve2 = false;
+    bool currWalking = walkingSet.count(currChd.ch_state());
+    bool currOnWall = onWallSet.count(currChd.ch_state());
+    bool currCrouching = baseBattleFilter->isCrouching(currChd.ch_state(), cc);
+    int proposedEncodedPattern = BaseBattleCollisionFilter::EncodePatternForCancelTransit(globalPrimitiveConsts->pattern_b(), currEffInAir, currCrouching, currOnWall, !currNotDashing, currWalking);
+
+    uint32_t toUseSkillId = globalPrimitiveConsts->no_skill(); 
+    const Skill* toUseSkill = nullptr;
+    const BulletConfig* toUseBlConfig = nullptr;
+    if (0 >= currChd.frames_to_recover()) {
+        toUseSkillId = cc->init_skill_transit().at(proposedEncodedPattern);
+    } else {
+        const Skill* activeSkill = nullptr;
+        const BulletConfig* activeBlConfig = nullptr;
+        const uint32_t activeSkillId = currChd.active_skill_id();
+        const uint32_t activeSkillHit = currChd.active_skill_hit();
+        baseBattleFilter->FindBulletConfig(activeSkillId, activeSkillHit, activeSkill, activeBlConfig, globalConfigConsts->skill_configs());
+        if (nullptr != activeSkill && nullptr != activeBlConfig) {
+            bool activeSkillHitCancellable = (
+                activeBlConfig->cancellable_st_frame() <= currChd.frames_in_ch_state()
+                                                && 
+                                                currChd.frames_in_ch_state() <= activeBlConfig->cancellable_ed_frame()
+                                             ); 
+
+            if (activeSkillHitCancellable) {
+                auto cancelTransitDict = activeBlConfig->cancel_transit();
+                if (cancelTransitDict.count(proposedEncodedPattern)) {
+                    toUseSkillId = cancelTransitDict.at(proposedEncodedPattern); 
+                    baseBattleFilter->FindBulletConfig(toUseSkillId, 1, toUseSkill, toUseBlConfig, globalConfigConsts->skill_configs());
+                }
             }
         }
+    }
+
+    if (globalPrimitiveConsts->no_skill() != toUseSkillId) {
+        baseBattleFilter->FindBulletConfig(toUseSkillId, 1, toUseSkill, toUseBlConfig, globalConfigConsts->skill_configs());
+        if (nullptr != toUseSkill && nullptr != toUseBlConfig) {
+            if (toUseSkill->mp_delta() < currChd.mp()) {
+                meleeCheckValve2 = true;
+            }
+        }
+    }
+
+    if (!meleeCheckValve2) {
+        return newVisionReaction;
+    }
+
+    // Check melee reachable or not.
+    const CharacterDownsync* rhsCurrChd = baseBattleFilter->immutableCurrChdPtrFromUd(toHandleOppoChUd);
+    if (nullptr == rhsCurrChd) {
+        return newVisionReaction;
+    }
+
+    float candAbsX = std::abs(selfNpcPositionDiffForOppoChUd.GetX());
+    auto& ccs = globalConfigConsts->character_configs();
+    auto& rhsCc = ccs.at(rhsCurrChd->species_id());
+
+    auto refAbsDx = (cc->capsule_radius()+rhsCc.capsule_radius()); 
+    auto refAbsDy = (cc->capsule_half_height()+rhsCc.capsule_half_height()); 
+    if (candAbsX <= (cc->capsule_radius()+refAbsDx) && -(refAbsDy+cc->capsule_half_height()) <= selfNpcPositionDiffForOppoChUd.GetY() && selfNpcPositionDiffForOppoChUd.GetY() <= (refAbsDy+cc->capsule_half_height())) {
+#ifndef NDEBUG
+    /*
+        std::ostringstream oss;
+        oss << "@currRdfId=" << rdfId << ", Wolverine1 selfNpcUd=" << selfNpcUd << " uses melee because selfNpcPositionDiffForOppoChUd=(x:" << selfNpcPositionDiffForOppoChUd.GetX() << "," << " y:" << selfNpcPositionDiffForOppoChUd.GetY() << ")";
+        Debug::Log(oss.str(), DColor::Yellow);
+    */
+#endif
+        newVisionReaction = TARGET_CH_REACTION_USE_MELEE;
     }
     
     return newVisionReaction;

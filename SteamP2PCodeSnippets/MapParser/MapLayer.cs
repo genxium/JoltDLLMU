@@ -60,6 +60,14 @@ namespace Assets.Scripts.MapParser {
     }
 
     [Serializable]
+    public struct OptionalVector2 {
+        public bool configured;
+        public Vector2 value;
+
+        public Vector2? Value => configured ? value : null;
+    }
+
+    [Serializable]
     public class MapColliderOptions {
         public bool providesSlipJump = false;
         public bool providesStairsP = false;

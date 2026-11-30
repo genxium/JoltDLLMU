@@ -155,6 +155,11 @@ namespace jtshared {
             return this;
         }
 
+        public BulletConfig SetAirLinearDamping(float val) {
+            this.AirLinearDamping = val;
+            return this;
+        }
+
         public BulletConfig SetSimultaneousMultiHitCnt(uint simultaneousMultiHitCnt) {
             this.SimultaneousMultiHitCnt = simultaneousMultiHitCnt;
             return this;

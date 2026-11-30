@@ -185,17 +185,6 @@ public:
     std::unordered_map< NON_CONTACT_CONSTRAINT_CACHE_KEY_T, NON_CONTACT_CONSTRAINT_Q, NonContactConstraintCacheKeyHasher > cachedNonContactConstraints;
 
 public:
-    static void DampLinearly(float& ioXVal, float& ioYVal, const float damping, const float dt) {
-        // [REMINDER] This is how "MotionProperties::mLinearDamping" works in JoltPhysics.
-        float multiplier = max(0.0f, 1.0f - damping*dt);
-        ioXVal *= multiplier;
-        ioYVal *= multiplier;
-    }
-
-    static void FindTrapConfig(const uint32_t trapSpeciesId, const uint32_t trapId, const std::unordered_map<uint32_t, const TrapConfigFromTiled*> inTrapConfigFromTileDict, const TrapConfig*& outTpConfig, const TrapConfigFromTiled*& outTpConfigFromTiled);
-
-    static void FindBulletConfig(const uint32_t skillId, const uint32_t skillHit, const Skill*& outSkill, const BulletConfig*& outBulletConfig);
-
     inline virtual float calcTerrainPriority(const uint64_t udRhs, const uint64_t udtRhs, const CharacterDownsync* currCh, const InputInducedMotion* inputInducedMotion) const {
         const CharacterState chState = currCh->ch_state();
         if (InAirIdle1BySlipJump == chState) {
@@ -929,25 +918,9 @@ protected:
     - It DOESN'T care about de-duplication w.r.t. my custom definition of "key"s, e.g. the key of "cachedChColliders[]". 
     - It USES "BodyID" which is essentially an "array index" for "BodyManager::mBodies", moreover [BodyManager::AddBody](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Body/BodyManager.cpp#L294) also uses a mutex [BodyManager.mBodiesMutex](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Body/BodyManager.h#L332), hence it would be AT BEST just equivalent to the aforementioned "preallocated vector with an atomic counter" solution. 
     */
-    void batchPutIntoPhySysFromCache(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf);
+    void batchPutIntoPhySysFromCache(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, const float dt);
     void batchNonContactConstraintsSetupFromCache(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf);
     void batchRemoveFromPhySysAndCache(const int currRdfId, const RenderFrame* currRdf);
-
-    inline bool isInBlockStun(const CharacterDownsync& currChd) {
-        return (Def1 == currChd.ch_state() && 0 < currChd.frames_to_recover());
-    }
-
-    inline bool isStaticCrouching(const CharacterState chState) {
-        return (CrouchIdle1 == chState || CrouchAtk1 == chState);
-    }
-
-    inline bool isCrouching(const CharacterState chState, const CharacterConfig* cc) {
-        return (CrouchIdle1 == chState || CrouchAtk1 == chState || (Sliding == chState && cc->crouching_enabled()));
-    }
-
-    inline bool isEffInAir(const CharacterDownsync& chd, bool notDashing) {
-        return (inAirSet.count(chd.ch_state()) && notDashing);
-    }
 
     inline bool isFreeForGroundReattachment(const CharacterState chState) {
         return nonAttackingSet.count(chState) && !proactiveJumpingSet.count(chState) && !atkedSet.count(chState) && !noOpSet.count(chState);
@@ -1012,6 +985,15 @@ protected:
 
     bool addNewNpcToNextFrame(int currRdfId, float x, float y, float qx, float qy, float qz, float qw, uint32_t chSpeciesId, int teamId, NpcGoal initGoal, RenderFrame* nextRdf, uint32_t publishingToTriggerIdUponExhausted, uint64_t waveNpcKilledMaskCounter, uint32_t subscribesToTriggerId);
 
+    /*
+    [WARNING] Both of the following are SINGLE-THREADED, invoked after "postPhysicsUpdateMTBarrier2" within "CalcSingleStep".
+
+    - They call "addNewNpcToNextFrame", which mutates a protobuf repeated field and therefore MUST NOT be invoked from any job.
+    - "applySummonBulletsToNextFrame" only consumes bullets whose "originated_render_frame_id" equals the current render frame id, i.e. "BulletType::Summon" carriers created during the "postPhysicsUpdateMTBarrier2" jobs of the same step.
+    */
+    void applySummonBulletsToNextFrame(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf);
+    void summonNpcsOfWave(const int currRdfId, const CharacterDownsync& summonerNextChd, const CharacterSpawnerConfig& wave, RenderFrame* nextRdf);
+
     int addPkConsumedToNextFrame(const int currRdfId, RenderFrame* nextRdf, const Pickable* referencePk, const uint64_t pickerUd);
     int addNewPickableToNextFrame(const int currRdfId, RenderFrame* nextRdf, const uint32_t pType, const Vec3& newPos, const Vec3& newVel, const int quota, const int lifetimeRdfCount);
     
@@ -1040,7 +1022,6 @@ protected:
     void leftShiftDeadPickables(const int currRdfId, RenderFrame* nextRdf);
 
     void leftShiftDeadBlImmuneRecords(const int currRdfId, CharacterDownsync* nextChd);
-    void leftShiftDeadIvSlots(const int currRdfId, CharacterDownsync* nextChd);
     void leftShiftDeadBuffs(const int currRdfId, CharacterDownsync* nextChd);
     void leftShiftDeadDebuffs(const int currRdfId, CharacterDownsync* nextChd);
     
@@ -1075,10 +1056,15 @@ protected:
     }
 
     inline void ClearInventory(CharacterDownsync* mutableChd) {
-        mutableChd->set_ivs_count(0);
-        if (0 < mutableChd->inventory_slots_size()) {
-            InventorySlot* toSingle = mutableChd->mutable_inventory_slots(0);
-            ClearInventorySlot(toSingle);
+        /*
+        [REMINDER]
+        - Traverse by the LOGICAL count "ivs_count" rather than by the physical "inventory_slots_size()", and DO NOT shrink "inventory_slots" here -- each slot keeps its FIXED index for the whole battle.
+        - "ivs_count" is maintained as "<= inventory_slots_size()" by "FillInventoryFromConfig" (which trims trailing "NoneIv" slots); the clamp below only keeps "mutable_inventory_slots(k)" in range should that invariant ever be violated.
+        */
+        const int physicalSlotCnt = mutableChd->inventory_slots_size();
+        const int effSlotCnt = (mutableChd->ivs_count() < physicalSlotCnt ? mutableChd->ivs_count() : physicalSlotCnt);
+        for (int k = 0; k < effSlotCnt; k++) {
+            ClearInventorySlot(mutableChd->mutable_inventory_slots(k));
         }
 
         /*
@@ -1351,6 +1337,10 @@ private:
 
 public:
     // BaseBattleCollisionFilter
+    virtual void FindTrapConfig(const uint32_t trapSpeciesId, const uint32_t trapId, const std::unordered_map<uint32_t, const TrapConfigFromTiled*> inTrapConfigFromTileDict, const TrapConfig*& outTpConfig, const TrapConfigFromTiled*& outTpConfigFromTiled, const google::protobuf::Map<uint32_t, TrapConfig>& trapConfigs) const;
+
+    virtual void FindBulletConfig(const uint32_t skillId, const uint32_t skillHit, const Skill*& outSkill, const BulletConfig*& outBulletConfig, const google::protobuf::Map<uint32_t, Skill>& skillConfigs) const;
+
     virtual bool shouldCharacterSeeTrap(const uint64_t udLhs, const uint64_t udtLhs, const CharacterDownsync* lhsCurrChd, const uint64_t udRhs, const Body& rhs) const {
         if (!transientUdToCurrTrap.count(udRhs)) return false;
         // [TODO] Check "CharacterConfig", trap visibility could be character-dependent.
