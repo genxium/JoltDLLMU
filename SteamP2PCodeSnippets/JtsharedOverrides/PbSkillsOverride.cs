@@ -256,10 +256,107 @@ namespace JoltCSharp {
             // [NOTE] Bound to "PatternInventorySlotC" (not the plain "PatternB" attack button) so mashing attack through the
             // 3-hit string cannot spill into Atk4 by accident.
             BladeGirlGroundSlash3Hit1.CancellableStFrame = 18; // == its "StartupFrames", the frame its slash becomes active
-            BladeGirlGroundSlash3Hit1.CancellableEdFrame = 34; // == "StartupFrames + ActiveFrames"
+            BladeGirlGroundSlash3Hit1.CancellableEdFrame = BladeGirlGroundSlash3Hit1.StartupFrames + BladeGirlGroundSlash3Hit1.ActiveFrames + BladeGirlGroundSlash3Hit1.CooldownFrames + 1; // 18 + 16 + 25 + 1
             BladeGirlGroundSlash3Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternInventorySlotC, false, false, false, false, false),
                 BladeGirlGroundSlash4Id);
+
+            // [BladeGirl] Make the ground slash bullets dash cancellable into the ground dash ("BladeGirlSliding", the slide).
+            // Every cancellable bullet's "CancellableEdFrame" is "StartupFrames + ActiveFrames + CooldownFrames + 1".
+
+            // Ground slashes -> ground dash.
+            BladeGirlGroundSlash1Hit1.CancellableEdFrame = BladeGirlGroundSlash1Hit1.StartupFrames + BladeGirlGroundSlash1Hit1.ActiveFrames + BladeGirlGroundSlash1Hit1.CooldownFrames + 1; // 5 + 12 + 5 + 1
+            BladeGirlGroundSlash1Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash1Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash1Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+
+            BladeGirlGroundSlash2Hit1.CancellableEdFrame = BladeGirlGroundSlash2Hit1.StartupFrames + BladeGirlGroundSlash2Hit1.ActiveFrames + BladeGirlGroundSlash2Hit1.CooldownFrames + 1; // 6 + 8 + 8 + 1
+            BladeGirlGroundSlash2Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash2Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash2Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+
+            BladeGirlGroundSlash3Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash3Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash3Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+
+            // "CrouchAtk1" -> currCrouching == true.
+            BladeGirlCrouchSlash1Hit1.CancellableEdFrame = BladeGirlCrouchSlash1Hit1.StartupFrames + BladeGirlCrouchSlash1Hit1.ActiveFrames + BladeGirlCrouchSlash1Hit1.CooldownFrames + 1; // 5 + 12 + 4 + 1
+            BladeGirlCrouchSlash1Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, true, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlCrouchSlash1Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, true, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlCrouchSlash1Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, true, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+
+            // The super ("Atk4") was deep-copied from "Atk3" BEFORE "Atk3" got its cancellable window, so its 4 hits are
+            // still 0/0. Give each hit the same "StartupFrames + ActiveFrames + CooldownFrames + 1" window as the others.
+            // [NOTE] Included literally ("all slash bullets"); remove this block if the super should stay committed
+            // (it costs "SuperAtkGaugeDelta == 1", so dash-cancelling it spends the gauge).
+            BladeGirlGroundSlash4Hit1.CancellableStFrame = BladeGirlGroundSlash4Hit1.StartupFrames; // 12
+            BladeGirlGroundSlash4Hit1.CancellableEdFrame = BladeGirlGroundSlash4Hit1.StartupFrames + BladeGirlGroundSlash4Hit1.ActiveFrames + BladeGirlGroundSlash4Hit1.CooldownFrames + 1; // 12 + 2 + 1 + 1
+            BladeGirlGroundSlash4Hit2.CancellableStFrame = BladeGirlGroundSlash4Hit1.StartupFrames;
+            BladeGirlGroundSlash4Hit2.CancellableEdFrame = BladeGirlGroundSlash4Hit2.StartupFrames + BladeGirlGroundSlash4Hit2.ActiveFrames + BladeGirlGroundSlash4Hit2.CooldownFrames + 1; // 10 + 2 + 1 + 1
+            BladeGirlGroundSlash4Hit3.CancellableStFrame = BladeGirlGroundSlash4Hit1.StartupFrames;
+            BladeGirlGroundSlash4Hit3.CancellableEdFrame = BladeGirlGroundSlash4Hit3.StartupFrames + BladeGirlGroundSlash4Hit3.ActiveFrames + BladeGirlGroundSlash4Hit3.CooldownFrames + 1; // 11 + 2 + 1 + 1
+            BladeGirlGroundSlash4Hit4.CancellableStFrame = BladeGirlGroundSlash4Hit1.StartupFrames;
+            BladeGirlGroundSlash4Hit4.CancellableEdFrame = BladeGirlGroundSlash4Hit4.StartupFrames + BladeGirlGroundSlash4Hit4.ActiveFrames + BladeGirlGroundSlash4Hit4.CooldownFrames + 1; // 5 + 8 + 23 + 1
+            BladeGirlGroundSlash4Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit2.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit2.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit2.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit3.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit3.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit3.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit4.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit4.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
+            BladeGirlGroundSlash4Hit4.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
+                PbPrimitivesOverride.BladeGirlSlidingId);
 
             var BlackSaber1GroundSlash1 = underlying[PbPrimitivesOverride.BlackSaber1GroundSlash1Id];
             var BlackSaber1GroundSlash1Hit1 = BlackSaber1GroundSlash1.Hits[0];
@@ -279,7 +376,7 @@ namespace JoltCSharp {
 
             var WolverineGroundSlash1 = underlying[PbPrimitivesOverride.Wolverine1GroundSlash1Id];
             var WolverineGroundSlash1Hit1 = WolverineGroundSlash1.Hits[0];
-            WolverineGroundSlash1Hit1.StartupInvinsibleFrames = 0;
+            WolverineGroundSlash1Hit1.StartupInvincibleFrames = 0;
             WolverineGroundSlash1Hit1.HitboxOffsetX = 20f;
             WolverineGroundSlash1Hit1.HitboxOffsetY = 34f;
             WolverineGroundSlash1Hit1.HitboxHalfSizeX = 20f;
@@ -306,9 +403,23 @@ namespace JoltCSharp {
             clip is now 9 poses x 83 ms = 747 ms (~44.8 RDFs).
             */
             WolverineSummon1.Hits[0].CooldownFrames = 15;
+            // [Summon] Hits[1..3] are the "BulletType.Summon" carriers. They all play the single
+            // "SummonCarrier.aseprite" "Vanishing" clip -- a blackhole swirl: mid-dense -> very dense ->
+            // diffuse to empty. VanishingAnimRdfCnt = 25 plays the full 25-frame tag (16.66667 ms x 25).
+            // [NOTE] "ActiveFrames" no longer holds the "very dense" phase: the C++ engine trips each carrier
+            // into "Vanishing" on the very rdf it spawns its NPC (see BaseBattle::CalcSingleStep), so the swirl
+            // peaks for exactly one rdf and then diffuses. The summoned NPCs are held still for that fade by an
+            // initial "frames_to_recover" (see BaseBattle::summonNpc), so they only walk out once the swirl is gone.
+            WolverineSummon1.Hits[1].AnimName = "SummonCarrier";
+            WolverineSummon1.Hits[1].VanishingAnimRdfCnt = 25;
+            WolverineSummon1.Hits[2].AnimName = "SummonCarrier";
+            WolverineSummon1.Hits[2].VanishingAnimRdfCnt = 25;
+            WolverineSummon1.Hits[3].AnimName = "SummonCarrier";
+            WolverineSummon1.Hits[3].VanishingAnimRdfCnt = 25;
 
             var BlackThrower1TimedBomb = underlying[PbPrimitivesOverride.BlackThrower1TimedBombId];
             var BasicTimedBombHit1 = BlackThrower1TimedBomb.Hits[0];
+            var BasicTimedBombHit2 = BlackThrower1TimedBomb.Hits[1];
             BasicTimedBombHit1.Hardness = 7;
             BasicTimedBombHit1.HitAnimRdfCnt = 45;
             BasicTimedBombHit1.VanishingAnimRdfCnt = 25;
@@ -319,6 +430,8 @@ namespace JoltCSharp {
             BasicTimedBombHit1.Friction = 0;
             BasicTimedBombHit1.GravityFactor = 1.0f;
             BasicTimedBombHit1.Speed *= 1.2f;
+            BasicTimedBombHit1.FireballEmitSfxName = "gen_00_compensated";
+            BasicTimedBombHit2.FireballEmitSfxName = "Explosion1";
 
             var BlackShooter1RapidFire = underlying[PbPrimitivesOverride.BlackShooter1RapidFireId];
             var BasicRapidFireHit1 = BlackShooter1RapidFire.Hits[0];
@@ -364,6 +477,13 @@ namespace JoltCSharp {
 
             var HunterPistolCrouch = underlying[PbPrimitivesOverride.HunterPistolCrouchId];
             var HunterPistolCrouchHit1 = HunterPistolCrouch.Hits[0];
+
+            //HunterPistolHit1.FireballEmitSfxName = "PistolEmit1_compensated";
+            HunterPistolHit1.FireballEmitSfxName = "gen_00_compensated";
+            HunterPistolAirHit1.FireballEmitSfxName = HunterPistolHit1.FireballEmitSfxName;
+            HunterPistolWallHit1.FireballEmitSfxName = HunterPistolHit1.FireballEmitSfxName;
+            HunterPistolWalkingHit1.FireballEmitSfxName = HunterPistolHit1.FireballEmitSfxName;
+            HunterPistolCrouchHit1.FireballEmitSfxName = HunterPistolHit1.FireballEmitSfxName;
 
             // [NOTE] "HunterChargedPistol*" is deliberately untouched here: the charged skill and its bullet keep
 
@@ -468,16 +588,8 @@ namespace JoltCSharp {
                     }
 
                     /*
-                    [WARNING] "summon_seq" offsets are authored in the SAME pre-PPU unit as every other spatial bullet dimension above, hence they must be rectified here as well.
-
-                    Without this, a summoned NPC would be spawned at the raw pixel offsets (e.g. 24/42/60 world units instead of ~0.75/1.3/1.9), i.e. several character widths away and typically off a ledge, then killed by the "fallen death" plane on the very next frame.
+                    [REMINDER] A summoned NPC is spawned at the carrier bullet's own "HitboxOffsetX/Y" (see "BaseBattle::summonNpc"), which is already rectified above -- "BulletConfig" no longer carries a separate summon offset list.
                     */
-                    foreach (var summonWave in b.SummonSeq) {
-                        foreach (var initOffset in summonWave.InitOffsetList) {
-                            initOffset.X /= DEFAULT_PIXELS_PER_UNIT;
-                            initOffset.Y /= DEFAULT_PIXELS_PER_UNIT;
-                        }
-                    }
                 }
             }
         }

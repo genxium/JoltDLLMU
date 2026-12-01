@@ -150,15 +150,17 @@ public class TrapPlaceholder : MonoBehaviour {
         }
 
         var animatorChild = gameObject.GetComponentInChildren<Animator>();
-        Renderer renderer = animatorChild.GetComponent<Renderer>();
-
-        Bounds worldBounds = renderer.bounds;
-        Vector3 center = worldBounds.center;
-        Vector3 scaledSize = worldBounds.size;
-        ret.BoxHalfSizeX = scaledSize.x * 0.5f;
-        ret.BoxHalfSizeY = scaledSize.y * 0.5f;
-        ret.RenderBoxHalfSizeX = scaledSize.x * 0.5f;
-        ret.RenderBoxHalfSizeY = scaledSize.y * 0.5f;
+        // Authored traps are not required to carry an Animator: the map-side visual can be a plain
+        // SpriteRenderer (the runtime trap prefab is loaded separately by "AbstractJoltMapController").
+        Renderer renderer = (null != animatorChild) ? animatorChild.GetComponent<Renderer>() : gameObject.GetComponentInChildren<Renderer>();
+        if (null != renderer) {
+            Bounds worldBounds = renderer.bounds;
+            Vector3 scaledSize = worldBounds.size;
+            ret.BoxHalfSizeX = scaledSize.x * 0.5f;
+            ret.BoxHalfSizeY = scaledSize.y * 0.5f;
+            ret.RenderBoxHalfSizeX = scaledSize.x * 0.5f;
+            ret.RenderBoxHalfSizeY = scaledSize.y * 0.5f;
+        }
 
         var collidingSectionOverride = MapLayer.parseSerializableConvexPolygon(gameObject.transform.Find("CollidingSectionOverride"));
         if (null != collidingSectionOverride) {

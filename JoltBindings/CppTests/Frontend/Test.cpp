@@ -7103,19 +7103,20 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     uint32_t summonSkillId = 0;
     const Skill* summonSkill = nullptr;
     for (auto& [candSkillId, candSkill] : globalConfigConsts->skill_configs()) {
-        if (2 <= candSkill.hits_size() && 0 < candSkill.hits(1).summon_seq_size()) {
+        if (2 <= candSkill.hits_size() && globalPrimitiveConsts->ch_species().none() != candSkill.hits(1).summonee_species_id()) {
             summonSkillId = candSkillId;
             summonSkill = &candSkill;
             break;
         }
     }
     if (nullptr == summonSkill) {
-        std::cerr << "TestCase47/No skill owns a 'summon_seq' in its 2nd hit, is 'PbSkills.WolverineSummon1' missing?" << std::endl;
+        std::cerr << "TestCase47/No skill owns a 'summonee_species_id' in its 2nd hit, is 'PbSkills.WolverineSummon1' missing?" << std::endl;
         exit(1);
     }
-    const CharacterSpawnerConfig& wave = summonSkill->hits(1).summon_seq(0);
-    const int expectedSpawnCnt = wave.species_id_list_size();
-    JPH_ASSERT(1 <= expectedSpawnCnt);
+    const uint32_t summoneeSpeciesId = summonSkill->hits(1).summonee_species_id();
+    const int expectedSpawnCnt = 3; // one summoned NPC per carrier hit (hits 1..3)
+    JPH_ASSERT(globalPrimitiveConsts->ch_species().none() != summoneeSpeciesId);
+    JPH_ASSERT(4 == summonSkill->hits_size());
 
     const auto& chSpecies = globalPrimitiveConsts->ch_species();
     /*
@@ -7138,7 +7139,7 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
 
     int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
     const int shootRdfId = outerTimerRdfId + 10;
-    const int loopRdfCnt = shootRdfId + 180;
+    const int loopRdfCnt = shootRdfId + 300;
 
     int newChaserRdfId = 0;
     const uint64_t btnBCmd = APP_EncodeInput(0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
@@ -7147,12 +7148,11 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     int gaugeQuotaAtShoot = -1;
     int firstWindupRdfId = 0;
     int summonRdfId = 0;
-    float npcXAtSummon = 0, npcYAtSummon = 0;
+    int firstSummonRdfId = 0;
     int gaugeQuotaAtSummon = -1;
     int npcCntAtEnd = -1;
     int hpAtEnd = -1;
     std::vector<uint32_t> spawnedSpecies;
-    std::vector<float> spawnedXs, spawnedYs;
 
     while (loopRdfCnt > outerTimerRdfId) {
         uint64_t inSingleInput = 0;
@@ -7195,18 +7195,17 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             }
         }
 
-        // The summoned wave, i.e. "summon_seq" realized.
+        if (0 == firstSummonRdfId && 2 <= outerTimerRdf->npc_count()) {
+            firstSummonRdfId = outerTimerRdfId;
+        }
+
+        // The three carrier hits each spawn one NPC, staggered by their active/startup frames.
         if (0 == summonRdfId && (1 + expectedSpawnCnt) <= outerTimerRdf->npc_count()) {
             summonRdfId = outerTimerRdfId;
-            npcXAtSummon = npcChd.x();
-            npcYAtSummon = npcChd.y();
             gaugeQuotaAtSummon = npcChd.super_atk_gauge().quota();
             for (int k = 1; k <= expectedSpawnCnt; k++) {
-                const auto& candNpc = outerTimerRdf->npcs(k);
-                const auto& candChd = candNpc.chd();
+                const auto& candChd = outerTimerRdf->npcs(k).chd();
                 spawnedSpecies.push_back(candChd.species_id());
-                spawnedXs.push_back(candChd.x());
-                spawnedYs.push_back(candChd.y());
                 // [REMINDER] The summoned NPCs belong to the summoner's team.
                 JPH_ASSERT(npcChd.bullet_team_id() == candChd.bullet_team_id());
             }
@@ -7237,14 +7236,12 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     */
     JPH_ASSERT(firstWindupRdfId + summonSkill->hits(0).startup_frames() <= summonRdfId);
 
-    // The summon wave matches "summon_seq", all in front of the summoner and on his y.
+    // The summoned NPCs match "summonee_species_id": three staggered carriers, each one BLACKSABER1.
     JPH_ASSERT(0 != summonRdfId);
-    JPH_ASSERT(expectedSpawnCnt == (int)spawnedXs.size());
+    JPH_ASSERT(expectedSpawnCnt == (int)spawnedSpecies.size());
+    JPH_ASSERT(0 != firstSummonRdfId && firstSummonRdfId < summonRdfId);
     for (int k = 0; k < expectedSpawnCnt; k++) {
-        // [REMINDER] Wolverine1 faces +x in this setup, thus "facingFac == +1".
-        JPH_ASSERT(std::abs(spawnedXs[k] - (npcXAtSummon + wave.init_offset_list(k).x())) < 1e-3f);
-        JPH_ASSERT(std::abs(spawnedYs[k] - (npcYAtSummon + wave.init_offset_list(k).y())) < 1e-3f);
-        JPH_ASSERT(wave.species_id_list(k) == spawnedSpecies[k]);
+        JPH_ASSERT(summoneeSpeciesId == spawnedSpecies[k]);
     }
 
     // Gauge consumed once, no further summons, no further damage (the player shot exactly once).
@@ -7252,13 +7249,9 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT((1 + expectedSpawnCnt) == npcCntAtEnd);
     JPH_ASSERT(hpAfterHit == hpAtEnd);
 
-    std::cout << "TestCase47/hpAtShoot=" << hpAtShoot << " (1/10 of " << npcCc.hp() << "), hit=" << hitRdfId << ", hpAfterHit=" << hpAfterHit << ", firstWindup=" << firstWindupRdfId << ", summon=" << summonRdfId << ", npcXAtSummon=" << npcXAtSummon << ", spawnedXs=[";
-    for (int k = 0; k < (int)spawnedXs.size(); k++) {
-        std::cout << (0 == k ? "" : ", ") << spawnedXs[k];
-    }
-    std::cout << "], spawnedYs=[";
-    for (int k = 0; k < (int)spawnedYs.size(); k++) {
-        std::cout << (0 == k ? "" : ", ") << spawnedYs[k];
+    std::cout << "TestCase47/hpAtShoot=" << hpAtShoot << " (1/10 of " << npcCc.hp() << "), hit=" << hitRdfId << ", hpAfterHit=" << hpAfterHit << ", firstWindup=" << firstWindupRdfId << ", summon=" << summonRdfId << ", firstSummon=" << firstSummonRdfId << ", spawnedSpecies=[";
+    for (int k = 0; k < (int)spawnedSpecies.size(); k++) {
+        std::cout << (0 == k ? "" : ", ") << spawnedSpecies[k];
     }
     std::cout << "], gaugeQuotaAtSummon=" << gaugeQuotaAtSummon << ", npcCntAtEnd=" << npcCntAtEnd << std::endl;
     std::cout << "Passed TestCase47: Wolverine1 summoning skill used by AI\n" << std::endl;
@@ -7332,10 +7325,14 @@ void initTest46Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
 
 bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     /*
-    [TESTCASE] "Wolverine1Summon1Id" and both of its bullet behaviours.
+    [TESTCASE] "Wolverine1Summon1Id" and its bullet behaviours.
 
     - hits[0] "windup": Melee + "FromPrevHitAnyway" + "WallImpactMeleeCollision" + infinite active frames + negative "self_lock_vel_x". It must stay in StartUp for "startup_frames", retreat Wolverine1 towards the wall behind him, then be truncated by the wall impact.
-    - hits[1] "carrier": "BulletType::Summon". It must NEVER be observable as a bullet (no body, force-vanished and reaped within the same step), and its only observable effect is that "summon_seq" NPCs appear at the configured offsets on the frame it was created.
+    - hits[1..3] "carriers": "BulletType::Summon" + "MultiHitType::None", NEVER a physics body and never a collision. hits[1]
+      carries "simultaneous_multi_hit_cnt > 0", so hits[2] and hits[3] are created in the SAME RenderFrame that hits[1] is
+      created in, and each carrier spawns the NPC of its "summonee_species_id" on its OWN first ACTIVE frame -- i.e. the stagger between the
+      three summoned NPCs is a PURE "startup_frames" delay, not a multi-hit chain. Verified below by measuring the RDF gap
+      between consecutive NPC spawns against the configured "startup_frames" differences.
     */
     WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
     initTest46Data(initializerMapData, hulls, theAllocator);
@@ -7346,7 +7343,7 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     uint32_t summonSkillId = 0;
     const Skill* summonSkill = nullptr;
     for (auto& [candSkillId, candSkill] : globalConfigConsts->skill_configs()) {
-        if (2 <= candSkill.hits_size() && 0 < candSkill.hits(1).summon_seq_size()) {
+        if (2 <= candSkill.hits_size() && globalPrimitiveConsts->ch_species().none() != candSkill.hits(1).summonee_species_id()) {
             summonSkillId = candSkillId;
             summonSkill = &candSkill;
             break;
@@ -7354,7 +7351,7 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     }
     if (nullptr == summonSkill) {
         // [WARNING] "JPH_ASSERT" might be compiled out in a Release build, thus fail loudly instead of dereferencing a null pointer below.
-        std::cerr << "TestCase46/No skill owns a 'summon_seq' in its 2nd hit, is 'PbSkills.WolverineSummon1' missing?" << std::endl;
+        std::cerr << "TestCase46/No skill owns a 'summonee_species_id' in its 2nd hit, is 'PbSkills.WolverineSummon1' missing?" << std::endl;
         exit(1);
     }
     const BulletConfig& windupBc = summonSkill->hits(0);
@@ -7366,28 +7363,52 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(!windupBc.ground_impact_melee_collision());
     JPH_ASSERT(0 > windupBc.self_lock_vel_x());
 
-    const CharacterSpawnerConfig& wave = carrierBc.summon_seq(0);
-    const int expectedSpawnCnt = wave.species_id_list_size();
-    JPH_ASSERT(1 <= expectedSpawnCnt);
-    JPH_ASSERT(expectedSpawnCnt == wave.init_offset_list_size());
+    const uint32_t summoneeSpeciesId = carrierBc.summonee_species_id();
+    const int expectedSpawnCnt = 3; // one summoned NPC per carrier hit (hits 1..3)
+    JPH_ASSERT(globalPrimitiveConsts->ch_species().none() != summoneeSpeciesId);
+    JPH_ASSERT(4 == summonSkill->hits_size());
+    JPH_ASSERT(BulletType::Summon == summonSkill->hits(2).b_type());
+    JPH_ASSERT(BulletType::Summon == summonSkill->hits(3).b_type());
+    /*
+    [REMINDER] "simultaneous_multi_hit_cnt" is what creates hits[i+1] within the SAME RenderFrame that hits[i] is created in
+    (see "BaseBattle::addNewCharacterBulletToNextFrame"), hence all three carriers are born together and only their OWN
+    "startup_frames" stagger them. NO "mh_type" chaining is involved, unlike the previous "FromPrevHitActualOrActiveTimeUp"
+    scheme whose delay was (predecessor's active window + this bullet's startup).
+    */
+    JPH_ASSERT(0 == summonSkill->hits(0).simultaneous_multi_hit_cnt()); // else the carriers would ALSO be created on the cast frame
+    JPH_ASSERT(0 < summonSkill->hits(1).simultaneous_multi_hit_cnt());  // hits[1] -> hits[2]
+    JPH_ASSERT(0 < summonSkill->hits(2).simultaneous_multi_hit_cnt());  // hits[2] -> hits[3]
+    JPH_ASSERT(0 == summonSkill->hits(3).simultaneous_multi_hit_cnt()); // hits[3] is the last carrier
+    JPH_ASSERT(MultiHitType::None == summonSkill->hits(1).mh_type());
+    JPH_ASSERT(MultiHitType::None == summonSkill->hits(2).mh_type());
+    JPH_ASSERT(MultiHitType::None == summonSkill->hits(3).mh_type());
+    JPH_ASSERT(summonSkill->hits(1).startup_frames() < summonSkill->hits(2).startup_frames());
+    JPH_ASSERT(summonSkill->hits(2).startup_frames() < summonSkill->hits(3).startup_frames());
+    // Equal spacing is what makes the "22 rdf per BlackSaber" comment on "WolverineSummonCarrier2/3" hold.
+    JPH_ASSERT((summonSkill->hits(2).startup_frames() - summonSkill->hits(1).startup_frames()) == (summonSkill->hits(3).startup_frames() - summonSkill->hits(2).startup_frames()));
+    JPH_ASSERT(summonSkill->hits(1).hitbox_offset_x() < summonSkill->hits(2).hitbox_offset_x());
+    JPH_ASSERT(summonSkill->hits(2).hitbox_offset_x() < summonSkill->hits(3).hitbox_offset_x());
 
     int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
     const int castRdfId = outerTimerRdfId + 10;
     const int secondCastRdfId = castRdfId + 40;
-    const int loopRdfCnt = secondCastRdfId + 40;
+    const int loopRdfCnt = secondCastRdfId + 120;
 
     int newChaserRdfId = 0;
     const uint64_t btnCCmd = APP_EncodeInput(0, 0, 0, 0, 1, 0, 0, 0, 0, 0);
 
     int windupFirstRdfId = 0, windupActiveFirstRdfId = 0, windupReapedRdfId = 0;
     int summonRdfId = 0;
+    int firstSummonRdfId = 0;
     float xAtCast = 0, xAtSummon = 0, yAtSummon = 0;
     int gaugeQuotaBeforeCast = -1, gaugeQuotaAtCast = -1;
     int bulletIdCounterBeforeSummon = -1, bulletIdCounterAfterSummon = -1;
     int npcIdCounterBeforeSummon = -1, npcIdCounterAfterSummon = -1;
     int npcCntAfterSummon = -1, npcCntAfterSecondCast = -1;
     std::vector<uint32_t> spawnedSpecies;
-    std::vector<float> spawnedXs, spawnedYs;
+    std::vector<int> npcSpawnRdfIds; // the rdf at which npc_count reached 1, 2 and 3 respectively
+    std::vector<int> carrierFirstVanishingRdfIds; // the rdf at which each carrier was first seen in "Vanishing"
+    int carrierCntAtWindupReap = 0;
 
     while (loopRdfCnt > outerTimerRdfId) {
         uint64_t inSingleInput = 0;
@@ -7418,55 +7439,75 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             npcIdCounterBeforeSummon = outerTimerRdf->npc_id_counter();
         }
 
-        // hits[0]: the windup bullet's lifetime.
-        if (0 == windupReapedRdfId && 0 < outerTimerRdf->bullet_count()) {
-            const auto& bl0 = outerTimerRdf->bullets(0);
-            if (globalPrimitiveConsts->terminating_bullet_id() != bl0.id()) {
-                if (summonSkillId == bl0.skill_id() && 1 == bl0.active_skill_hit()) {
-                    if (0 == windupFirstRdfId) {
-                        windupFirstRdfId = outerTimerRdfId;
-                    }
-                    if (BulletState::StartUp == bl0.bl_state()) {
-                        // [REMINDER] The bullet is created with <StartUp, frames_in_bl_state = 0> and elapses exactly once per step, hence this progression must be exact.
-                        JPH_ASSERT((outerTimerRdfId - windupFirstRdfId) == bl0.frames_in_bl_state());
-                        // [REMINDER] "delay_self_vel_to_active == true" makes the startup phase a STATIONARY windup pose -- the retreat belongs to the ACTIVE phase only.
-                        JPH_ASSERT(std::abs(p1Chd.x() - xAtCast) < 1e-3f);
-                        // [REMINDER] With "delay_self_vel_to_active == true" the retreat starts only AFTER the startup phase, i.e. on the first ACTIVE frame.
-                        if (castRdfId + 2 + windupBc.startup_frames() <= outerTimerRdfId) {
-                            JPH_ASSERT(p1Chd.x() < xAtCast);
-                        }
-                    } else if (BulletState::Active == bl0.bl_state()) {
-                        if (0 == windupActiveFirstRdfId) {
-                            windupActiveFirstRdfId = outerTimerRdfId;
-                        }
-                    }
+        // hits[0]: the windup bullet's lifetime (scan by skill+hit so the chained carriers don't mask it).
+        if (0 == windupReapedRdfId && 0 != windupFirstRdfId) {
+            const Bullet* bl0 = nullptr;
+            for (int bi = 0; bi < outerTimerRdf->bullet_count(); bi++) {
+                const auto& cand = outerTimerRdf->bullets(bi);
+                if (globalPrimitiveConsts->terminating_bullet_id() == cand.id()) break;
+                if (summonSkillId == cand.skill_id() && 1 == cand.active_skill_hit()) { bl0 = &cand; break; }
+            }
+            if (nullptr == bl0) {
+                windupReapedRdfId = outerTimerRdfId;
+                /*
+                [REMINDER] All three carriers are created in the SAME RenderFrame the windup starts vanishing in (because
+                hits[1] carries "simultaneous_multi_hit_cnt > 0"), hence by the time the windup is reaped they must all be
+                present already -- under the previous chained scheme only the 1st carrier existed here.
+                */
+                for (int ci = 0; ci < outerTimerRdf->bullet_count(); ci++) {
+                    const auto& cand = outerTimerRdf->bullets(ci);
+                    if (globalPrimitiveConsts->terminating_bullet_id() == cand.id()) break;
+                    if (summonSkillId == cand.skill_id() && 1 < cand.active_skill_hit()) ++carrierCntAtWindupReap;
                 }
+            } else if (BulletState::StartUp == bl0->bl_state()) {
+                // [REMINDER] The bullet is created with <StartUp, frames_in_bl_state = 0> and elapses exactly once per step, hence this progression must be exact.
+                JPH_ASSERT((outerTimerRdfId - windupFirstRdfId) == bl0->frames_in_bl_state());
+                // [REMINDER] "delay_self_vel_to_active == true" makes the startup phase a STATIONARY windup pose -- the retreat belongs to the ACTIVE phase only.
+                JPH_ASSERT(std::abs(p1Chd.x() - xAtCast) < 1e-3f);
+                // [REMINDER] With "delay_self_vel_to_active == true" the retreat starts only AFTER the startup phase, i.e. on the first ACTIVE frame.
+                if (castRdfId + 2 + windupBc.startup_frames() <= outerTimerRdfId) {
+                    JPH_ASSERT(p1Chd.x() < xAtCast);
+                }
+            } else if (BulletState::Active == bl0->bl_state() && 0 == windupActiveFirstRdfId) {
+                windupActiveFirstRdfId = outerTimerRdfId;
+            }
+        } else if (0 == windupFirstRdfId && 0 < outerTimerRdf->bullet_count()) {
+            for (int bi = 0; bi < outerTimerRdf->bullet_count(); bi++) {
+                const auto& cand = outerTimerRdf->bullets(bi);
+                if (globalPrimitiveConsts->terminating_bullet_id() == cand.id()) break;
+                if (summonSkillId == cand.skill_id() && 1 == cand.active_skill_hit()) { windupFirstRdfId = outerTimerRdfId; break; }
             }
         }
-        if (0 == windupReapedRdfId && 0 != windupFirstRdfId && 0 == outerTimerRdf->bullet_count()) {
-            windupReapedRdfId = outerTimerRdfId;
+
+        if (0 == firstSummonRdfId && 1 <= outerTimerRdf->npc_count()) {
+            firstSummonRdfId = outerTimerRdfId;
+        }
+        if ((int)npcSpawnRdfIds.size() < outerTimerRdf->npc_count()) {
+            npcSpawnRdfIds.push_back(outerTimerRdfId);
+        }
+        /*
+        [REMINDER] A carrier enters "Vanishing" with "frames_in_bl_state == 0" exactly ONCE, on the very rdf it spawns
+        its NPC (see the trip in "BaseBattle::CalcSingleStep"), hence this yields one entry per carrier, in hit order.
+        */
+        for (int bi = 0; bi < outerTimerRdf->bullet_count(); bi++) {
+            const auto& cand = outerTimerRdf->bullets(bi);
+            if (globalPrimitiveConsts->terminating_bullet_id() == cand.id()) break;
+            if (summonSkillId == cand.skill_id() && 1 < cand.active_skill_hit() && BulletState::Vanishing == cand.bl_state() && 0 == cand.frames_in_bl_state()) {
+                carrierFirstVanishingRdfIds.push_back(outerTimerRdfId);
+            }
         }
 
-        // hits[1]: the only observable effect of the carrier bullet.
-        if (0 == summonRdfId && 0 < expectedSpawnCnt && expectedSpawnCnt <= outerTimerRdf->npc_count()) {
+        // The three carrier hits each spawn one NPC, staggered by their active/startup frames.
+        if (0 == summonRdfId && expectedSpawnCnt <= outerTimerRdf->npc_count()) {
             summonRdfId = outerTimerRdfId;
             xAtSummon = p1Chd.x();
             yAtSummon = p1Chd.y();
             bulletIdCounterAfterSummon = outerTimerRdf->bullet_id_counter();
             npcIdCounterAfterSummon = outerTimerRdf->npc_id_counter();
             npcCntAfterSummon = outerTimerRdf->npc_count();
-            // [REMINDER] The carrier NEVER becomes a visible bullet, because "applySummonBulletsToNextFrame" force-vanishes it and "leftShiftDeadBullets" reaps it within the same step.
-            for (int i = 0; i < outerTimerRdf->bullet_count(); i++) {
-                const auto& candBl = outerTimerRdf->bullets(i);
-                if (globalPrimitiveConsts->terminating_bullet_id() == candBl.id()) break;
-                JPH_ASSERT(2 != candBl.active_skill_hit() || summonSkillId != candBl.skill_id());
-            }
             for (int i = 0; i < expectedSpawnCnt; i++) {
-                const auto& candNpc = outerTimerRdf->npcs(i);
-                const auto& candChd = candNpc.chd();
+                const auto& candChd = outerTimerRdf->npcs(i).chd();
                 spawnedSpecies.push_back(candChd.species_id());
-                spawnedXs.push_back(candChd.x());
-                spawnedYs.push_back(candChd.y());
             }
         }
         if (0 != summonRdfId && secondCastRdfId < outerTimerRdfId) {
@@ -7499,33 +7540,56 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(xAtCast - 15.0f > xAtSummon);
     JPH_ASSERT(-90.0f < xAtSummon);
     JPH_ASSERT(npcIdCounterBeforeSummon + expectedSpawnCnt == npcIdCounterAfterSummon);
-    // [REMINDER] The invisible carrier consumed exactly ONE bullet id while leaving no visible bullet behind, and the reaped windup consumed none.
-    JPH_ASSERT(bulletIdCounterBeforeSummon + 1 == bulletIdCounterAfterSummon);
+    // [REMINDER] Each of the three invisible carriers consumed exactly ONE bullet id.
+    JPH_ASSERT(bulletIdCounterBeforeSummon + expectedSpawnCnt == bulletIdCounterAfterSummon);
     JPH_ASSERT(npcCntAfterSummon == expectedSpawnCnt);
-    JPH_ASSERT(expectedSpawnCnt == (int)spawnedXs.size());
+    JPH_ASSERT(expectedSpawnCnt == (int)spawnedSpecies.size());
+    JPH_ASSERT(0 != firstSummonRdfId && firstSummonRdfId < summonRdfId);
     for (int k = 0; k < expectedSpawnCnt; k++) {
-        /*
-        [REMINDER] Wolverine1 faces +x in this setup, thus "facingFac == +1", and "addNewNpcToNextFrame" cancels "shrinked_capsule_half_height" so that the summoned NPC's FEET y matches the summoner's y.
-        */
-        const float expectedX = xAtSummon + wave.init_offset_list(k).x();
-        const float expectedY = yAtSummon + wave.init_offset_list(k).y();
-        JPH_ASSERT(std::abs(spawnedXs[k] - expectedX) < 1e-3f);
-        JPH_ASSERT(std::abs(spawnedYs[k] - expectedY) < 1e-3f);
-        JPH_ASSERT(wave.species_id_list(k) == spawnedSpecies[k]);
+        JPH_ASSERT(summoneeSpeciesId == spawnedSpecies[k]);
     }
-    JPH_ASSERT(0.0f < (spawnedXs[expectedSpawnCnt - 1] - spawnedXs[0])); // all in front, in ascending order
+
+    /*
+    [REMINDER] The stagger must be EXACTLY the configured "startup_frames" difference, and it must be observable as three
+    distinct spawn rdfs -- that is the whole point of driving the delay with "startup_frames" instead of "mh_type" chaining.
+    */
+    JPH_ASSERT(expectedSpawnCnt == carrierCntAtWindupReap);
+    JPH_ASSERT(expectedSpawnCnt == (int)npcSpawnRdfIds.size());
+    for (int k = 1; k < expectedSpawnCnt; k++) {
+        const int actualGap = npcSpawnRdfIds[k] - npcSpawnRdfIds[k - 1];
+        const int expectedGap = summonSkill->hits(k + 1).startup_frames() - summonSkill->hits(k).startup_frames();
+        if (expectedGap != actualGap) {
+            std::cerr << "TestCase46/Summon stagger mismatch at top=" << k << ": expected " << expectedGap << " rdf, got " << actualGap << " rdf" << std::endl;
+            exit(1);
+        }
+    }
+
+    /*
+    [REMINDER] Every carrier must be tripped into "Vanishing" on the very rdf its NPC shows up, i.e. its "Active"
+    phase is exactly ONE rdf and no "active_frames" timer is involved (see "BaseBattle::CalcSingleStep").
+    */
+    if (expectedSpawnCnt != (int)npcSpawnRdfIds.size() || expectedSpawnCnt != (int)carrierFirstVanishingRdfIds.size()) {
+        std::cerr << "TestCase46/Unexpected spawn/vanish bookkeeping: npcSpawnRdfCnt=" << npcSpawnRdfIds.size() << ", carrierVanishingRdfCnt=" << carrierFirstVanishingRdfIds.size() << ", expected=" << expectedSpawnCnt << std::endl;
+        exit(1);
+    }
+    for (int k = 0; k < expectedSpawnCnt; k++) {
+        if (npcSpawnRdfIds[k] != carrierFirstVanishingRdfIds[k]) {
+            std::cerr << "TestCase46/Carrier vanish rdf mismatch at top=" << k << ": npcSpawnRdf=" << npcSpawnRdfIds[k] << ", carrierFirstVanishingRdf=" << carrierFirstVanishingRdfIds[k] << std::endl;
+            exit(1);
+        }
+    }
 
     // The gauge isn't replenishable, hence a second cast must not spawn anything.
     JPH_ASSERT(0 != npcCntAfterSecondCast);
     JPH_ASSERT(npcCntAfterSummon == npcCntAfterSecondCast);
 
-    std::cout << "TestCase46/windupFirst=" << windupFirstRdfId << ", windupActiveFirst=" << windupActiveFirstRdfId << ", windupReaped=" << windupReapedRdfId << ", summon=" << summonRdfId << ", xAtCast=" << xAtCast << ", xAtSummon=" << xAtSummon << ", spawnedXs=[";
-    for (int k = 0; k < (int)spawnedXs.size(); k++) {
-        std::cout << (0 == k ? "" : ", ") << spawnedXs[k];
+    std::cout << "TestCase46/windupFirst=" << windupFirstRdfId << ", windupActiveFirst=" << windupActiveFirstRdfId << ", windupReaped=" << windupReapedRdfId << ", summon=" << summonRdfId << ", firstSummon=" << firstSummonRdfId << ", xAtCast=" << xAtCast << ", xAtSummon=" << xAtSummon << ", spawnedSpecies=[";
+    for (int k = 0; k < (int)spawnedSpecies.size(); k++) {
+        std::cout << (0 == k ? "" : ", ") << spawnedSpecies[k];
     }
-    std::cout << "], spawnedYs=[";
-    for (int k = 0; k < (int)spawnedYs.size(); k++) {
-        std::cout << (0 == k ? "" : ", ") << spawnedYs[k];
+    std::cout << "], npcSpawnRdfs=[";
+    for (int k = 0; k < (int)npcSpawnRdfIds.size(); k++) {
+        std::cout << (0 == k ? "" : ", ") << npcSpawnRdfIds[k];
     }
     std::cout << "], gaugeQuotaBeforeCast=" << gaugeQuotaBeforeCast << ", gaugeQuotaAtCast=" << gaugeQuotaAtCast << ", npcCntAfterSecondCast=" << npcCntAfterSecondCast << std::endl;
     std::cout << "Passed TestCase46: Wolverine1 summoning skill\n" << std::endl;

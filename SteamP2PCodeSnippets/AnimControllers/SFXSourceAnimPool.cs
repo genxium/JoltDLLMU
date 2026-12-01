@@ -18,6 +18,31 @@ public class SFXSourceAnimPool : AbstractCacheableAnimNodePool<IMessage, Enum, I
                 switch (bulletConfig.BType) {
                     case BulletType.Melee:
                         return bulletConfig.CharacterEmitSfxName;
+                    case BulletType.Summon:
+                        /*
+                        [Summon] A carrier's StartUp is the pure spawn DELAY ("StartupFrames" 8/30/52, staggered by
+                        "SimultaneousMultiHitCnt" in "PbSkills.WolverineSummonCarrier*"), NOT an animation -- see the
+                        "BulletType.Summon" branch of "JoltBulletAnimController.updateAnimUnderlying". Its emit SFX
+                        belongs to the ACTIVE frame where the NPC actually pops in, exactly like the swirl sprite, so
+                        stay silent here instead of blaring at the cast frame and holding a node that would be retired.
+                        */
+                        return "";
+                    default:
+                        return bulletConfig.FireballEmitSfxName;
+                }
+            case BulletState.Active:
+                // [REMINDER] For a NON-MELEE bullet the emit clip owns the whole StartUp + Active stretch.
+                // The SFX node only stays alive while this method returns a non-empty name: the caller skips
+                // "GetOrCreateAnimNode" otherwise, and "HideInactiveAnimNodes" then retires the node and calls
+                // "audioSource.Stop()". Before this case existed, the emit was cut the moment StartUp ended
+                // (StartupFrames = 4 RDFs, ~67 ms), so nothing longer than that ever played past its attack.
+                // Melee keeps the old behaviour -- a swing whoosh is meant to be short.
+                // [Summon] is the exception to the "whole StartUp + Active stretch" rule: its StartUp is silent
+                // (see above), so this Active stretch is the ENTIRE emit -- and it must NOT be offset by
+                // "StartupFrames" in "SFXSourceAnimController".
+                switch (bulletConfig.BType) {
+                    case BulletType.Melee:
+                        return "";
                     default:
                         return bulletConfig.FireballEmitSfxName;
                 }

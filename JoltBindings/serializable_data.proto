@@ -179,8 +179,6 @@ enum CharacterState {
 
     InAirIdle1BySlipJump = 30;
 
-    TurnAround = 31;
-
     OnWallIdle1 = 128; 
 
     CrouchIdle1 = 256; 
@@ -274,7 +272,7 @@ message CharacterConfig {
     
     int32 lay_down_frames_to_recover = 6;
 
-    int32 get_up_invinsible_frames = 7;
+    int32 get_up_invincible_frames = 7;
     int32 get_up_frames_to_recover = 8;
 
     float speed = 9;
@@ -303,12 +301,14 @@ message CharacterConfig {
     InventorySlotConfig super_atk_gauge = 27; 
 
     int32 ground_dodged_frames_to_recover = 28;
-    int32 ground_dodged_frames_invinsible = 29;
+    int32 ground_dodged_frames_invincible = 29;
     float ground_dodged_speed = 30; // TODO: For better flexibility, should allow "configurable list of speed keyframes", like that of "Hurtboxes"  
     bool  has_vision_reaction = 31;
 
     int32 walkstopping_inertia_rdf_count = 32;
-    int32 turnaround_inertia_rdf_count = 33;
+
+    reserved 33; // "turnaround_inertia_rdf_count" was never read by the engine nor the frontend, and turning is not animatable on a 2D sprite anyway (see "JoltCharacterAnimController.updateAnimUnderlying"), so it is gone rather than left as a dead knob.
+
     int32 fallstopping_inertia_rdf_count = 34;
 
     float capsule_radius = 35;
@@ -383,10 +383,10 @@ message CharacterConfig {
     bool npc_not_hunting_in_air_oppo_ch = 94;
 
     int32 transform_into_frames_to_recover = 95;
-    int32 transform_into_frames_invinsible = 96;
+    int32 transform_into_frames_invincible = 96;
 
     int32 awaking_frames_to_recover = 97;
-    int32 awaking_frames_invinsible = 98;
+    int32 awaking_frames_invincible = 98;
 
     bool use_idle1_as_flying_idle = 99;
 
@@ -401,8 +401,9 @@ message CharacterConfig {
     int32 ground_dodge_enabled_by_rdf_cnt_from_beginning = 107;
 
     bool has_in_air_walking_anim = 110; 
-    bool has_turn_around_anim = 111;
-    bool has_in_air_turn_around_anim = 112;
+
+    reserved 111, 112; // "has_turn_around_anim"(111) and "has_in_air_turn_around_anim"(112) were removed: a 2D sprite cannot scrub a turn-around clip correctly (see "JoltCharacterAnimController.updateAnimUnderlying"), so no character may declare one any more.
+
     bool has_walk_stopping_anim = 113; 
     bool has_in_air_walk_stopping_anim = 114; 
     bool has_dimmed_anim = 115;
@@ -501,7 +502,7 @@ message CharacterDownsync {
 
     int32 new_birth_rdf_countdown = 27;
 
-    int32 frames_invinsible = 28;
+    int32 frames_invincible = 28;
 
     int32 parry_prep_rdf_cnt_down = 29;
 
@@ -701,14 +702,12 @@ enum MultiHitType {
       e. References the prev hit even if blocked
      */
     None=0;
-    FromEmission = 1;
     FromFirstHitActual = 2;
     FromFirstHitAnyway = 3;
     FromPrevHitActual = 4;
     FromPrevHitAnyway = 5;
     FromVisionSeekOrDefault = 6;
     FromPrevHitActualOrActiveTimeUp = 7;
-    FromEmissionJustActive = 8;
 }
 
 enum SkillInvocation {
@@ -720,7 +719,7 @@ enum SkillInvocation {
 
 message BulletConfig {
     int32 startup_frames = 1;
-    int32 startup_invinsible_frames = 2;
+    int32 startup_invincible_frames = 2;
     int32 cancellable_st_frame = 3;
     int32 cancellable_ed_frame = 4;
     int32 active_frames = 5;
@@ -761,7 +760,7 @@ message BulletConfig {
 
     int32 hardness = 31;
     int32 self_extra_hardness = 32;
-    int32 hit_invinsible_frames = 33;
+    int32 hit_invincible_frames = 33;
 
     int32 perp_acc_mag = 34; // acceleration magnitude perpendicular to instantaneous velocity per second
 
@@ -833,7 +832,8 @@ message BulletConfig {
     optional PbQuat init_q = 81;
 
     optional float air_linear_damping = 82;
-    repeated CharacterSpawnerConfig summon_seq = 83;
+    uint32 summonee_species_id = 83;
+    bool emission_induced = 84; // true = burst-spawned via the emitter's "simultaneous_multi_hit_cnt"; waives hit-index match in the melee bullet cleanup
 
     BuffConfig buff_config = 1031;
 
@@ -912,7 +912,7 @@ message TrapConfig {
 
     int32 contact_damage = 5;
     int32 hit_stun_frames = 6;
-    int32 hit_invinsible_frames = 7;
+    int32 hit_invincible_frames = 7;
     bool deactivatable = 8;
 
     int32 hardness = 9;
@@ -1277,7 +1277,7 @@ message BuffConfig {
     int32 character_hardness_delta = 9;
     int32 melee_hardness_delta = 10;
     int32 fireball_hardness_delta = 11;
-    bool invinsible = 12;
+    bool invincible = 12;
     uint32 xform_ch_species_id = 13;
     bool repel_soft_pushback = 14;
     bool omit_gravity = 15;

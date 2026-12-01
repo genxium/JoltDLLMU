@@ -255,7 +255,7 @@ namespace JoltCSharp {
 
              BulletConfig BasicBladeHit1 = new BulletConfig {
                 StartupFrames = 5,
-                              StartupInvinsibleFrames = 3,
+                              StartupInvincibleFrames = 3,
                               ActiveFrames = 12,
                               HitStunFrames = 18,
                               BlockStunFrames = 8,
@@ -286,7 +286,7 @@ namespace JoltCSharp {
 
              BulletConfig BasicBladeHit2 = new BulletConfig {
                 StartupFrames = 6,
-                              StartupInvinsibleFrames = 3,
+                              StartupInvincibleFrames = 3,
                               ActiveFrames = 12,
                               HitStunFrames = 20,
                               BlockStunFrames = 8,
@@ -317,7 +317,7 @@ namespace JoltCSharp {
 
              BulletConfig BasicBladeHit3 = new BulletConfig {
                 StartupFrames = 15,
-                              StartupInvinsibleFrames = 10,
+                              StartupInvincibleFrames = 10,
                               ActiveFrames = 12,
                               HitStunFrames = 40,
                               BlockStunFrames = 8,
@@ -346,7 +346,7 @@ namespace JoltCSharp {
 
              BulletConfig BasicBladeCrouchHit1 = new BulletConfig {
                 StartupFrames = 5,
-                              StartupInvinsibleFrames = 2,
+                              StartupInvincibleFrames = 2,
                               ActiveFrames = 12,
                               HitStunFrames = 18,
                               BlockStunFrames = 8,
@@ -442,7 +442,7 @@ namespace JoltCSharp {
 
              BulletConfig BasicGroundDashingHit1 = new BulletConfig {
                 StartupFrames = 4,
-                              StartupInvinsibleFrames = 2,
+                              StartupInvincibleFrames = 2,
                               ActiveFrames = 12,
                               CooldownFrames = 5,
                               PushbackVelX = primitiveConsts.NoLockVel,
@@ -456,7 +456,7 @@ namespace JoltCSharp {
 
              BulletConfig BasicAirDashingHit1 = new BulletConfig {
                 StartupFrames = 4,
-                              StartupInvinsibleFrames = 2,
+                              StartupInvincibleFrames = 2,
                               ActiveFrames = 12,
                               CooldownFrames = 5,
                               PushbackVelX = primitiveConsts.NoLockVel,
@@ -472,7 +472,7 @@ namespace JoltCSharp {
 
              BulletConfig BasicSlidingHit1 = new BulletConfig {
                 StartupFrames = 4,
-                              StartupInvinsibleFrames = 2,
+                              StartupInvincibleFrames = 2,
                               ActiveFrames = 12,
                               CooldownFrames = 5,
                               VanishingAnimRdfCnt = 25,
@@ -539,7 +539,7 @@ namespace JoltCSharp {
 
             BulletConfig BladeGirlDiverImpactHit1 = new BulletConfig {
                 StartupFrames = 5,
-                              StartupInvinsibleFrames = 3,
+                              StartupInvincibleFrames = 3,
                               ActiveFrames = primitiveConsts.MagicRdfCntInfinite,
                               HitStunFrames = 18,
                               BlockStunFrames = 8,
@@ -643,7 +643,6 @@ namespace JoltCSharp {
                               HitSfxName = "Piercing",
                               HitOnRockSfxName = "Vanishing7",
                               RenderRotationAlongVelocity = false,
-                              MhType = MultiHitType.FromEmission,
                               SimultaneousMultiHitCnt = 3,
             };
 
@@ -651,6 +650,7 @@ namespace JoltCSharp {
                 .SetStartupFrames(BasicRapidFireHit1.StartupFrames + 9)
                 .SetHitboxOffsets(16f, BlackShooter1RapidFireOffsetY + 4f)
                 .SetSimultaneousMultiHitCnt(2);
+             BasicRapidFireHit2.EmissionInduced = true;
 
              BulletConfig BasicRapidFireHit3 = new BulletConfig(BasicRapidFireHit2)
                 .SetStartupFrames(BasicRapidFireHit2.StartupFrames + 9)
@@ -823,7 +823,7 @@ namespace JoltCSharp {
 
              BulletConfig SlowButPowerfulBladeHit1 = new BulletConfig {
                 StartupFrames = 50,
-                              StartupInvinsibleFrames = 5,
+                              StartupInvincibleFrames = 5,
                               ActiveFrames = 10,
                               HitStunFrames = 56,
                               BlockStunFrames = 40,
@@ -861,7 +861,7 @@ namespace JoltCSharp {
 
              BulletConfig SlowButPowerfulBladeHit2 = new BulletConfig {
                 StartupFrames = 25,
-                              StartupInvinsibleFrames = 5,
+                              StartupInvincibleFrames = 5,
                               ActiveFrames = 5,
                               HitStunFrames = 30,
                               BlockStunFrames = 40,
@@ -890,7 +890,7 @@ namespace JoltCSharp {
 
              BulletConfig SlowButPowerfulBladeHit3 = new BulletConfig {
                 StartupFrames = 35,
-                              StartupInvinsibleFrames = 5,
+                              StartupInvincibleFrames = 5,
                               ActiveFrames = 10,
                               HitStunFrames = MAGIC_RDF_CNT_INFINITE,
                               BlowUp = true,
@@ -977,7 +977,23 @@ namespace JoltCSharp {
 
              - hits[0] is an infinite-active, 0-damage melee "windup". It also RETREATS Wolverine1 by assigning a negative "SelfLockVelX" (facing-relative, see "BaseBattle::processDelayedBulletSelfVel").
                Its real purpose is to terminate on wall contact: "WallImpactMeleeCollision" truncates the attack in "BaseBattle::postStepSingleChdStateCorrection", and once Wolverine1's <active_skill_id, active_skill_hit> no longer matches the bullet's, the bullet is force-vanished and "MhType == FromPrevHitAnyway" spawns hits[1].
-             - hits[1] is a "BulletType.Summon" carrier which never collides. The engine spawns "SummonSeq" NPCs on the frame the carrier is created and reaps it immediately, see "BaseBattle::applySummonBulletsToNextFrame".
+             - hits[1..3] are three "BulletType.Summon" carriers, one BlackSaber1 each. A carrier never collides: it takes the "BulletType::Summon" early-return of "BaseBattle::CalcSingleStep"'s post-physics job, which spawns the NPC of its "summonee_species_id" on its FIRST ACTIVE frame.
+
+             [REMINDER] The stagger between the three carriers is a PURE per-bullet "StartupFrames" delay, the same idiom as
+             "BlackShooter1RapidFire" staggers its 4 hits:
+               - hits[1] carries "SimultaneousMultiHitCnt == 2", hence "BaseBattle::addNewCharacterBulletToNextFrame"
+                 also creates hits[2] and hits[3] within the SAME RenderFrame (each hit's own nonzero count asks for
+                 another one round the loop), and all three get their own "HitboxOffsetX";
+               - each carrier then becomes "Active" -- i.e. spawns its NPC -- after ITS OWN "StartupFrames", so with
+                 "startup_frames" 8/30/52 the three NPCs pop in exactly 22 rdf (== 366.67 ms) apart;
+               - that same Active rdf is also where the carrier is tripped into "Vanishing" (see
+                 "BaseBattle::CalcSingleStep"), hence its "Active" phase lasts exactly ONE rdf and "ActiveFrames" no
+                 longer controls how long a swirl holds.
+             All three carriers are "MultiHitType.None": the burst is created by "SimultaneousMultiHitCnt" and the stagger is
+             each carrier's own "StartupFrames", i.e. there is NO "mh_type" chaining involved and the summon never depends
+             on any predecessor's "ActiveFrames".
+             [WARNING] hits[0] MUST keep "SimultaneousMultiHitCnt == 0", otherwise the carriers would also be created on the
+             CAST frame instead of on the windup's wall-impact vanish.
              */
              BulletConfig WolverineSummonWindup = new BulletConfig {
                 StartupFrames = 10,
@@ -988,7 +1004,6 @@ namespace JoltCSharp {
                               BlockStunFrames = 0,
                               PushbackVelX = primitiveConsts.NoLockVel,
                               PushbackVelY = primitiveConsts.NoLockVel,
-                              // [REMINDER] "self_lock_vel_x" is facing-relative and, with "DelaySelfVelToActive == true" plus an INFINITE "ActiveFrames", it is driven for the WHOLE active phase -- i.e. the startup phase is the windup pose, and the active phase is the retreat that keeps backing up until a wall impact ends the skill.
                               SelfLockVelX = -2.5f * BATTLE_DYNAMICS_FPS,
                               SelfLockVelY = primitiveConsts.NoLockVel,
                               SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
@@ -1005,7 +1020,6 @@ namespace JoltCSharp {
                               MhType = MultiHitType.FromPrevHitAnyway,
                               Hardness = 999,
                               WallImpactMeleeCollision = true,
-                              // [WARNING] "GroundImpactMeleeCollision" MUST stay false, otherwise the ground branch of the same wall/ground-impact chain would preempt the wall branch on every grounded frame.
                               GroundImpactMeleeCollision = false,
                               AllowsWalking = false,
                               DelaySelfVelToActive = true,
@@ -1013,47 +1027,71 @@ namespace JoltCSharp {
                               VanishingAnimRdfCnt = 0,
              };
 
-             BulletConfig WolverineSummonCarrier = new BulletConfig {
-                StartupFrames = 0,
-                              ActiveFrames = primitiveConsts.MagicRdfCntInfinite,
-                              CooldownFrames = 0,
+             BulletConfig WolverineSummonCarrier1 = new BulletConfig {
+                StartupFrames = 8, // 1st BlackSaber pops in at (carrier creation rdf + 8 + 2), see the note above
+                              ActiveFrames = 12,
+                              CooldownFrames = 2,
                               Damage = 0,
                               BType = BulletType.Summon,
-                              MhType = MultiHitType.None,
+                              MhType = MultiHitType.None, // the stagger lives in "StartupFrames", NOT in a multi-hit chain
+                              SimultaneousMultiHitCnt = 2, // also create "hits[2]" and "hits[3]" within this SAME RenderFrame
                               NoHitAnim = true,
-                              VanishingAnimRdfCnt = 0,
-                              // [REMINDER] A zero hitbox is explicitly allowed for "BulletType.Summon" by "BaseBattle::addNewCharacterBulletToNextFrame", because such a bullet never creates a physics body.
+                              VanishingAnimRdfCnt = 12,
+                              AnimName = "SummonCarrier",
+                              HitboxOffsetX = Wolverine1SummonOffsetX1,
+                              HitboxOffsetY = Wolverine1SummonOffsetY,
                               HitboxHalfSizeX = 0f,
                               HitboxHalfSizeY = 0f,
              };
+             WolverineSummonCarrier1.SummoneeSpeciesId = SPECIES_BLACKSABER1;
 
-             WolverineSummonCarrier.SummonSeq.Add(new CharacterSpawnerConfig {
-                 // [REMINDER] "CutoffRdfId" is intentionally unused, all entries of "summon_seq" are spawned on the frame the carrier bullet is created.
-                 CutoffRdfId = 0,
-                 SpeciesIdList = { SPECIES_BLACKSABER1, SPECIES_BLACKSABER1, SPECIES_BLACKSABER1 },
-                 InitOffsetList = {
-                     new PbVec2 { X = Wolverine1SummonOffsetX1, Y = Wolverine1SummonOffsetY },
-                     new PbVec2 { X = Wolverine1SummonOffsetX2, Y = Wolverine1SummonOffsetY },
-                     new PbVec2 { X = Wolverine1SummonOffsetX3, Y = Wolverine1SummonOffsetY },
-                 },
-             });
+             BulletConfig WolverineSummonCarrier2 = new BulletConfig {
+                StartupFrames = 30, // 22 rdf after the 1st
+                              ActiveFrames = 12,
+                              CooldownFrames = 2,
+                              Damage = 0,
+                              BType = BulletType.Summon,
+                              MhType = MultiHitType.None,
+                              SimultaneousMultiHitCnt = 1, // also create "hits[3]" within this SAME RenderFrame
+                              EmissionInduced = true,
+                              NoHitAnim = true,
+                              VanishingAnimRdfCnt = 12,
+                              AnimName = "SummonCarrier",
+                              HitboxOffsetX = Wolverine1SummonOffsetX2,
+                              HitboxOffsetY = Wolverine1SummonOffsetY,
+                              HitboxHalfSizeX = 0f,
+                              HitboxHalfSizeY = 0f,
+             };
+             WolverineSummonCarrier2.SummoneeSpeciesId = SPECIES_BLACKSABER1;
+
+             BulletConfig WolverineSummonCarrier3 = new BulletConfig {
+                StartupFrames = 52, // 22 rdf after the 2nd
+                              ActiveFrames = 12, // [REMINDER] Not the swirl's hold time any more, see the note above
+                              CooldownFrames = 2,
+                              Damage = 0,
+                              BType = BulletType.Summon,
+                              MhType = MultiHitType.None,
+                              SimultaneousMultiHitCnt = 0, // last carrier, nothing left to create
+                              EmissionInduced = true,
+                              NoHitAnim = true,
+                              VanishingAnimRdfCnt = 12,
+                              AnimName = "SummonCarrier",
+                              HitboxOffsetX = Wolverine1SummonOffsetX3,
+                              HitboxOffsetY = Wolverine1SummonOffsetY,
+                              HitboxHalfSizeX = 0f,
+                              HitboxHalfSizeY = 0f,
+             };
+             WolverineSummonCarrier3.SummoneeSpeciesId = SPECIES_BLACKSABER1;
 
              Skill WolverineSummon1 = new Skill {
                 Id = Wolverine1Summon1Id,
-                   /*
-                   [REMINDER] Same idiom as "BladeGirlDiverImpactHit1": the ACTIVE phase is infinite and "RecoveryFrames" is the plain "StartupFrames + ActiveFrames + CooldownFrames" sum, so the attack state is terminated by the IMPACT event itself -- here "WallImpactMeleeCollision", which sets "frames_to_recover = cooldown_frames" on contact (that is the "diver impact" ground-impact chain, transposed to a wall).
-
-                   Together with "DelaySelfVelToActive == true" this makes the startup phase the stationary windup pose and the whole active phase the retreat, which only ends when he actually backs into a wall (the windup hitbox is deliberately a near-point, see below, so a character contact is not a practical terminator).
-                   */
                    RecoveryFrames = WolverineSummonWindup.StartupFrames+WolverineSummonWindup.ActiveFrames+WolverineSummonWindup.CooldownFrames,
                    RecoveryFramesOnBlock = WolverineSummonWindup.StartupFrames+WolverineSummonWindup.ActiveFrames+WolverineSummonWindup.CooldownFrames,
                    RecoveryFramesOnHit = WolverineSummonWindup.StartupFrames+WolverineSummonWindup.ActiveFrames+WolverineSummonWindup.CooldownFrames,
                    InvocationType = SkillInvocation.RisingEdge,
-                   // [REMINDER] "Atk4" keeps this super attack out of the "Atk1/Atk2/Atk3" ground-slash combo states, and its animation loops (see "WOLVERINE1.LoopingChStates") because the retreat phase has no fixed length.
                    BoundChState = CharacterState.Atk4,
-                   // [REMINDER] Gated by "SuperAtkGauge" (QuotaIv, quota 1, non-replenishable) instead of "MpDelta".
                    SuperAtkGaugeDelta = 1,
-             }.AddHit(WolverineSummonWindup).AddHit(WolverineSummonCarrier);
+             }.AddHit(WolverineSummonWindup).AddHit(WolverineSummonCarrier1).AddHit(WolverineSummonCarrier2).AddHit(WolverineSummonCarrier3);
 
              Skill RedRidinghoodGroundPistol1 = new Skill {
                 Id = RedRidinghoodGroundPistol1Id,

@@ -74,16 +74,6 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
     bool hasVisionHit = visionHitCollector.HadHit();
     initVisionShape.Release();
 
-#ifndef  NDEBUG
-    /*
-    if (8589934593UL == selfUd) {
-        std::ostringstream oss;
-        oss << "@currRdfId=" << currRdfId << ", (selfUd=" << selfUd << ", visionHitCollector.hitsCnt=" << visionHitCollector.mHits.size() << "), pos=(" << currChd.x() << ", " << currChd.y() << "), vel=(" << currChd.vel_x() << ", " << currChd.vel_y() << ")" << std::endl;
-        Debug::Log(oss.str(), DColor::Orange);
-    }
-    */
-#endif // ! NDEBUG
-
     /*
     Now that we've got all entities in vision, will start handling each.
     */
@@ -259,15 +249,6 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
     int inheritedDirX = ifDecodedHolder.dx();
     if (0 == inheritedDirX) {
         if (temptingToMove) {
-#ifndef NDEBUG
-            if (globalPrimitiveConsts->ch_species().wolverine1() == nextChd->species_id()) {
-                if (Idle1 == currChd.ch_state() && TARGET_CH_REACTION_HUNTING_LOSS == newVisionReaction) {
-                    std::ostringstream oss;
-                    oss << "@currRdfId=" << currRdfId << ", Wolverine1 selfUd=" << selfUd << " might begin movement at Idle1 due to HUNTING_LOSS, has inFleeingGracePeriod=" << inFleeingGracePeriod << ", outLastFledRdfId=" << outLastFledRdfId << ", outNextNpcGoal=" << outNextNpcGoal << ", visionDir=(" << visionDirection.GetX() << ", " << visionDirection.GetY() << "), visionAABB=(minX=" << visionAABB.mMin.GetX() << ", maxX=" << visionAABB.mMax.GetX() << ", minY=" << visionAABB.mMin.GetY() << ", maxY=" << visionAABB.mMax.GetY() << "), curr_ch_state=" << currChd.ch_state() << ", curr_frames_in_ch_state=" << currChd.frames_in_ch_state() << ", cvSupported=" << cvSupported << ", groundBodyUd=" << currChd.ground_ud() << ", toHandleOppoChUd=" << toHandleOppoChUd << ", selfPositionDiffForOppoChUd=(" << selfPositionDiffForOppoChUd.GetX() << ", " << selfPositionDiffForOppoChUd.GetY() << "), toHandleMvBlockerUd=" << toHandleMvBlockerUd << ", canJumpWithinInertia=" << canJumpWithinInertia << "; currGroundMvTolerance=" << currGroundMvTolerance.vision_alignment() << ", currGapToJump=(" << currGapToJump.vision_alignment() << ", " << currGapToJump.anti_gravity_alignment() << ")";
-                    Debug::Log(oss.str(), DColor::Yellow);
-                }
-            }
-#endif
             if (!inFleeingGracePeriod) {
                 inheritedDirX = (0 < visionDirection.GetX() ? +2 : -2);
             }
@@ -275,16 +256,6 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
     }
     int inheritedDirY = 0; // [REMINDER] Intentionally a constant zero even for "currIsFlying" in this case, because when NOT hunting it's more convenient to just stop y-axis flying. 
     
-#ifndef NDEBUG
-    /*
-    if (globalPrimitiveConsts->ch_species().bat1() == nextChd->species_id() && InAirIdle1NoJump != nextChd->ch_state()) {
-        std::ostringstream oss;
-        oss << "@currRdfId=" << currRdfId << ", flying selfUd=" << selfUd << " called extractKeyEntitiesInVision, pos=(" << currChd.x() << "," << currChd.y() << "), visionDirection=(" << visionDirection.GetX() << ", " << visionDirection.GetY() << "), inheritedDir=(" << inheritedDirX << ", " << inheritedDirY << "), temptingToMove=" << temptingToMove << ", byFarVisionReaction=" << newVisionReaction << ", byFarNpcGoal=" << outNextNpcGoal << ", currChState=" << currChd.ch_state() << ", currFc=" << currChd.frames_in_ch_state() << ", currGapToJump=(" << currGapToJump.vision_alignment() << ", " << currGapToJump.anti_gravity_alignment() << "), nextVel=(" << nextChd->vel_x() << "," << nextChd->vel_y() << "), toHandleMvBlockerUd=" << toHandleMvBlockerUd << ", locking_on_ud=" << currChd.locking_on_ud();
-        Debug::Log(oss.str(), DColor::White);
-    }
-    */
-#endif
-
     switch (newVisionReaction) {
         case TARGET_CH_REACTION_NOT_ENOUGH_MP:
         case TARGET_CH_REACTION_DEF1:
@@ -392,29 +363,11 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
         if (inFleeingGracePeriod) {
             int toMoveDirX = 0;
             int toMoveDirY = 0;
-#ifndef NDEBUG
-            /*
-            if (currIsFlying) {
-                std::ostringstream oss;
-                oss << "@currRdfId=" << currRdfId << ", flying selfUd=" << selfUd << " has lastFledRdfId=" << outLastFledRdfId << ", newVisionReaction=TURNAROUND_MV_BLOCKER but in grace period, pos=(" << currChd.x() << ", " << currChd.y() << "), visionDirection=(" << visionDirection.GetX() << ", " << visionDirection.GetY() << "), currChS=" << currChd.ch_state() << ", currFc=" << currChd.frames_in_ch_state() << ", currGapToJump=(" << currGapToJump.vision_alignment() << ", " << currGapToJump.anti_gravity_alignment() << "), minGapToJump=(" << minGapToJump.vision_alignment() << ", " << minGapToJump.anti_gravity_alignment() << "), toHandleMvBlockerUd=" << toHandleMvBlockerUd << "\n";
-                Debug::Log(oss.str(), DColor::Yellow);
-            }
-            */
-#endif
             ifDecodedHolder.set_dx(toMoveDirX);
             ifDecodedHolder.set_dy(toMoveDirY);
         } else if (toEnterFleeingGracePeriod) {
             int toMoveDirX = 0;
             int toMoveDirY = 0;
-#ifndef NDEBUG
-            /*
-            if (currIsFlying) {
-                std::ostringstream oss;
-                oss << "@currRdfId=" << currRdfId << ", flying selfUd=" << selfUd << " has lastFledRdfId=" << outLastFledRdfId << ", newVisionReaction=TURNAROUND_MV_BLOCKER but entered grace period, pos=(" << currChd.x() << ", " << currChd.y() << "), visionDirection=(" << visionDirection.GetX() << ", " << visionDirection.GetY() << "), currChS=" << currChd.ch_state() << ", currFc=" << currChd.frames_in_ch_state() << ", currGapToJump=(" << currGapToJump.vision_alignment() << ", " << currGapToJump.anti_gravity_alignment() << "), minGapToJump=(" << minGapToJump.vision_alignment() << ", " << minGapToJump.anti_gravity_alignment() << "), toHandleMvBlockerUd=" << toHandleMvBlockerUd << "\n";
-                Debug::Log(oss.str(), DColor::Green);
-            }
-            */
-#endif
             ifDecodedHolder.set_dx(toMoveDirX);
             ifDecodedHolder.set_dy(toMoveDirY);
             outLastFledRdfId = currRdfId;
@@ -522,15 +475,6 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
                     toMoveDirX = 0 < selfPositionDiffForOppoChUd.GetX() ? +2 : -2;
                 }
             }
-#ifndef NDEBUG
-            /*
-            if (nonAttackingSet.count(currChd.ch_state()) && 0 > toMoveDirX * visionDirection.GetX()) {
-                std::ostringstream oss;
-                oss << "@currRdfId=" << currRdfId << ", speciesId=" << nextChd->species_id() << ", selfUd=" << selfUd << " turning around due to opponent ud and lockingOnUd=" << nextChd->locking_on_ud() << ", newVisionReaction=" << newVisionReaction << ", has outLastFledRdfId=" << outLastFledRdfId << ", outNextNpcGoal=" << outNextNpcGoal << ", visionDir=(" << visionDirection.GetX() << ", " << visionDirection.GetY() << "), visionAABB=(minX=" << visionAABB.mMin.GetX() << ", maxX=" << visionAABB.mMax.GetX() << ", minY=" << visionAABB.mMin.GetY() << ", maxY=" << visionAABB.mMax.GetY() << "), curr_ch_state=" << currChd.ch_state() << ", curr_frames_in_ch_state=" << currChd.frames_in_ch_state() << ", cvSupported=" << cvSupported << ", groundBodyUd=" << currChd.ground_ud() << ", toHandleOppoChUd=" << toHandleOppoChUd << ", selfPositionDiffForOppoChUd=(" << selfPositionDiffForOppoChUd.GetX() << ", " << selfPositionDiffForOppoChUd.GetY() << "), toHandleMvBlockerUd=" << toHandleMvBlockerUd << ", canJumpWithinInertia=" << canJumpWithinInertia << "; currGroundMvTolerance=" << currGroundMvTolerance.vision_alignment() << ", currGapToJump=(" << currGapToJump.vision_alignment() << ", " << currGapToJump.anti_gravity_alignment() << ")\n";
-                Debug::Log(oss.str(), DColor::Green);
-            }
-            */
-#endif
         } else if (0 != toHandleAllyUd && !selfPositionDiffForAllyUd.IsNaN()) {
             if (NFollowAlly == outNextNpcGoal) {
                 // [REMINDER] Don't blindly allow ally following.
@@ -572,21 +516,6 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
         ifDecodedHolder.set_btn_r_level(0);
     }
 
-#ifndef NDEBUG
-    /*
-    if (0 < ifDecodedHolder.btn_a_level()) {
-        std::ostringstream oss;
-        oss << "@currRdfId=" << currRdfId << ", selfUd=" << selfUd << " attempts jumping because newVisionReaction=" << newVisionReaction << ", has visionDir=(" << visionDirection.GetX() << ", " << visionDirection.GetY() << "), visionAABB=(minX=" << visionAABB.mMin.GetX() << ", maxX=" << visionAABB.mMax.GetX() << ", minY=" << visionAABB.mMin.GetY() << ", maxY=" << visionAABB.mMax.GetY() << "), currChS=" << currChd.ch_state() << ", currFc=" << currChd.frames_in_ch_state() << ", cvSupported=" << cvSupported << ", groundBodyUd=" << currChd.ground_ud() << ", toHandleMvBlockerUd=" << toHandleMvBlockerUd << ", canJumpWithinInertia=" << canJumpWithinInertia << "; currGroundMvTolerance=" << currGroundMvTolerance.vision_alignment() << ", currGapToJump=(" <<  currGapToJump.vision_alignment() << ", " << currGapToJump.anti_gravity_alignment() << ")";
-        Debug::Log(oss.str(), DColor::Orange);
-    }
-
-    if (globalPrimitiveConsts->ch_species().bat1() == nextChd->species_id()) {
-        std::ostringstream oss;
-        oss << "@currRdfId=" << currRdfId << ", selfUd=" << selfUd << " newVisionReaction=" << newVisionReaction << ", has visionDir=(" << visionDirection.GetX() << ", " << visionDirection.GetY() << "), currChS=" << currChd.ch_state() << ", currFc=" << currChd.frames_in_ch_state() << ", toHandleMvBlockerUd=" << toHandleMvBlockerUd << ", toHandleOppoChUd=" << toHandleOppoChUd << "; vel=(" << nextChd->vel_x() << ", " << nextChd->vel_y() << "), ifDecodedHolder.dir=(" << ifDecodedHolder.dx() << ", " << ifDecodedHolder.dy() << "), currGapToJump=(" <<  currGapToJump.vision_alignment() << ", " << currGapToJump.anti_gravity_alignment() << "), minGapToJump=(" << minGapToJump.vision_alignment() << ", " << minGapToJump.anti_gravity_alignment() << "), selfPositionDiffForOppoChUd=(" << selfPositionDiffForOppoChUd.GetX() << ", " << selfPositionDiffForOppoChUd.GetY() << ")";
-        Debug::Log(oss.str(), DColor::Orange);
-    }
-    */
-#endif
     uint64_t newCachedCueCmd = BaseBattleCollisionFilter::encodeInput(ifDecodedHolder);
     outCmd = newCachedCueCmd;
 }
@@ -663,16 +592,6 @@ void BaseNpcReaction::extractKeyEntitiesInVision(int currRdfId, const Vec3& mvIn
         const AABox& rhsAABB = rhsTransformedShape.GetWorldSpaceBounds();
         const uint64_t udRhs = biNoLock->GetUserData(rhsBodyID);
         const uint64_t udtRhs = BaseBattleCollisionFilter::getUDT(udRhs);
-
-#ifndef NDEBUG
-        /*
-        if (8589934593UL == selfUd) {
-            std::ostringstream oss;
-            oss << "@currRdfId=" << currRdfId << ", selfUd=" << selfUd << " checking udRhs=" << udRhs << ", rhsVisionAlignmentFromNpcChdPosition=" << rhsVisionAlignmentFromNpcChdPosition << ", hit.mContactPointOn1=(" << hit.mContactPointOn1.GetX() << ", " << hit.mContactPointOn1.GetY() << ") by far bestVisionAlignmentForMvBlocker=" << bestVisionAlignmentForMvBlocker;
-            Debug::Log(oss.str(), DColor::Orange);
-        }
-        */
-#endif
 
         switch (udtRhs) {
         case UDT_PLAYER: 

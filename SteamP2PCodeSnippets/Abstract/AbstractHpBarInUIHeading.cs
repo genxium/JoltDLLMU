@@ -42,8 +42,13 @@ public class AbstractHpBarInUIHeading : AbstractHpBar {
         float newHolderWidth = (HP_PER_SECTION >= hpCap ? DEFAULT_HP100_WIDTH * (hpCap / HP_PER_SECTION_F) : DEFAULT_HP100_WIDTH);
         newSizeHolder.Set(newHolderWidth, DEFAULT_HP100_HEIGHT);
         hpFiller.rectTransform.sizeDelta = newSizeHolder;
-        newSizeHolder.Set(newHolderWidth + DEFAULT_HOLDER_PADDING, DEFAULT_HP100_HEIGHT);
+        newSizeHolder.Set(newHolderWidth + HP_HOLDER_WIDTH_EXTRA, DEFAULT_HP100_HEIGHT + HP_HOLDER_HEIGHT_EXTRA);
         hpHolder.rectTransform.sizeDelta = newSizeHolder;
+        if (HP_HOLDER_CENTERED) {
+            var holderPos = hpHolder.rectTransform.anchoredPosition;
+            holderPos.x = newHolderWidth * 0.5f;
+            hpHolder.rectTransform.anchoredPosition = holderPos;
+        }
 
         float newOverflowFillerWidth = (HP_PER_SECTION >= hpCap ? 0 : DEFAULT_HP100_WIDTH);
         newSizeHolder.Set(newOverflowFillerWidth, DEFAULT_HP100_HEIGHT);

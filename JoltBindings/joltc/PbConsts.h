@@ -53,7 +53,7 @@ const std::unordered_set<CharacterState> atkedSet = {
 const std::unordered_set<CharacterState> noOpSet = {
     BlownUp1,
     LayDown1,
-    // [WARNING] During the invinsible frames of GetUp1, the player is allowed to take any action
+    // [WARNING] During the invincible frames of GetUp1, the player is allowed to take any action
     Dying,
     Dimmed,
     Awaking,
@@ -84,7 +84,7 @@ const std::unordered_set<CharacterState> walkingAtkSet = {
     InAirWalkingAtk4,
 };
 
-const std::unordered_set<CharacterState> invinsibleSet = {
+const std::unordered_set<CharacterState> invincibleSet = {
     BlownUp1,
     LayDown1,
     GetUp1,
