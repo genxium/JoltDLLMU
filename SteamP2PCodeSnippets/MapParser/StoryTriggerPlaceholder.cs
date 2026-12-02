@@ -20,6 +20,10 @@ namespace Assets.Scripts.MapParser {
 
         public bool isBossSavepoint;
         public uint[] bossSpeciesSet;
+
+        // [NOTE] Level-exit gate. A "by movement" trigger carrying this flag ends the run with the normal
+        // victory/settlement flow when the player reaches it (see "OfflineMapController.doUpdate").
+        public bool completesLevel;
     }
 
 }

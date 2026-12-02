@@ -662,7 +662,7 @@ bool BaseBattle::transitToDying(const int currRdfId, const CharacterDownsync& cu
     nextChd->set_ch_state(CharacterState::Dying);
     nextChd->set_frames_in_ch_state(0);
     nextChd->set_frames_to_recover(globalPrimitiveConsts->dying_frames_to_recover());
-    nextChd->set_frames_invinsible(0);
+    nextChd->set_frames_invincible(0);
     nextChd->set_def1_broken_rdf_countdown(0);
     nextChd->set_hp(0);
     if (!cvInAir) {
@@ -951,7 +951,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
                     nextNpc->set_activated_rdf_id(currRdfId);
                     nextChd->set_ch_state(Awaking);
                     nextChd->set_frames_in_ch_state(0);
-                    nextChd->set_frames_invinsible(0 >= cc->awaking_frames_invinsible() ? globalPrimitiveConsts->default_awaking_frames() : cc->awaking_frames_invinsible());
+                    nextChd->set_frames_invincible(0 >= cc->awaking_frames_invincible() ? globalPrimitiveConsts->default_awaking_frames() : cc->awaking_frames_invincible());
                     nextChd->set_frames_to_recover(0 >= cc->awaking_frames_to_recover() ? globalPrimitiveConsts->default_awaking_frames() : cc->awaking_frames_to_recover());
                 }
             }
@@ -1325,6 +1325,23 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
             const BulletConfig* lhsBlConfig = nullptr;
             FindBulletConfig(currBl.skill_id(), currBl.active_skill_hit(), lhsSkill, lhsBlConfig, globalConfigConsts->skill_configs());
 
+            JPH_ASSERT(nullptr != lhsSkill);
+            JPH_ASSERT(nullptr != lhsBlConfig);
+
+            if (BulletType::Summon == lhsBlConfig->b_type()) {
+                if (BulletState::Active == currBl.bl_state() && 0 == currBl.frames_in_bl_state()) {
+                    if (globalPrimitiveConsts->ch_species().none() != lhsBlConfig->summonee_species_id()) {
+                        summonNpc(currRdfId, currBl, lhsBlConfig->summonee_species_id(), lhsBlConfig->vanishing_anim_rdf_cnt(), nextRdf);
+                    }
+
+                    // Vanish once active
+                    nextBl->set_bl_state(BulletState::Vanishing);
+                    nextBl->set_frames_in_bl_state(0);
+                }
+
+                // Summon is a special type of bullet that has its own handling all wrapped up
+                return;
+            }
 
             auto ud = calcUserData(currBl);
             bool shouldVanish = false;
@@ -1342,8 +1359,15 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
             CharacterDownsync* offenderNextChd = nullptr;
             if (hitFromCharacter) {
                 offenderNextChd = mutableNextChdFromUd(offenderUd);
-                if (Melee == lhsBlConfig->b_type() && nullptr != nextBl && Hit != nextBl->bl_state() && Vanishing != nextBl->bl_state() && nullptr != offenderNextChd && offenderNextChd->active_skill_id() != currBl.skill_id() && offenderNextChd->active_skill_hit() != currBl.active_skill_hit()) {
-                    shouldVanish = true;
+                if (Melee == lhsBlConfig->b_type() && nullptr != nextBl && Hit != nextBl->bl_state() && Vanishing != nextBl->bl_state()) {
+                    if (nullptr == offenderNextChd) {
+                        shouldVanish = true;
+                    } else {
+                        if (offenderNextChd->active_skill_id() != currBl.skill_id() 
+                        || (offenderNextChd->active_skill_hit() != currBl.active_skill_hit() && !lhsBlConfig->emission_induced())) {
+                            shouldVanish = true;
+                        }
+                    }
                 }
             }
 
@@ -1489,15 +1513,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
                 Vec3 newVel(currBl.vel_x(), currBl.vel_y(), currBl.vel_z());
                 Vec3 newVelFromPhySys = biNoLock->GetLinearVelocity(bodyID);
                 const bool currAirLinearDamped = isAirLinearDampingApplicable(lhsBlConfig);
-/*
-#ifndef NDEBUG
-                if (MechanicalBouncerSpherical == lhsBlConfig->b_type()) {
-                    std::ostringstream oss;
-                    oss << "@currRdfId=" << currRdfId << ", MechanicalBouncerSpherical bullet ud=" << ud << ", newVel=(" << newVel.GetX() << "," << newVel.GetY() << "), newVelFromPhySys=(" << newVelFromPhySys.GetX() << "," << newVelFromPhySys.GetY() << ")" << std::endl;
-                    Debug::Log(oss.str(), DColor::Orange);
-                } 
-#endif
-*/
+
                 if (MultiHitType::FromPrevHitActualOrActiveTimeUp == lhsBlConfig->mh_type() || currAirLinearDamped) {
                     newVel.SetX(newVelFromPhySys.GetX());
                 }
@@ -1794,14 +1810,6 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
     jobSys->WaitForJobs(postPhysicsUpdateMTBarrier2);
     jobSys->DestroyBarrier(postPhysicsUpdateMTBarrier2);
 
-    /*
-    [WARNING] "BulletType::Summon" carrier bullets are created inside the "postPhysicsUpdateMTBarrier2" jobs (e.g. by the "mh_type == FromPrevHitAnyway" transition), hence they're applied here, single-threaded.
-
-    - "addNewNpcToNextFrame" mutates a protobuf repeated field, which is NOT thread-safe, so it must NEVER be called from a job.
-    - This MUST run before "calcFallenDeath" and "leftShiftDeadNpcs", otherwise the newly summoned NPCs wouldn't be counted by "mNextRdfNpcCount".
-    */
-    applySummonBulletsToNextFrame(currRdfId, currRdf, nextRdf);
-    
     for (auto& [offenderUd, superAtkGaugeInc] : transientOffenderUdToSuperAtkGaugeInc) {
         if (0 >= superAtkGaugeInc) continue;
         CharacterDownsync* offenderNextChd = mutableNextChdFromUd(offenderUd);
@@ -2738,7 +2746,7 @@ void BaseBattle::transitToGroundDodgedChState(const CharacterDownsync& currChd, 
     nextChd->set_ch_state(GroundDodged);
     nextChd->set_frames_in_ch_state(0);
     nextChd->set_frames_to_recover(cc->ground_dodged_frames_to_recover());
-    nextChd->set_frames_invinsible(cc->ground_dodged_frames_invinsible());
+    nextChd->set_frames_invincible(cc->ground_dodged_frames_invincible());
     nextChd->set_active_skill_id(globalPrimitiveConsts->no_skill());
     nextChd->set_active_skill_hit(globalPrimitiveConsts->no_skill_hit());
     if (0 == currChd.vel_x()) {
@@ -3534,19 +3542,6 @@ bool BaseBattle::addNewCharacterBulletToNextFrame(const int currRdfId, const Cha
     nextBl->set_hit_on_ifc(bulletConfig.ifc());
 
 
-/*
-#ifndef  NDEBUG
-    if (BulletType::MechanicalBouncerSpherical == bulletConfig.b_type()) {
-        std::ostringstream oss;
-        if (nullptr != referenceBullet) {
-            oss << "addNewCharacterBulletToNextFrame/@currRdfId=" << currRdfId << ", added new bullet from referenceBullet with bulletId=" << nextBl->id() << ", pos=(" << nextBl->x() << ", " << nextBl->y() << ", " << nextBl->z() << "), vel=(" << nextBl->vel_x() << ", " << nextBl->vel_y() << ", " << nextBl->vel_z() << "), newBlState=" << (int) nextBl->bl_state() << ", newFramesInBlState=" << nextBl->frames_in_bl_state() << ", oldNextRdfBulletCount=" << oldNextRdfBulletCount;
-        } else {
-            oss << "addNewCharacterBulletToNextFrame/@currRdfId=" << currRdfId << ", added new bullet from offenderUd=" << offenderUd << " with bulletId=" << nextBl->id() << ", pos=(" << nextBl->x() << ", " << nextBl->y() << ", " << nextBl->z() << "), vel=(" << nextBl->vel_x() << ", " << nextBl->vel_y() << ", " << nextBl->vel_z() << "), newBlState=" << (int) nextBl->bl_state() << ", newFramesInBlState=" << nextBl->frames_in_bl_state() << ", oldNextRdfBulletCount=" << oldNextRdfBulletCount;
-        }
-        Debug::Log(oss.str(), DColor::Orange);
-    }
-#endif // ! NDEBUG
-*/
     if (0 < bulletConfig.simultaneous_multi_hit_cnt() && activeSkillHit < skillConfig->hits_size()) {
         return addNewCharacterBulletToNextFrame(currRdfId, currChd, currChdFacing, cc, currParalyzed, currEffInAir, skillConfig, activeSkillHit + 1, activeSkillId, nextRdf, referenceBullet, referenceBulletConfig, offenderUd, bulletTeamId);
     } else {
@@ -3611,96 +3606,28 @@ bool BaseBattle::addNewTerrainSpikeToNextFrame(const int currRdfId, const Vec3& 
     return true;
 }
 
-void BaseBattle::applySummonBulletsToNextFrame(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf) {
-    const int candCnt = mNextRdfBulletCount.load();
-    for (int i = 0; i < candCnt; i++) {
-        Bullet* nextBl = nextRdf->mutable_bullets(i);
-        if (globalPrimitiveConsts->terminating_bullet_id() == nextBl->id()) break;
-        /*
-        [REMINDER] "originated_render_frame_id" is ALWAYS the creation frame of a bullet (see "addNewCharacterBulletToNextFrame"), hence this predicate picks up exactly the carrier bullets created by this very step's "postPhysicsUpdateMTBarrier2", and makes the summon a one-shot by construction.
-        */
-        if (nextBl->originated_render_frame_id() != currRdfId) continue;
+void BaseBattle::summonNpc(const int currRdfId, const Bullet& bl, const uint32_t chSpeciesId, const int initFramesToRecover, RenderFrame* nextRdf) {
+    const CharacterConfig* ccToSpawn = getCc(chSpeciesId);
+    JPH_ASSERT(nullptr != ccToSpawn);
 
-        const Skill* skill = nullptr;
-        const BulletConfig* bulletConfig = nullptr;
-        FindBulletConfig(nextBl->skill_id(), nextBl->active_skill_hit(), skill, bulletConfig, globalConfigConsts->skill_configs());
-        if (nullptr == skill || nullptr == bulletConfig || BulletType::Summon != bulletConfig->b_type()) continue;
+    /*
+    [Summon] The summonee is fully determined by the carrier bullet itself:
+    - "x/y" is the summon point, i.e. the summoner's position at emission plus the carrier's own (facing-mirrored) "hitbox_offset_x/y", which is exactly where the client draws the swirl;
+    - "q_x..q_w" is the emission facing (a "BulletType.Summon" carrier is created with a +/-x facing quat, see "addNewCharacterBulletToNextFrame");
+    - "team_id" was inherited from the summoner when the bullet was created.
+    */
+    Quat blQ(bl.q_x(), bl.q_y(), bl.q_z(), bl.q_w());
+    Vec3 blFacing;
+    BaseBattleCollisionFilter::calcQFacing(bl, blQ, blFacing);
+    Quat summonQ = (0 < blFacing.GetX() ? cIdentityQ : cTurnbackAroundYAxis);
 
+    const float newX = bl.x();
+    const float newY = bl.y() + ccToSpawn->shrinked_capsule_half_height();
 
-        const uint64_t offenderUd = nextBl->offender_ud();
-        const uint64_t offenderUdt = getUDT(offenderUd);
-        if (UDT_PLAYER != offenderUdt && UDT_NPC != offenderUdt) {
-            continue;
-        }
-        const CharacterDownsync* summonerNextChd = mutableNextChdFromUd(offenderUd);
-        if (nullptr == summonerNextChd) {
-            continue;
-        }
-
-        for (int s = 0; s < bulletConfig->summon_seq_size(); s++) {
-            summonNpcsOfWave(currRdfId, *summonerNextChd, bulletConfig->summon_seq(s), nextRdf);
-        }
-
-        /*
-        [REMINDER] Force the carrier to vanish at once, such that "leftShiftDeadBullets" reaps it within the same step and it can NEVER appear in an output "RenderFrame" as "Active".
-
-        If a visual is needed, configure "vanishing_anim_rdf_cnt" > 0 in "BulletConfig" -- the bullet then lingers as "Vanishing" (still bodiless) for that many frames.
-        */
-        nextBl->set_bl_state(BulletState::Vanishing);
-        nextBl->set_frames_in_bl_state(0);
-        nextBl->set_vel_x(0);
-        nextBl->set_vel_y(0);
-        nextBl->set_vel_z(0);
-    }
+    addNewNpcToNextFrame(currRdfId, newX, newY, summonQ.GetX(), summonQ.GetY(), summonQ.GetZ(), summonQ.GetW(), chSpeciesId, bl.team_id(), NpcGoal::NPatrol, initFramesToRecover, nextRdf, globalPrimitiveConsts->terminating_trigger_id(), 0, globalPrimitiveConsts->terminating_trigger_id());
 }
 
-void BaseBattle::summonNpcsOfWave(const int currRdfId, const CharacterDownsync& summonerNextChd, const CharacterSpawnerConfig& wave, RenderFrame* nextRdf) {
-    Quat summonerQ;
-    Vec3 summonerFacing;
-    BaseBattleCollisionFilter::calcChdFacing(summonerNextChd, summonerQ, summonerFacing);
-    // [REMINDER] "init_offset_list.x" is authored in the summoner's FORWARD direction and mirrored here, such that "in front of itself" holds no matter which way the summoner faces.
-    const float facingFac = (0 < summonerFacing.GetX() ? 1.0f : -1.0f);
-
-    const int cnt = wave.species_id_list_size();
-    for (int k = 0; k < cnt; k++) {
-        const uint32_t chSpeciesId = wave.species_id_list(k);
-        const CharacterConfig* ccToSpawn = getCc(chSpeciesId);
-        JPH_ASSERT(nullptr != ccToSpawn);
-
-        /*
-        [REMINDER] By default the summoned NPC inherits the summoner's facing.
-        A non-zero "init_op_list[k]" overrides it using the same convention as "stepSingleIndiWaveNpcSpawner", i.e. "decodeInput(initOp).dx() < 0" means facing -x.
-        */
-        float qx = summonerQ.GetX(), qy = summonerQ.GetY(), qz = summonerQ.GetZ(), qw = summonerQ.GetW();
-        if (k < wave.init_op_list_size()) {
-            const uint64_t initOp = wave.init_op_list(k);
-            if (0 != initOp) {
-                InputFrameDecoded ifDecodedHolder;
-                decodeInput(initOp, &ifDecodedHolder);
-                if (0 > ifDecodedHolder.dx()) {
-                    qx = 0; qy = 1; qz = 0; qw = 0;
-                } else {
-                    qx = 0; qy = 0; qz = 0; qw = 1;
-                }
-            }
-        }
-
-        float offsetX = 0, offsetY = 0;
-        if (k < wave.init_offset_list_size()) {
-            const PbVec2& candOffset = wave.init_offset_list(k);
-            offsetX = candOffset.x();
-            offsetY = candOffset.y();
-        }
-
-        const float newX = summonerNextChd.x() + facingFac*offsetX;
-        // "addNewNpcToNextFrame" subtracts "shrinked_capsule_half_height" from the given y, thus add it back to land the summoned NPC's FEET on the summoner's y.
-        const float newY = summonerNextChd.y() + ccToSpawn->shrinked_capsule_half_height() + offsetY;
-
-        addNewNpcToNextFrame(currRdfId, newX, newY, qx, qy, qz, qw, chSpeciesId, summonerNextChd.bullet_team_id(), NpcGoal::NPatrol /* Consistent with "stepSingleIndiWaveNpcSpawner". */, nextRdf, globalPrimitiveConsts->terminating_trigger_id(), 0, globalPrimitiveConsts->terminating_trigger_id());
-    }
-}
-
-bool BaseBattle::addNewNpcToNextFrame(int currRdfId, float x, float y, float qx, float qy, float qz, float qw, uint32_t chSpeciesId, int teamId, NpcGoal initGoal, RenderFrame* nextRdf, uint32_t publishingToTriggerIdUponExhausted, uint64_t waveNpcKilledMaskCounter, uint32_t subscribesToTriggerId) {
+bool BaseBattle::addNewNpcToNextFrame(int currRdfId, float x, float y, float qx, float qy, float qz, float qw, uint32_t chSpeciesId, int teamId, NpcGoal initGoal, int initFramesToRecover, RenderFrame* nextRdf, uint32_t publishingToTriggerIdUponExhausted, uint64_t waveNpcKilledMaskCounter, uint32_t subscribesToTriggerId) {
     uint32_t oldNextRdfNpcCount = mNextRdfNpcCount.fetch_add(1, std::memory_order_relaxed);
     if (oldNextRdfNpcCount >= globalPrimitiveConsts->default_prealloc_npc_capacity()) {
 #ifndef  NDEBUG
@@ -3742,8 +3669,8 @@ bool BaseBattle::addNewNpcToNextFrame(int currRdfId, float x, float y, float qx,
     nextChd->set_omit_gravity(false); // [TODO] Make this configurable
     nextChd->set_ch_state(InAirIdle1NoJump);
     nextChd->set_frames_in_ch_state(0);
-    nextChd->set_frames_to_recover(0);
-    nextChd->set_frames_invinsible(8); // [TODO] Replace this hardcoded value with some flexibly configured value
+    nextChd->set_frames_to_recover(initFramesToRecover);
+    nextChd->set_frames_invincible(8); // [TODO] Replace this hardcoded value with some flexibly configured value
 
     nextChd->set_hp(chConfig->hp());
     nextChd->set_mp(chConfig->mp());
@@ -3760,7 +3687,14 @@ bool BaseBattle::addNewNpcToNextFrame(int currRdfId, float x, float y, float qx,
         case NPatrol:
         case NPathPatrol: {
             // [TODO] What if "(true == cc.omit_gravity() || true == nextChd.omit_gravity())"
-            if (0 < nextChdFacing.GetX()) {
+            if (0 < initFramesToRecover) {
+                // [Summon] The summoned NPC materializes inside the blackhole: hold still (no cue, no velocity)
+                // while "frames_to_recover" counts down, so it only starts walking out as the swirl diffuses.
+                nextNpc->set_cached_cue_cmd(0);
+                nextChd->set_vel_x(0);
+                nextChd->set_vel_y(0);
+                nextChd->set_vel_z(0);
+            } else if (0 < nextChdFacing.GetX()) {
                 nextNpc->set_cached_cue_cmd(3);
                 nextChd->set_vel_x(chConfig->speed()*nextChdFacing.GetX());
                 nextChd->set_vel_y(chConfig->speed()*nextChdFacing.GetY());
@@ -4006,7 +3940,7 @@ void BaseBattle::elapse1RdfForChd(const int currRdfId, const uint64_t ud, Charac
 
     cd->set_walkstopping_rdf_countdown(0 < cd->walkstopping_rdf_countdown() ? cd->walkstopping_rdf_countdown() - 1 : 0);
     cd->set_fallstopping_rdf_countdown(0 < cd->fallstopping_rdf_countdown() ? cd->fallstopping_rdf_countdown() - 1 : 0);
-    cd->set_frames_invinsible(0 < cd->frames_invinsible() ? cd->frames_invinsible() - 1 : 0);
+    cd->set_frames_invincible(0 < cd->frames_invincible() ? cd->frames_invincible() - 1 : 0);
 
     cd->set_parry_prep_rdf_cnt_down(0 < cd->parry_prep_rdf_cnt_down() ? cd->parry_prep_rdf_cnt_down() - 1 : 0);
     cd->set_mp_regen_rdf_countdown(0 < cd->mp_regen_rdf_countdown() ? cd->mp_regen_rdf_countdown() - 1 : 0);
@@ -4481,11 +4415,7 @@ void BaseBattle::batchPutIntoPhySysFromCache(const int currRdfId, const RenderFr
         const BulletConfig* bulletConfig = nullptr;
         FindBulletConfig(currBl.skill_id(), currBl.active_skill_hit(), skill, bulletConfig, globalConfigConsts->skill_configs());
         if (nullptr != bulletConfig && BulletType::Summon == bulletConfig->b_type()) {
-            /*
-            [REMINDER] "BulletType::Summon" is a pure marker: its "summon_seq" is applied single-threaded in "applySummonBulletsToNextFrame".
-
-            Creating no body means no broad-phase AABB change, no contact, no damage, and no "CollisionUdHolder_ThreadSafe" slot consumed from "collisionUdHolderStockCache".
-            */
+            // [REMINDER] Summon bullets don't register any Jolt Physics collider in any state. 
             continue;
         }
         if (BulletState::Active == currBl.bl_state()) {
@@ -4850,7 +4780,7 @@ void BaseBattle::batchNonContactConstraintsSetupFromCache(const int currRdfId, c
 
                 Body* constraintHelperBody = transientUdToConstraintHelperBody.at(ud);
 
-                // If I just want a "rotating platform" which ISN'T pushable by characters or bullets, using "Kinematic" body would be more straightforward, however I want to practice the use of HingeConstraint limits.
+                // IfÂ IÂ justÂ wantÂ aÂ "rotatingÂ platform"Â which ISN'TÂ pushableÂ byÂ charactersÂ orÂ bullets,Â usingÂ "Kinematic"Â bodyÂ wouldÂ beÂ moreÂ straightforward,Â howeverÂ IÂ wantÂ toÂ practiceÂ theÂ useÂ ofÂ HingeConstraintÂ limits.
                 HingeConstraintSettings hingeSettings;
                 const Vec3 hingeAxisInWorldSpace(tpConfigFromTile->slider_axis_x(), tpConfigFromTile->slider_axis_y(), tpConfigFromTile->slider_axis_z());
                 const Vec3 hingeAxisNormalInWorldSpace = hingeAxisInWorldSpace.GetNormalizedPerpendicular();
@@ -5050,7 +4980,7 @@ void BaseBattle::batchRemoveFromPhySysAndCache(const int currRdfId, const Render
         }
         /* [REMINDER]
 
-        ["ConstraintManager.Remove(...)"](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/ConstraintManager.cpp#L51) is very efficient due to the use of "Constraint.mConstraintIndex & swapping to tail & pop_back" trick, therefore unlike "Body"s, it's totally OK if we choose to call "phySys->RemoveConstraint(...)" on each single "activeNonContactConstraints.back()".
+        ["ConstraintManager.Remove(...)"](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/ConstraintManager.cpp#L51) is very efficient due to the use of "Constraint.mConstraintIndex & swapping to tail & pop_back"Â trick, therefore unlike "Body"s, it's totally OK if we choose to call "phySys->RemoveConstraint(...)" on each single "activeNonContactConstraints.back()".
         */
         phySys->RemoveConstraint(singleC);
     }
@@ -5657,15 +5587,9 @@ void BaseBattle::processDelayedBulletSelfVel(const int currRdfId, const Characte
     }
 
     if (bulletConfig->delay_self_vel_to_active()) {
-        /*
-        [DESIGN] An INFINITE "active_frames" combined with "delay_self_vel_to_active" means "keep driving the self velocity for the WHOLE active phase", e.g. a retreat that keeps backing up until a wall impact ends the skill. A single impulse at the transition frame would decay within a few frames and the infinite active phase would be meaningless.
-
-        A FINITE "active_frames" keeps the legacy one-shot impulse semantics (e.g. "BladeGirlDragonPunchHit1", where the impulse is followed by gravity/drag).
-        */
         const bool sustainThruActive = (globalPrimitiveConsts->magic_rdf_cnt_infinite() == bulletConfig->active_frames());
         if (sustainThruActive) {
             if (bulletConfig->startup_frames() > currChd.frames_in_ch_state()) {
-                // Still winding up.
                 return;
             }
         } else {
@@ -5924,11 +5848,6 @@ void BaseBattle::postStepSingleChdStateCorrection(const int currRdfId, const uin
         }
         // [WARNING] Leave velocity handling to other code snippets.
     } else if (0 != nextChd->wall_ud() && nullptr != activeSkill && activeSkill->bound_ch_state() == nextChd->ch_state() && nullptr != activeBulletConfig && activeBulletConfig->wall_impact_melee_collision() && (0 <= (nextChd->frames_in_ch_state() - activeBulletConfig->startup_frames()))) {
-        /*
-        [WARNING] The "0 <= (frames_in_ch_state - startup_frames)" guard keeps a wall contact during the STARTUP phase from preempting the attack.
-
-        Without it, merely standing next to a wall while winding up clears "active_skill_id" on the very next frame, which skips the whole active phase -- for "Wolverine1Summon1Id" that means the retreat never happens and the summon fires in place.
-        */
         int origFramesInActiveState = (nextChd->frames_in_ch_state() - activeBulletConfig->startup_frames());
         int shiftedRdfCnt = (activeBulletConfig->active_frames() - origFramesInActiveState);
         if (0 < shiftedRdfCnt) {
@@ -5941,18 +5860,6 @@ void BaseBattle::postStepSingleChdStateCorrection(const int currRdfId, const uin
             nextChd->set_active_skill_hit(globalPrimitiveConsts->no_skill_hit());
         }
         // [WARNING] Leave velocity handling to other code snippets.
-    } else if (nullptr != activeSkill && activeSkill->bound_ch_state() == nextChd->ch_state() && nullptr != activeBulletConfig && (MultiHitType::FromEmission == activeBulletConfig->mh_type() || MultiHitType::FromEmissionJustActive == activeBulletConfig->mh_type()) && currChd.frames_in_ch_state() > activeBulletConfig->startup_frames() + activeBulletConfig->active_frames() + activeBulletConfig->finishing_frames()) {
-        int origFramesInActiveState = (nextChd->frames_in_ch_state() - activeBulletConfig->startup_frames());
-        auto shiftedRdfCnt = (activeBulletConfig->active_frames() - origFramesInActiveState);
-        if (0 < shiftedRdfCnt) {
-            // This block is executed ONCE ONLY per finishing. 
-            nextChd->set_frames_in_ch_state(nextChd->frames_in_ch_state() + shiftedRdfCnt);
-            nextChd->set_frames_to_recover(activeBulletConfig->cooldown_frames());
-        }
-        if (0 > origFramesInActiveState) {
-            nextChd->set_active_skill_id(globalPrimitiveConsts->no_skill());
-            nextChd->set_active_skill_hit(globalPrimitiveConsts->no_skill_hit());
-        }
     }
 
     if (fallStopping && !inJumpStartupOrJustEnded) {
@@ -6534,7 +6441,7 @@ void BaseBattle::ClearChd(CharacterDownsync* chd) {
 
     chd->set_def1_broken_rdf_countdown(0);
 
-    chd->set_frames_invinsible(0);
+    chd->set_frames_invincible(0);
 
     chd->set_bullet_team_id(globalPrimitiveConsts->terminating_bullet_team_id());
     chd->set_remaining_air_jump_quota(0);
@@ -6874,7 +6781,7 @@ void BaseBattle::CopyChd(const CharacterDownsync* from, CharacterDownsync* to) {
 
     to->set_def1_broken_rdf_countdown(from->def1_broken_rdf_countdown());
 
-    to->set_frames_invinsible(from->frames_invinsible());
+    to->set_frames_invincible(from->frames_invincible());
 
     to->set_bullet_team_id(from->bullet_team_id());
     to->set_remaining_air_jump_quota(from->remaining_air_jump_quota());
@@ -7283,8 +7190,8 @@ bool BaseBattle::useSkill(const int currRdfId, RenderFrame* nextRdf, const Chara
     } else {
         nextChd->set_frames_in_ch_state(0); // Must reset "frames_in_ch_state()" here to handle the extreme case where a same skill, e.g. "Atk1", is used right after the previous one ended
     }
-    if (nextChd->frames_invinsible() < pivotBulletConfig.startup_invinsible_frames()) {
-        nextChd->set_frames_invinsible(pivotBulletConfig.startup_invinsible_frames());
+    if (nextChd->frames_invincible() < pivotBulletConfig.startup_invincible_frames()) {
+        nextChd->set_frames_invincible(pivotBulletConfig.startup_invincible_frames());
     }
 /*
 #ifndef NDEBUG
@@ -7618,7 +7525,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
                         if (currChd.bullet_team_id() == rhsCurrChd->bullet_team_id()) {
                             shouldSkipGroundOrWallCollection = true;
                         }
-                        if (invinsibleSet.count(currChd.ch_state()) || invinsibleSet.count(rhsCurrChd->ch_state())) {
+                        if (invincibleSet.count(currChd.ch_state()) || invincibleSet.count(rhsCurrChd->ch_state())) {
                             shouldSkipGroundOrWallCollection = true;
                         }
                     }
@@ -7853,7 +7760,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
             if (0 >= currChd.frames_to_recover()) {
                 nextChd->set_ch_state(Idle1);
                 nextChd->set_frames_in_ch_state(0);
-                nextChd->set_frames_invinsible(cc->get_up_invinsible_frames());
+                nextChd->set_frames_invincible(cc->get_up_invincible_frames());
             }
         }
     } else {
@@ -8346,7 +8253,7 @@ void BaseBattle::stepSingleIndiWaveNpcSpawner(const int currRdfId, const Trigger
             qw = triggerConfigFromTiled->init_q_w();
         }
        
-        addNewNpcToNextFrame(currRdfId, currTrigger.x(), currTrigger.y(), qx, qy, qz, qw, chSpeciesId, currTrigger.bullet_team_id(), NpcGoal::NPatrol /* TODO */, nextRdf, currTrigger.id(), currTrigger.sub_cycle_gen_mask_counter(), globalPrimitiveConsts->terminating_trigger_id());
+        addNewNpcToNextFrame(currRdfId, currTrigger.x(), currTrigger.y(), qx, qy, qz, qw, chSpeciesId, currTrigger.bullet_team_id(), NpcGoal::NPatrol /* TODO */, 0, nextRdf, currTrigger.id(), currTrigger.sub_cycle_gen_mask_counter(), globalPrimitiveConsts->terminating_trigger_id());
 
         if (newSubCycleIdx < spawnerConfig->species_id_list_size()) {
             nextTrigger->set_state(TriggerState::TrSubCycleCoolingDown);
@@ -8501,7 +8408,7 @@ void BaseBattle::handleLhsCharacterCollisionWithRhsBullet(
         outShouldSkipWallServing = false;
     }
 
-    if (0 < currChd->frames_invinsible()) {
+    if (0 < currChd->frames_invincible()) {
         return;
     }
 

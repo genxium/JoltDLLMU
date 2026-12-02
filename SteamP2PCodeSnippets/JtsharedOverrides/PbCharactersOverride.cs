@@ -42,7 +42,7 @@ namespace JoltCSharp {
             BLADEGIRL.AngYSpeed = 1.5f * PbPrimitivesOverride.StdYAxisAngularSpeedPerRdf * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             BLADEGIRL.LoopingChStates.Add((int)CharacterState.Walking, 12);
             BLADEGIRL.LayDownFramesToRecover = 18;
-            BLADEGIRL.GetUpInvinsibleFrames = 20;
+            BLADEGIRL.GetUpInvincibleFrames = 20;
             BLADEGIRL.GetUpFramesToRecover = 18;
             BLADEGIRL.WalkingSfxName = "FootStep1";
             BLADEGIRL.JumpingSfxName = "Jump1";
@@ -89,6 +89,12 @@ namespace JoltCSharp {
             BOUNTYHUNTER.LandingSfxName = "Landing1";
 
             var RED_RIDINGHOOD = underlying[PbPrimitivesOverride.SPECIES_RED_RIDINGHOOD];
+            // [REMINDER] "SpeciesName" is not just a label: it is the lookup key for BOTH the character prefab
+            // ("JoltChPrefabs/{SpeciesName}", see "AbstractJoltMapController.loadCharacterPrefab") and the avatars
+            // ("JoltChAvatars/{SpeciesName}_1" / "_2", see "JoltAvatarUtil"). Any change here MUST be mirrored by the
+            // corresponding Addressables addresses, or the character fails to load at runtime.
+            // "CopyLeft_" prefix marks art that still needs a copyright resolution, per the asset-renaming pass.
+            RED_RIDINGHOOD.SpeciesName = "CopyLeft_RedRidinghood";
             RED_RIDINGHOOD.WalkingSfxName = "FootStep1";
             RED_RIDINGHOOD.JumpingSfxName = "Jump1";
             RED_RIDINGHOOD.LandingSfxName = "Landing1";
@@ -131,27 +137,34 @@ namespace JoltCSharp {
             var WOLVERINE1 = underlying[PbPrimitivesOverride.SPECIES_WOLVERINE1];
 
             WOLVERINE1.Hardness = 3;
-            WOLVERINE1.CapsuleRadius = (12.0f); // [WARNING] Being too "wide" can make "CrouchIdle1" bouncing on slopes!
+            WOLVERINE1.CapsuleRadius = (9.0f); // 12 -> 9: keep the head dome small enough that the player cannot perch on it for long.
             WOLVERINE1.CapsuleHalfHeight = (18.0f);
-            WOLVERINE1.ShrinkedCapsuleRadius = (12.0f);
+            WOLVERINE1.ShrinkedCapsuleRadius = (9.0f);
             WOLVERINE1.ShrinkedCapsuleHalfHeight = (10.0f);
-            WOLVERINE1.LayDownCapsuleRadius = (12.0f);
+            WOLVERINE1.AngYSpeed = 0.8f*WOLVERINE1.AngYSpeed;
+            WOLVERINE1.LayDownCapsuleRadius = (9.0f);
             WOLVERINE1.LayDownCapsuleHalfHeight = (8.0f);
-            WOLVERINE1.DyingCapsuleRadius = (12.0f);
+            WOLVERINE1.DyingCapsuleRadius = (9.0f);
             WOLVERINE1.DyingCapsuleHalfHeight = (8.0f);
             WOLVERINE1.VisionOffsetX = (24.0f);
-            WOLVERINE1.VisionOffsetY = (20.0f);
+            // Cap the vision frustum's upper reach at the top of Wolverine1's standing capsule so it can't
+            // see a component jumping over its head. "currChd.y" is the capsule BOTTOM (feet, see
+            // "BaseBattle::getOrCreateCachedCharacterCollider_NotThreadSafe"), and the capsule is
+            // 2*(CapsuleHalfHeight + CapsuleRadius) = 2*(18 + 9) = 54 tall, so the vision top
+            // (VisionOffsetY + VisionBottomRadius) must stay <= 54. Keep the lower reach at the original
+            // 20 - 64 = -44 below the feet to preserve downslope detection:
+            //   top = 5 + 49 = 54, bottom = 5 - 49 = -44.
+            WOLVERINE1.VisionOffsetY = (5.0f);
             WOLVERINE1.VisionHalfHeight = (96.0f);
             WOLVERINE1.VisionTopRadius = (16.0f);
-            WOLVERINE1.VisionBottomRadius = (64.0f);
+            WOLVERINE1.VisionBottomRadius = (49.0f);
             WOLVERINE1.HasAwakingAnim = true;
             WOLVERINE1.AlwaysDef1 = true;
             WOLVERINE1.DefaultDef1Quota = 12;
             WOLVERINE1.Def1DamageYield = 0.9f;
             WOLVERINE1.DefaultDef1BrokenFramesToRecover = 3 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
-            //WOLVERINE1.HasTurnAroundAnim = false;
             WOLVERINE1.AwakingFramesToRecover = 135;
-            WOLVERINE1.AwakingFramesInvinsible = 135;
+            WOLVERINE1.AwakingFramesInvincible = 135;
             WOLVERINE1.LoopingChStates.Add((int)CharacterState.Atk4, -55);
             WOLVERINE1.InplacePromptYOffset = 48f;
             rectifyByPPU();

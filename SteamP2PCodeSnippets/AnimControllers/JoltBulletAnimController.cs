@@ -22,6 +22,7 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
     private static Color HP_HEAL_FONT_COLOR = new Color(0x00 / 255f, 0xFF / 255f, 0x00 / 255f);
 
     private bool hideDamageIndicator = false;
+
     public void SetHideDamageIndicator(bool val) {
         hideDamageIndicator = val;
     }
@@ -62,8 +63,40 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
 
     protected Vector3 damageDealedPositionHolder = Vector3.zero;
 
+    // [Summon] 0-based frame index of the "very dense" peak of "SummonCarrier.aseprite" (f09 out of 25). Used by the
+    // "BulletType.Summon" branch below, which must NOT index the clip by "StartupFrames" -- see the note there.
+    private const int SUMMON_CARRIER_PEAK_CLIP_FRAME_IDX = 8;
+
     protected override bool updateAnimUnderlying(in int currRdfId, in Bullet bullet, in BulletState newState, in BulletConfig bulletConfig, in int frameIdxInAnim) {
-        if (!lookUpTable.ContainsKey(newState)) {
+        /*
+        [Summon] A "BulletType.Summon" carrier owns ONE 25-frame clip ("SummonCarrier.aseprite" tag "Vanishing"): a
+        blackhole swirl that is mid-dense -> dense on f01-f08, holds the "very dense" plateau on f09-f16, then diffuses
+        to empty on f17-f25.
+
+        "StartUp" is NOT an animatable state for it. That phase is the pure DELAY between the cast and this carrier's
+        NPC spawn (see "PbSkills.WolverineSummonCarrier*", which staggers the three carriers with
+        "SimultaneousMultiHitCnt" + "StartupFrames" 8/30/52), and it is typically LONGER than the whole clip, so
+        indexing the clip by "StartupFrames" would clamp "normalizedTime" to 1.0 and park the swirl on its empty last
+        frame. Returning false here leaves the node un-updated for that rdf, hence "HideInactiveAnimNodes" retires it,
+        and the swirl appears together with its own NPC:
+          Active    -> SUMMON_CARRIER_PEAK_CLIP_FRAME_IDX              (the "very dense" peak == the spawn frame)
+          Vanishing -> SUMMON_CARRIER_PEAK_CLIP_FRAME_IDX + 1 + framesInVanishing ("diffuse" unwind)
+        */
+        BulletState clipState = newState;
+        int clipFrameIdx = frameIdxInAnim;
+        if (BulletType.Summon == bulletConfig.BType && BulletState.Hit != newState) {
+            if (BulletState.StartUp == newState) {
+                return false;
+            }
+            clipState = BulletState.Vanishing;
+            if (BulletState.Active == newState) {
+                clipFrameIdx = SUMMON_CARRIER_PEAK_CLIP_FRAME_IDX;
+            } else { // Vanishing
+                clipFrameIdx = SUMMON_CARRIER_PEAK_CLIP_FRAME_IDX + 1 + frameIdxInAnim;
+            }
+        }
+
+        if (!lookUpTable.ContainsKey(clipState)) {
             return false;
         }
         if (BulletState.Hit == newState) {
@@ -109,14 +142,14 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
 
         var clipInfoList = animator.GetCurrentAnimatorClipInfo(targetLayer);
         var curClip = (0 >= clipInfoList.Length) ? null : clipInfoList[targetClipIdx].clip;
-        var targetClip = lookUpTable[newState];
+        var targetClip = lookUpTable[clipState];
         bool sameClipName = (null == curClip ? false : targetClip.name.Equals(curClip.name));
 
         int animLoopingRdfOffset = 0;
-        if (BulletState.Active == bullet.BlState) {
+        if (BulletState.Active == clipState) {
             animLoopingRdfOffset = bulletConfig.ActiveAnimLoopingRdfOffset;
         }
-        if (BulletState.Vanishing == bullet.BlState) {
+        if (BulletState.Vanishing == clipState) {
             animLoopingRdfOffset = bulletConfig.VanishingAnimLoopingRdfOffset;
         }
 
@@ -125,7 +158,7 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
                 return true;
             }
 
-            var estimatedSecondsInAnim = PbPrimitivesOverride.Instance.getUnderlying().EstimatedSecondsPerRdf * frameIdxInAnim;
+            var estimatedSecondsInAnim = PbPrimitivesOverride.Instance.getUnderlying().EstimatedSecondsPerRdf * clipFrameIdx;
             float normalizedTime = (estimatedSecondsInAnim / targetClip.length); // TODO: Anyway to avoid using division here?
             if (1.0f < normalizedTime) {
                 normalizedTime = 1.0f;
@@ -134,15 +167,15 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
             animator.Play(targetClip.name, targetLayer, normalizedTime);
         } else {
             var totRdfCnt = (PbPrimitivesOverride.Instance.getUnderlying().BattleDynamicsFps * targetClip.length);
-            if (frameIdxInAnim > animLoopingRdfOffset) {
-                var frameIdxInAnimFloat = animLoopingRdfOffset + ((frameIdxInAnim - animLoopingRdfOffset) % (totRdfCnt - animLoopingRdfOffset));
-                float normalizedTime = (frameIdxInAnimFloat / totRdfCnt); // TODO: Anyway to avoid using division here?
+            if (clipFrameIdx > animLoopingRdfOffset) {
+                var clipFrameIdxFloat = animLoopingRdfOffset + ((clipFrameIdx - animLoopingRdfOffset) % (totRdfCnt - animLoopingRdfOffset));
+                float normalizedTime = (clipFrameIdxFloat / totRdfCnt); // TODO: Anyway to avoid using division here?
                 if (1.0f < normalizedTime) {
                     normalizedTime = 1.0f;
                 }
                 animator.Play(targetClip.name, targetLayer, normalizedTime);
             } else {
-                float normalizedTime = (frameIdxInAnim / totRdfCnt); // TODO: Anyway to avoid using division here?
+                float normalizedTime = (clipFrameIdx / totRdfCnt); // TODO: Anyway to avoid using division here?
                 if (1.0f < normalizedTime) {
                     normalizedTime = 1.0f;
                 }

@@ -101,6 +101,13 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected bool frameLogEnabled = false;
 
     public BGMSource bgmSource;
+
+    /// <summary>
+    /// Ambient track for this map, played once the battle becomes interactive if the scene's "BGMSource" has no clip
+    /// authored. Addressable id under "BGM/..." (e.g. "Industrial"), set PER SCENE. Empty (the default) means "no
+    /// ambient bed", so a map is silent rather than inheriting someone else's track.
+    /// </summary>
+    public string defaultBgmId = "";
     public Camera gameplayCamera;
 
     // [REMINDER] Lazily initialized from the first detected "gameplayCamera.orthographicSize" inside "cameraTrack",
@@ -155,6 +162,11 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected int settlementRdfId = -1;
     protected int csharpTimerRdfId = -1;
     public SelfBattleHeading selfBattleHeading;
+    /// <summary>
+    /// Boss HP heading. Spawned by the map controller (see "OfflineMapController.updateBossBattleHud") and hidden
+    /// until an NPC whose species is in "bossSpeciesSet" has actually been activated. Left null on maps without one.
+    /// </summary>
+    public BossBattleHeading bossBattleHeading;
     public FocusLossPrompt focusLossPrompt;
 
     protected bool cameraRoundToPixel = true;
@@ -307,11 +319,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         if (debugDrawingEnabled && null != debugColliderPrefab) {
             lazyInitDebugColliderAnimPool(-1);
         }
-    }
-
-    private const uint TiledHorizontalFlipFlag = 0x80000000;
-    protected bool isXFlipped(uint superTileId) {
-        return 0 < (superTileId & TiledHorizontalFlipFlag);
     }
 
     protected string ArrToString(uint[] speciesIdList) {
@@ -862,6 +869,12 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected const float CAM_ORTHOSIZE_LERP_SPEED_PER_SECOND = 0.1f;
 
     /// <summary>
+    /// Exponential settle rate for "syncGameplayCamOrthosize", in 1/seconds. ~95% of a zoom change lands in
+    /// "3/k" = 0.1875s at k=16 (raised from 8 = 0.375s on feel: a per-room "newOrthoSize" zoom read as sluggish).
+    /// </summary>
+    protected const float CAM_ORTHOSIZE_SETTLE_RATE_PER_SECOND = 16.0f;
+
+    /// <summary>
     /// Keeps the gameplay camera's zoom chasing "targetCamOrthosize". The target is latched from the first
     /// detected "gameplayCamera.orthographicSize", so a map that never assigns it keeps its authored zoom,
     /// while assigning it (e.g. from a cutscene) zooms smoothly instead of snapping.
@@ -883,7 +896,11 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             return;
         }
 
-        gameplayCamera.orthographicSize = Mathf.Lerp(currOrthosize, targetCamOrthosize, CAM_ORTHOSIZE_LERP_SPEED_PER_SECOND * dt);
+        // [REMINDER] Frame-rate independent settle. "1 - exp(-k*dt)" reaches ~95% of the way in "3/k" seconds,
+        // so k=16 settles in ~0.19s. The previous "k*dt" form was a per-frame lerp factor: at 60fps that is
+        // 0.1*0.0167 = 0.17% per frame, i.e. a time constant near 10 SECONDS, which reads as "the zoom never moves".
+        float orthosizeAlpha = 1.0f - Mathf.Exp(-CAM_ORTHOSIZE_SETTLE_RATE_PER_SECOND * dt);
+        gameplayCamera.orthographicSize = Mathf.Lerp(currOrthosize, targetCamOrthosize, orthosizeAlpha);
     }
 
     protected virtual void shakeCameraIfApplicable(ref Vector3 posHolder) {
@@ -915,7 +932,66 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         --hitSelfStunShakeFramesRemaining;
     }
 
+    /// <summary>
+    /// Last render-frame id for which a damage spark/hitstop was already fired, per character. Rollback re-applies
+    /// frames, so without this a corrected frame would spawn a second spark for the same hit. Mirrors the
+    /// "currRdfId &lt;= GetLastActiveRdfId()" guard the anim controllers use.
+    /// </summary>
+    private Dictionary<ulong, int> lastDamageFxRdfId = new Dictionary<ulong, int>();
+
+    /// <summary>
+    /// Previous frame's "DamagedHintRdfCountdown" per character. A hit refresh moves it UP, which is how a new
+    /// damage event is detected (an equality check against the max is unreliable -- see the spawn site).
+    /// </summary>
+    private Dictionary<ulong, int> lastDamageHintCountdown = new Dictionary<ulong, int>();
+
+    /// <summary>
+    /// Whether hitstop is allowed in this mode. Online controllers override this to false: freezing the camera is a
+    /// single-player feel device, and in rollback it invites duplicated/backwards-triggered freezes.
+    /// </summary>
+    protected virtual bool supportsHitStop {
+        get { return true; }
+    }
+    protected float hitStopSecondsRemaining = 0.0f;
+    private JoltCharacterAnimController hitStopPausedCtrl = null;
+
+    /// <summary>
+    /// Hitstop duration per damage event. 50 ms is the arcade sweet spot: perceptible as weight, short enough that
+    /// rapid fire never feels like it is stuttering.
+    /// </summary>
+    public const float HIT_STOP_SECONDS = 0.050f;
+
+    /// <summary>
+    /// Requests a hitstop. Camera position is held and the damaged character's animation is paused for the
+    /// duration; nothing about the sim (positions, HP, RDF stepping) is touched.
+    /// </summary>
+    public void requestHitStop(float seconds, JoltCharacterAnimController chAnimCtrl) {
+        if (seconds <= 0.0f) return;
+        hitStopSecondsRemaining = Mathf.Max(hitStopSecondsRemaining, seconds);
+        if (null != chAnimCtrl && chAnimCtrl != hitStopPausedCtrl) {
+            if (null != hitStopPausedCtrl) hitStopPausedCtrl.pause(false);
+            hitStopPausedCtrl = chAnimCtrl;
+            chAnimCtrl.pause(true);
+        }
+    }
+
+    /// <summary>Advances the hitstop timer; returns true while it is active (callers should skip camera work).</summary>
+    protected bool tickHitStop() {
+        if (0.0f >= hitStopSecondsRemaining) return false;
+        hitStopSecondsRemaining -= Time.deltaTime;
+        if (0.0f >= hitStopSecondsRemaining) {
+            hitStopSecondsRemaining = 0.0f;
+            if (null != hitStopPausedCtrl) {
+                hitStopPausedCtrl.pause(false);
+                hitStopPausedCtrl = null;
+            }
+            return false;
+        }
+        return true;
+    }
+
     protected virtual void cameraTrack(RenderFrame rdf, RenderFrame prevRdf) {
+        if (tickHitStop()) return;
         float dt = Time.deltaTime;
         // [NOTE] Kept ahead of the "forceCameraTeleport"/"null == rdf" early returns on purpose: the zoom must
         // keep settling even on the frames where the camera itself is pinned or the frame has been torn down.
@@ -1213,9 +1289,11 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             string sfxName = sfxSourceAnimPool.CalcSfxName(currCharacterDownsync, chConfig);
             if (!String.IsNullOrEmpty(sfxName)) {
                 var (sfxHolder, oldSfxUd) = sfxSourceAnimPool.GetOrCreateAnimNode(playerUd, sfxName, chConfig, underlyingMap.transform);
-                sfxHolder.SetRealtimeAttenuation(calcOnMapSfxAttenuation(wx, wy, selfPlayerWx, selfPlayerWy));
+                // [REMINDER] Same two rules as the bullet path: place it before updateAnim, and on the listener's
+                // plane ("defaultGameplayCamZ") so only x/y drive the 3D distance. "newPosHolder" is deliberately not
+                // used -- it is shared with the character/light-source placement earlier in this method.
+                sfxHolder.gameObject.transform.position = new Vector3(wx, wy, defaultGameplayCamZ);
                 sfxHolder.updateAnim(rdfId, playerUd, currCharacterDownsync, currCharacterDownsync.ChState, chConfig, currCharacterDownsync.FramesInChState);
-                sfxHolder.gameObject.transform.position = newPosHolder;
             }
 
             playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, playerUd, material, false);
@@ -1269,7 +1347,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
             // Add character vfx
             float distanceAttenuationZ = Math.Abs(wx - selfPlayerWx) + Math.Abs(wy - selfPlayerWy);
-            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, npcUd, material, false);
+            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, npcUd, material, isActiveBossNpc(in npc));
 
             assignShouldShakeCameraIfApplicable(in npc);
         }
@@ -1297,11 +1375,18 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             newPosHolder.Set(wx, wy, bulletZ);
 
             string sfxName = sfxSourceAnimPool.CalcSfxName(bullet, bulletConfig);
+            SFXSourceAnimController.TraceSfxTransition(bulletUd, bullet.Id, sfxName, bullet.BlState);
             if (!String.IsNullOrEmpty(sfxName)) {
                 var (sfxHolder, oldUd) = sfxSourceAnimPool.GetOrCreateAnimNode(bulletUd, sfxName, bulletConfig, underlyingMap.transform);
-                sfxHolder.SetRealtimeAttenuation(calcOnMapSfxAttenuation(wx, wy, selfPlayerWx, selfPlayerWy));
+                // [REMINDER] Position BEFORE updateAnim, and on the LISTENER'S PLANE.
+                // (1) Order: pooled nodes are parked at "effectivelyInfinitelyFar", so a source that starts playing
+                //     before being placed begins at zero volume and its attack is lost.
+                // (2) z: the sprite z offsets (bulletZ = -5, characterZ = 0) are draw order, not acoustics. The
+                //     listener sits on the camera at "defaultGameplayCamZ", so leaving these on their sprite z would
+                //     put every sound several units away in z alone and bury it. Pinning z here makes the 3D distance
+                //     a pure x/y distance, which is what "distance" means in a 2D game.
+                sfxHolder.gameObject.transform.position = new Vector3(wx, wy, defaultGameplayCamZ);
                 sfxHolder.updateAnim(rdfId, bulletUd, bullet, bullet.BlState, bulletConfig, bullet.FramesInBlState);
-                sfxHolder.gameObject.transform.position = newPosHolder;
             }
 
             if (!String.IsNullOrEmpty(bulletConfig.AnimName)) {
@@ -1519,6 +1604,16 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         return false;
     }
 
+    /// <summary>
+    /// Whether the given NPC is the "active boss" -- the one whose top-centre HP heading ("bossBattleHeading")
+    /// is displayed. When true, that NPC's floating in-place HP bar is suppressed so the two bars don't draw on
+    /// top of each other. Base maps have no boss; the offline map overrides this with its "bossSpeciesSet" +
+    /// activation check.
+    /// </summary>
+    protected virtual bool isActiveBossNpc(in NpcCharacterDownsync npc) {
+        return false;
+    }
+
     public void showInplaceHpBar(int rdfId, CharacterDownsync currCharacterDownsync, float wx, float wy, ulong lookupKey, CharacterConfig chConfig) {
         if (hideInplaceHpBars) return;
 
@@ -1534,6 +1629,30 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     public bool playCharacterDamagedVfx(int rdfId, CharacterDownsync currCharacterDownsync, CharacterConfig chConfig, GameObject theGameObj, float wx, float wy, JoltCharacterAnimController chAnimCtrl, ulong lookupKey, Material material, bool isActiveBoss) {
         var spr = theGameObj.GetComponent<SpriteRenderer>();
         material.SetFloat("_CrackOpacity", 0f);
+
+        // [REMINDER] ONE spark per damage EVENT, not per frame.
+        // Do NOT gate on "countdown == DefaultFramesToShowDamaged": the render path observes the countdown already
+        // partly decremented (max is 72, first observed value was 70), so an equality check almost never matches.
+        // Instead detect the event by the countdown going UP (a hit refreshes it toward the max) or turning non-zero
+        // from zero. "rdfId > lastDamageFxRdfId" then keeps rollback re-applies from firing it twice.
+        int cd = currCharacterDownsync.DamagedHintRdfCountdown;
+        int prevCd;
+        lastDamageHintCountdown.TryGetValue(lookupKey, out prevCd);
+        lastDamageHintCountdown[lookupKey] = cd;
+
+        bool isNewDamageEvent = (0 < cd) && (prevCd <= 0 || cd > prevCd);
+        if (isNewDamageEvent && CharacterState.Dying != currCharacterDownsync.ChState) {
+            int lastFxRdfId;
+            bool alreadyShown = lastDamageFxRdfId.TryGetValue(lookupKey, out lastFxRdfId) && rdfId <= lastFxRdfId;
+            if (!alreadyShown) {
+                lastDamageFxRdfId[lookupKey] = rdfId;
+                // NOTE: the hit spark is driven by the bullet's own "Vanishing" clip in JoltBulletAnimController,
+                // which tracks its position and lifetime. Only the hitstop is driven from the victim's damage event.
+                if (supportsHitStop) {
+                    requestHitStop(HIT_STOP_SECONDS, chAnimCtrl);
+                }
+            }
+        }
 
         if (!hideInplaceHpBars) {
             if (!isActiveBoss && lookupKey != Bindings.APP_CalcPlayerUserData(selfPlayerInfo.JoinIndex) && CharacterState.Dying != currCharacterDownsync.ChState && 0 < currCharacterDownsync.DamagedHintRdfCountdown) {

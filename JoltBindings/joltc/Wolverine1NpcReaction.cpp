@@ -38,8 +38,17 @@ int Wolverine1NpcReaction::deriveReactionAgainstGroundAndMvBlocker(int currRdfId
             /*
             [WARNING] Don't IMMEDIATELY return the "newVisionReaction" if "0 != toHandleMvBlockerUd", there might be still chance to jump onto a horizontally forward holding platform.
             */
-            if (temptingToMove && !inFleeingGracePeriod) {
-                newVisionReaction = TARGET_CH_REACTION_TURNAROUND_MV_BLOCKER;
+            /*
+            [WARNING] Don't emit "TARGET_CH_REACTION_STOP_BY_MV_BLOCKER" merely because "inFleeingGracePeriod"!
+
+            "TARGET_CH_REACTION_TURNAROUND_MV_BLOCKER" yields exactly ONE frame of movement: "BaseNpcReaction::postStepDeriveNpcVisionReaction" writes "dx = -2/+2" (away from "visionDirection") on the single frame that returns it, and arms "inFleeingGracePeriod" through "outLastFledRdfId"; during that grace period the same branch writes "dx = 0", i.e. a standstill for the whole "default_fleeing_grace_period_rdf_cnt" (2s by default).
+
+            Other species get away with that single frame because their "ang_y_speed" is big enough to flip "visionDirection" within it, so the "inheritedDirX = +2/-2" re-injection in "postStepDeriveNpcVisionReaction" re-aims them AWAY from the mvBlocker once the grace expires. Wolverine1's "ang_y_speed" is deliberately reduced (see "WOLVERINE1.AngYSpeed" in "PbCharactersOverride.cs"), and its "0 < currGroundMvTolerance.vision_alignment()" test below re-classifies the spot right next to the pillar as walkable again after the one-frame retreat, so "forward" still points at the opponent -- the boss keeps "stops -> walks a few frames towards the opponent -> stops almost where it started" forever.
+
+            "TARGET_CH_REACTION_WALK_ALONG" makes "postStepDeriveNpcVisionReaction" re-emit the "inheritedDirX" that the turning-around frame already wrote, i.e. the boss CONTINUES the retreat instead of standing still, until the grace period ends.
+            */
+            if (temptingToMove) {
+                newVisionReaction = inFleeingGracePeriod ? TARGET_CH_REACTION_WALK_ALONG : TARGET_CH_REACTION_TURNAROUND_MV_BLOCKER;
             } else {
                 newVisionReaction = TARGET_CH_REACTION_STOP_BY_MV_BLOCKER;
             }
@@ -79,6 +88,12 @@ int Wolverine1NpcReaction::deriveReactionAgainstGroundAndMvBlocker(int currRdfId
     }
 
     newVisionReaction = deriveReactionAgainstMvBlockerAfterApproximation(currRdfId, mvIntentionNorm, antiGravityNorm, selfNpcUd, currChd, massProps, currChdFacing, cvSupported, canJumpWithinInertia, isMinGapJumpable, isCurrGapJumpable, currGroundCanHoldMeIfWalkOn, toHandleMvBlockerCanHoldMeIfWalkOn, currGapToJumpVisionAlignment, temptingToMove, inFleeingGracePeriod, newVisionReaction);
+
+    if (temptingToMove && inFleeingGracePeriod
+        && (TARGET_CH_REACTION_STOP_BY_MV_BLOCKER == newVisionReaction || TARGET_CH_REACTION_TURNAROUND_MV_BLOCKER == newVisionReaction)) {
+        // [WARNING] See the comment above the "cvSupported" branch -- never let the fleeing grace period cancel an ongoing retreat.
+        newVisionReaction = TARGET_CH_REACTION_WALK_ALONG;
+    }
 
     return newVisionReaction;
 }

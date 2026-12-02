@@ -40,7 +40,7 @@ namespace JoltCSharp {
         public static uint Wolverine1Summon1Id = 1040;
 
         /*
-        [WARNING] "summon_seq" spawn offsets are ABSOLUTE world units (not capsule-radius multiples) and their x-components are mirrored by the summoner's facing direction.
+        [WARNING] A "summonee_species_id" NPC is spawned at its carrier bullet's "HitboxOffsetX", thus these are ABSOLUTE world units (not capsule-radius multiples) and their x-components are mirrored by the summoner's facing direction.
 
         Derived from "Wolverine1.CapsuleRadius = 12" and "BlackSaber1.CapsuleRadius = 6":
         - nearest >= 12 + 6 + 6 = 24

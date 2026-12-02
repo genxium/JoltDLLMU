@@ -393,7 +393,7 @@ namespace JoltCSharp {
 
             chd.NewBirthRdfCountdown = 0;
 
-            chd.FramesInvinsible = 0;
+            chd.FramesInvincible = 0;
 
             chd.BulletTeamId = 0;
             chd.RemainingAirJumpQuota = 0;

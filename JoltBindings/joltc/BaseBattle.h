@@ -553,7 +553,7 @@ public:
         JPH_ASSERT(lhs.btn_d_holding_rdf_cnt() == rhs.btn_d_holding_rdf_cnt());
         JPH_ASSERT(lhs.btn_e_holding_rdf_cnt() == rhs.btn_e_holding_rdf_cnt());
         JPH_ASSERT(lhs.btn_f_holding_rdf_cnt() == rhs.btn_f_holding_rdf_cnt());
-        JPH_ASSERT(lhs.frames_invinsible() == rhs.frames_invinsible());
+        JPH_ASSERT(lhs.frames_invincible() == rhs.frames_invincible());
         JPH_ASSERT(lhs.frames_to_recover() == rhs.frames_to_recover());
         JPH_ASSERT(lhs.hit_self_stun_frames() == rhs.hit_self_stun_frames());
         JPH_ASSERT(lhs.locking_on_ud() == rhs.locking_on_ud());
@@ -983,16 +983,9 @@ protected:
     bool addNewCharacterBulletToNextFrame(const int currRdfId, const CharacterDownsync* currChd, const Vec3& currChdFacing, const CharacterConfig* cc, const bool currParalyzed, const bool currEffInAir, const Skill* skillConfig, const int activeSkillHit, const uint32_t activeSkillId, RenderFrame* nextRdf, const Bullet* referenceBullet, const BulletConfig* referenceBulletConfig, const uint64_t offenderUd, const int bulletTeamId);
     bool addNewTerrainSpikeToNextFrame(const int currRdfId, const Vec3& pos, const Quat& rot, RenderFrame* nextRdf, const uint64_t offenderUd, const int bulletTeamId);
 
-    bool addNewNpcToNextFrame(int currRdfId, float x, float y, float qx, float qy, float qz, float qw, uint32_t chSpeciesId, int teamId, NpcGoal initGoal, RenderFrame* nextRdf, uint32_t publishingToTriggerIdUponExhausted, uint64_t waveNpcKilledMaskCounter, uint32_t subscribesToTriggerId);
+    bool addNewNpcToNextFrame(int currRdfId, float x, float y, float qx, float qy, float qz, float qw, uint32_t chSpeciesId, int teamId, NpcGoal initGoal, int initFramesToRecover, RenderFrame* nextRdf, uint32_t publishingToTriggerIdUponExhausted, uint64_t waveNpcKilledMaskCounter, uint32_t subscribesToTriggerId);
 
-    /*
-    [WARNING] Both of the following are SINGLE-THREADED, invoked after "postPhysicsUpdateMTBarrier2" within "CalcSingleStep".
-
-    - They call "addNewNpcToNextFrame", which mutates a protobuf repeated field and therefore MUST NOT be invoked from any job.
-    - "applySummonBulletsToNextFrame" only consumes bullets whose "originated_render_frame_id" equals the current render frame id, i.e. "BulletType::Summon" carriers created during the "postPhysicsUpdateMTBarrier2" jobs of the same step.
-    */
-    void applySummonBulletsToNextFrame(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf);
-    void summonNpcsOfWave(const int currRdfId, const CharacterDownsync& summonerNextChd, const CharacterSpawnerConfig& wave, RenderFrame* nextRdf);
+    void summonNpc(const int currRdfId, const Bullet& bl, const uint32_t chSpeciesId, const int initFramesToRecover, RenderFrame* nextRdf);
 
     int addPkConsumedToNextFrame(const int currRdfId, RenderFrame* nextRdf, const Pickable* referencePk, const uint64_t pickerUd);
     int addNewPickableToNextFrame(const int currRdfId, RenderFrame* nextRdf, const uint32_t pType, const Vec3& newPos, const Vec3& newVel, const int quota, const int lifetimeRdfCount);
@@ -1383,7 +1376,7 @@ public:
             }
         }
 
-        if (invinsibleSet.count(lhsCurrChd->ch_state())) {
+        if (invincibleSet.count(lhsCurrChd->ch_state())) {
             if (!rhsCurrBl->for_ally()) {
                 return JPH::ValidateResult::RejectContact;
             }
@@ -1816,7 +1809,7 @@ public:
             if (lhsCurrBl->team_id() == rhsCurrChd.bullet_team_id()) {
                 return JPH::ValidateResult::RejectContact;
             }
-            if (invinsibleSet.count(rhsCurrChd.ch_state())) {
+            if (invincibleSet.count(rhsCurrChd.ch_state())) {
                 return JPH::ValidateResult::RejectContact;
             }
             return JPH::ValidateResult::AcceptContact;
@@ -1827,7 +1820,7 @@ public:
             if (lhsCurrBl->team_id() == rhsCurrChd.bullet_team_id()) {
                 return JPH::ValidateResult::RejectContact;
             }
-            if (invinsibleSet.count(rhsCurrChd.ch_state())) {
+            if (invincibleSet.count(rhsCurrChd.ch_state())) {
                 return JPH::ValidateResult::RejectContact;
             }
             return JPH::ValidateResult::AcceptContact;
@@ -2036,7 +2029,7 @@ public:
                     // [WARNING] Merely setting "ioSettings.mInvMassScale1 = ioSettings.mInvMassScale2 = 0.0f" would NOT ignore `non-penetration constraint` resolving of `ContactManager`.
                     ioSettings.mIsSensor = true;
                 }
-                if (invinsibleSet.count(lhsCurrChd->ch_state()) || invinsibleSet.count(rhsCurrChd->ch_state())) {
+                if (invincibleSet.count(lhsCurrChd->ch_state()) || invincibleSet.count(rhsCurrChd->ch_state())) {
                     ioSettings.mIsSensor = true;
                 }
             }

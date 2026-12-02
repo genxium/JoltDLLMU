@@ -139,11 +139,19 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
                 material.SetColor("_FlashColor", ELE_DAMAGED_COLOR[PbPrimitivesOverride.Instance.getUnderlying().Elets.Thunder]);
             }
         }
+        /*
+        [WARNING] "CharacterState.TurnAround" no longer exists in "serializable_data.proto" -- a 2D sprite cannot be correct for it.
+
+        A turn-around tag has to be scrubbed by "how far has the character rotated", but the rotation is carried only by "facingQ", which is an
+        ORIENTATION (a position on the yaw circle), not a rotation HISTORY -- "q" for 75 degrees is bit-identical whether the character is on its
+        way from "+x" to "-x" or is already on its way back to "+x" (e.g. reversing at 170 degrees). No amount of algebra over "facingQ" recovers
+        that sign; even the engine has to break the exact-90-degrees tie with the input direction instead (see "BaseBattleCollisionFilter::clampChdQ").
+        Guessing a start side per sprite would at best mirror the wrong half of the clip, at worst show the character rotating backwards, and only a
+        3D model could express the intermediate attitudes faithfully -- hence a character that actually turns is left playing "Walking"/"InAirWalking"
+        (already mirrored by "chdFacing.x" below). This is also why "CharacterConfig.has_turn_around_anim" was deleted rather than merely ignored.
+        */
         var effNewChState = newCharacterState;
-        if (chConfig.HasTurnAroundAnim && (Walking == newCharacterState || InAirWalking == newCharacterState)
-            && (facingQ != Quaternion.identity && facingQ != AbstractJoltMapController.cTurnbackAroundYAxis)) {
-            effNewChState = TurnAround;
-        } else if (chConfig.HasBtnBCharging && PbPrimitivesOverride.Instance.getUnderlying().BtnBHoldingRdfCntThreshold2 <= rdfCharacter.BtnBHoldingRdfCnt) {
+        if (chConfig.HasBtnBCharging && PbPrimitivesOverride.Instance.getUnderlying().BtnBHoldingRdfCntThreshold2 <= rdfCharacter.BtnBHoldingRdfCnt) {
             switch (newCharacterState) {
                 case Idle1:
                     if (hasIdle1Charging) {

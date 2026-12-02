@@ -74,8 +74,8 @@ namespace jtshared {
             return this;
         }
 
-        public BulletConfig SetStartupInvinsibleFrames(int val) {
-            this.StartupInvinsibleFrames = val;
+        public BulletConfig SetStartupInvincibleFrames(int val) {
+            this.StartupInvincibleFrames = val;
             return this;
         }
 
@@ -94,8 +94,8 @@ namespace jtshared {
             return this;
         }
 
-        public BulletConfig SetHitInvinsibleFrames(int val) {
-            this.HitInvinsibleFrames = val;
+        public BulletConfig SetHitInvincibleFrames(int val) {
+            this.HitInvincibleFrames = val;
             return this;
         }
 
@@ -193,10 +193,6 @@ namespace jtshared {
         public BulletConfig SetVanishingAnimRdfCnt(int val) {
             VanishingAnimRdfCnt = val;
             return this;
-        }
-
-        public bool isEmissionInducedMultiHit() {
-            return (MultiHitType.FromEmission == MhType);
         }
 
         public BulletConfig SetBlowUp(bool val) {

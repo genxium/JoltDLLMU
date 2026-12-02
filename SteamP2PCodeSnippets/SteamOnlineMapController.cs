@@ -13,6 +13,14 @@ using UnityEngine.SceneManagement;
 using static JoltCSharp.Bindings;
 
 public class SteamOnlineMapController : AbstractJoltMapController {
+
+    /// <summary>
+    /// Rollback netcode: no hitstop. Freezing the camera (and pausing a hit character's anim) is a single-player
+    /// feel device; under rollback it can fire again on a re-applied frame and stutter the presentation.
+    /// </summary>
+    protected override bool supportsHitStop {
+        get { return false; }
+    }
     public UISoundSource uiSoundSource;
 
     protected const int DEFAULT_AUTO_REJOIN_QUOTA = 1;
