@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
 namespace Assets.Scripts.MapParser {
@@ -7,6 +7,10 @@ namespace Assets.Scripts.MapParser {
 
         public string levelIntroStoryPointId;
         public OptionalInt durationSeconds;
+
+        // [NOTE] Per-map ambient BGM override (an Addressables id under "BGM/..."). Empty means "use the scene's
+        // defaultBgmId".
+        public string defaultBgmId = "";
 
         // Use this for initialization
         void Start() {

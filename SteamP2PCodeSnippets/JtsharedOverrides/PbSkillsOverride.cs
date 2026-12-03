@@ -146,18 +146,40 @@ namespace JoltCSharp {
             f84/f86 are the in-between trail positions of that same whirl (no new cut), and f90 (the 300 ms hold) is the plain
             "Idle1" pose.
 
-            HOW CONSECUTIVE HITS ARE SCHEDULED IN THIS ENGINE (see "BaseBattle::postPhysicsUpdateMTBarrier2"):
-            there is no per-hit timer. A skill's "hits[i+1]" bullet is only created when the "hits[i]" bullet actually vanishes,
-            and that happens in two cases:
-            - the bullet touched something and "RemainsUponHit == false", or
-            - "MhType == FromPrevHitActualOrActiveTimeUp" and its active window just ran out.
-            Everything else ("FromPrevHitAnyway" and friends) only chains when the bullet is force-vanished, e.g. because the
-            attacker's ch_state/skill ended -- which is how "Wolverine1Summon1" chains, but far too late for a combo here.
-            So hits[0..2] use "FromPrevHitActualOrActiveTimeUp" with a short 2-rdf active window, and each following
-            "StartupFrames" is measured from the frame its bullet is created:
-            hits[0] active 13 -> (startup 10) hits[1] active 24 -> (startup 11) hits[2] active 36 -> (startup 5) hits[3] active 42.
-            A whiffed stage vanishes 2 rdf later instead of on contact, so everything after it drifts up to +2 rdf per whiff
-            (hits[3] then lands at 44, 46 or 48 rdf at worst) -- that is the price of this engine having no per-hit timer.
+            HOW THE FOUR STRIKES ARE SCHEDULED IN THIS ENGINE (see "BaseBattle::addNewCharacterBulletToNextFrame"):
+            "SimultaneousMultiHitCnt" on "hits[i]" creates "hits[i+1]" within the SAME RenderFrame (3 / 2 / 1 / 0 below), so the
+            whole 4-hit string is spawned by the cast itself. Every "StartupFrames" is therefore ABSOLUTE from the cast rdf: a
+            bullet's first Active rdf is "castRdf + StartupFrames + 1", i.e. 12 / 23 / 35 / 41 -> 13 / 24 / 36 / 42 (f83/f85/f87/f88).
+            All four carry "MhType = None": nothing waits for a previous hit to connect, so the cadence is exact and is the same
+            on hit and on whiff.
+
+            [HISTORY] This skill used to chain "FromPrevHitActualOrActiveTimeUp" instead. That idiom cannot work here, and the
+            reason is worth keeping: the successor is only created when the predecessor vanishes, but "isBulletAlive" culls a
+            bullet at "originatedRenderFrameId + StartupFrames + ActiveFrames + CooldownFrames", i.e. the bullet is gone at
+            rdf "originated + Startup + Active + Cooldown", while "elapse1RdfForBl" only reaches "Active -> Vanishing" one rdf
+            later (it needs the bullet present at "originated + Startup + Active + 2"). With "CooldownFrames == 1" the cull wins
+            by exactly one rdf, so a whiffed stage never chained: measured in PlayMode, a full 72-rdf cast emitted only
+            "hits[0]" (1 of 4 bullets) and hits[1..3] never existed.
+
+            "EmissionInduced" MUST be set on ALL FOUR hits, not only on the later ones: the cast sets
+            "chd.active_skill_hit = 1 + hits[0].SimultaneousMultiHitCnt" (== 4) while the four bullets carry "active_skill_hit"
+            1..4, and "postPhysicsUpdateMTBarrier2" force-vanishes a Melee bullet whose "active_skill_hit" differs from the
+            offender's current one unless "emission_induced" is set. Without it hits[0..2] die on the first rdf after the cast
+            (hits[3] happens to match 4 and would survive either way).
+
+            "CooldownFrames" on hits[0..2] is nothing but the lifetime tail now (it is only read by "isBulletAlive"): keep it
+            >= 2 so the bullet survives its own active window, and >= 3 so a whiffed stage still reaches its Vanishing clip
+            (that clip is the impact spark). It is NOT a delay between hits, and it does NOT consume the skill's recovery --
+            "Skill.RecoveryFrames" does that.
+
+            "SelfLockVel" and "OmitSoftPushback" are BOTH read through "chd.active_skill_hit", and a burst pins that to
+            "1 + hits[0].SimultaneousMultiHitCnt" (== 4) for the whole skill: "BaseBattle::processDelayedBulletSelfVel" takes
+            the self-lock from "hits[3]" only (one shot, at "frames_in_ch_state == 0", i.e. the cast rdf), and
+            "BaseBattle::validateLhsCharacterContact" likewise looks up "hits[3]"'s config when deciding whether to reject the
+            character-vs-character contact. "hits[0..2]"'s values are therefore inert here -- they are set anyway so the four
+            hits stay uniform and a future change of the burst shape cannot silently drop the flag.
+            The lunge is 1.2 * BATTLE_DYNAMICS_FPS == 72 px/s == 2.25 world units/s (4x the previous 0.3): that forward drive
+            is what lets her slide THROUGH an enemy while "OmitSoftPushback" is in effect.
 
             "Skill.RecoveryFrames" == the clip length in rdf (1200 ms), the same way the other "Atk*" skills are tuned
             (e.g. "Atk3": 18 + 16 + 25 == 59 rdf == 981 ms == its clip length).
@@ -181,9 +203,9 @@ namespace JoltCSharp {
             };
 
             var BladeGirlGroundSlash4Hit1 = new BulletConfig(BladeGirlGroundSlash3Hit1)
-                .SetStartupFrames(12) // 200 ms, the "f83" cleave
-                .SetActiveFrames(2)   // [WARNING] Deliberately short, see the scheduling note above; this is also the hit window
-                .SetCooldownFrames(1)
+                .SetStartupFrames(12)   // absolute from the cast: first Active rdf == 12 + 1 == 13 (f83, 200 ms)
+                .SetActiveFrames(2)     // the hit window, i.e. Active on 3 rdfs (castRdf + 13..15)
+                .SetCooldownFrames(3)   // lifetime tail only, see the note above
                 .SetDamage(10)
                 .SetMeleeHitSelfStunFrames(PbPrimitivesOverride.BATTLE_DYNAMICS_FPS / 12) // the same feedback as "Atk3"
                 // "f83": bright slash arc 42..100 x 64..81, pivot == (55.5, 87). NOTE: the arc is much thinner than "Atk1/2/3"'s,
@@ -191,30 +213,38 @@ namespace JoltCSharp {
                 // below covers the whole visible sweep instead, which is what the cleave should actually hit.
                 .SetHitboxOffsets(15.5f, 15f)
                 .SetHitboxHalfSizes(29f, 9f)
-                .SetPushbacks(0.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, -0.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS)
-                // [REMINDER] "false" is intended: "hits[1]" is only spawned when this bullet vanishes, and "false" makes it vanish
-                // on contact -- i.e. the follow-up cuts are hit-confirmed, exactly like a real combo finisher.
-                .SetRemainsUponHit(false)
-                .SetMhType(MultiHitType.FromPrevHitActualOrActiveTimeUp);
+                .SetPushbacks(0.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
+                // 4x the previous lunge (0.5 -> 2.0): the forward drive that carries her THROUGH an enemy, see the
+                // "SelfLockVel / OmitSoftPushback" note above.
+                .SetSelfLockVel(2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
+                .SetOmitSoftPushback(true)
+                .SetRemainsUponHit(true)
+                .SetEmissionInduced(true) // [WARNING] MANDATORY on this one too -- without it "postPhysicsUpdateMTBarrier2" force-vanishes hits[0] on the first rdf after the cast (the cast pins "active_skill_hit" to 4, and 1 != 4)
+                .SetMhType(MultiHitType.None)
+                .SetSimultaneousMultiHitCnt(3); // also create hits[1..3] within this SAME RenderFrame
 
             var BladeGirlGroundSlash4Hit2 = new BulletConfig(BladeGirlGroundSlash4Hit1)
-                .SetStartupFrames(10) // hits[0] vanishes on contact at ~rdf 13, first active frame == 13 + 10 + 1 == 24 rdf == 400 ms (f85)
+                .SetStartupFrames(23)   // absolute: first Active rdf == 23 + 1 == 24 (f85, 400 ms)
                 .SetActiveFrames(2)
-                .SetCooldownFrames(1)
+                .SetCooldownFrames(3)
                 .SetDamage(6)
                 .SetHitStunFrames(18) // spin ticks must not stun-lock as long as the finisher
                 .SetMeleeHitSelfStunFrames(0)
                 // "f85": bright crescent marks 37..97 x 59..83, pivot == (62, 87) -- the whirl's first pass in front of her.
                 .SetHitboxOffsets(5f, 16.5f)
                 .SetHitboxHalfSizes(30f, 12f)
-                .SetPushbacks(0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, -0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS)
-                .SetRemainsUponHit(false)
-                .SetMhType(MultiHitType.FromPrevHitActualOrActiveTimeUp);
+                .SetPushbacks(0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
+                .SetSelfLockVel(1.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 4x (0.3 -> 1.2)
+                .SetOmitSoftPushback(true)
+                .SetRemainsUponHit(true)
+                .SetMhType(MultiHitType.None)
+                .SetEmissionInduced(true)
+                .SetSimultaneousMultiHitCnt(2); // also create hits[2..3] within this SAME RenderFrame
 
             var BladeGirlGroundSlash4Hit3 = new BulletConfig(BladeGirlGroundSlash4Hit2)
-                .SetStartupFrames(11) // hits[1] vanishes on contact at ~rdf 24, first active frame == 24 + 11 + 1 == 36 rdf == 600 ms (f87)
+                .SetStartupFrames(35)   // absolute: first Active rdf == 35 + 1 == 36 (f87, 600 ms)
                 .SetActiveFrames(2)
-                .SetCooldownFrames(1)
+                .SetCooldownFrames(3)
                 .SetDamage(6)
                 .SetHitStunFrames(18) // same light tick as hits[1]; kept explicit so the two spin passes can be tuned independently
                 .SetMeleeHitSelfStunFrames(0)
@@ -222,16 +252,21 @@ namespace JoltCSharp {
                 // behind her as well because her body has turned around by then.
                 .SetHitboxOffsets(1.5f, 21f)
                 .SetHitboxHalfSizes(35.5f, 9.5f)
-                .SetPushbacks(0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, -0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS)
-                .SetRemainsUponHit(false)
-                .SetMhType(MultiHitType.FromPrevHitActualOrActiveTimeUp);
+                .SetPushbacks(0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
+                .SetSelfLockVel(1.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 4x (0.3 -> 1.2)
+                .SetOmitSoftPushback(true)
+                .SetRemainsUponHit(true)
+                .SetMhType(MultiHitType.None)
+                .SetEmissionInduced(true)
+                .SetSimultaneousMultiHitCnt(1); // also create hits[3] within this SAME RenderFrame
 
             var BladeGirlGroundSlash4Hit4 = new BulletConfig(BladeGirlGroundSlash4Hit3)
-                .SetStartupFrames(5)    // hits[2] vanishes on contact at ~rdf 36, first active frame == 36 + 5 + 1 == 42 rdf == 700 ms (f88)
+                .SetStartupFrames(41)   // absolute: first Active rdf == 41 + 1 == 42 (f88, 700 ms)
                 .SetActiveFrames(8)
-                .SetCooldownFrames(23)  // 36 + 5 + 8 + 23 == 72 == "RecoveryFrames"
+                .SetCooldownFrames(23)  // 41 + 8 + 23 == 72 == "RecoveryFrames"
                 .SetDamage(14)
-                .SetHitStunFrames(40)
+                .SetHitStunFrames(PbPrimitivesOverride.MAGIC_RDF_CNT_INFINITE)
+                .SetBlowUp(true)
                 .SetMeleeHitSelfStunFrames(PbPrimitivesOverride.DEFAULT_MELEE_HIT_SELF_STUN_FRAMES)
                 // "f88": bright slash arc 7..35 x 58..78, pivot == (23, 87). The arc itself sits slightly BEHIND her (the spin carried
                 // the blade past her back), so the box is widened forward to 50 in canvas X: it then still reaches an opponent that
@@ -239,9 +274,13 @@ namespace JoltCSharp {
                 // if the finisher should follow the art pixel-exactly instead of the gameplay.
                 .SetHitboxOffsets(4.5f, 18f)    // canvas x 5..50
                 .SetHitboxHalfSizes(22.5f, 12f) // canvas y 57.5..81.5
-                .SetPushbacks(1.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, -0.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS)
-                .SetRemainsUponHit(false)
-                .SetMhType(MultiHitType.None); // last hit of the skill, no 5th bullet
+                .SetPushbacks(0 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
+                .SetSelfLockVel(1.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 4x (0.3 -> 1.2); THIS is the one the engine reads, see the note above
+                .SetOmitSoftPushback(true)
+                .SetRemainsUponHit(true)
+                .SetEmissionInduced(true)
+                .SetMhType(MultiHitType.None)   // last hit of the skill, nothing left to chain into
+                .SetSimultaneousMultiHitCnt(0); // last hit of the burst, nothing left to create
             BladeGirlGroundSlash4Hit4.HitSfxName = "SlashHit2"; // heavier impact than the "SlashHit1" of the spin ticks
 
             BladeGirlGroundSlash4
@@ -311,16 +350,18 @@ namespace JoltCSharp {
 
             // The super ("Atk4") was deep-copied from "Atk3" BEFORE "Atk3" got its cancellable window, so its 4 hits are
             // still 0/0. Give each hit the same "StartupFrames + ActiveFrames + CooldownFrames + 1" window as the others.
+            // [NOTE] Because the four hits are now spawned together and their "StartupFrames" are ABSOLUTE, these windows
+            // follow the strike they belong to (18 / 29 / 41 / 73) instead of ending a couple of rdf after the cast.
             // [NOTE] Included literally ("all slash bullets"); remove this block if the super should stay committed
             // (it costs "SuperAtkGaugeDelta == 1", so dash-cancelling it spends the gauge).
             BladeGirlGroundSlash4Hit1.CancellableStFrame = BladeGirlGroundSlash4Hit1.StartupFrames; // 12
-            BladeGirlGroundSlash4Hit1.CancellableEdFrame = BladeGirlGroundSlash4Hit1.StartupFrames + BladeGirlGroundSlash4Hit1.ActiveFrames + BladeGirlGroundSlash4Hit1.CooldownFrames + 1; // 12 + 2 + 1 + 1
+            BladeGirlGroundSlash4Hit1.CancellableEdFrame = BladeGirlGroundSlash4Hit1.StartupFrames + BladeGirlGroundSlash4Hit1.ActiveFrames + BladeGirlGroundSlash4Hit1.CooldownFrames + 1; // 12 + 2 + 3 + 1 == 18
             BladeGirlGroundSlash4Hit2.CancellableStFrame = BladeGirlGroundSlash4Hit1.StartupFrames;
-            BladeGirlGroundSlash4Hit2.CancellableEdFrame = BladeGirlGroundSlash4Hit2.StartupFrames + BladeGirlGroundSlash4Hit2.ActiveFrames + BladeGirlGroundSlash4Hit2.CooldownFrames + 1; // 10 + 2 + 1 + 1
+            BladeGirlGroundSlash4Hit2.CancellableEdFrame = BladeGirlGroundSlash4Hit2.StartupFrames + BladeGirlGroundSlash4Hit2.ActiveFrames + BladeGirlGroundSlash4Hit2.CooldownFrames + 1; // 23 + 2 + 3 + 1 == 29
             BladeGirlGroundSlash4Hit3.CancellableStFrame = BladeGirlGroundSlash4Hit1.StartupFrames;
-            BladeGirlGroundSlash4Hit3.CancellableEdFrame = BladeGirlGroundSlash4Hit3.StartupFrames + BladeGirlGroundSlash4Hit3.ActiveFrames + BladeGirlGroundSlash4Hit3.CooldownFrames + 1; // 11 + 2 + 1 + 1
+            BladeGirlGroundSlash4Hit3.CancellableEdFrame = BladeGirlGroundSlash4Hit3.StartupFrames + BladeGirlGroundSlash4Hit3.ActiveFrames + BladeGirlGroundSlash4Hit3.CooldownFrames + 1; // 35 + 2 + 3 + 1 == 41
             BladeGirlGroundSlash4Hit4.CancellableStFrame = BladeGirlGroundSlash4Hit1.StartupFrames;
-            BladeGirlGroundSlash4Hit4.CancellableEdFrame = BladeGirlGroundSlash4Hit4.StartupFrames + BladeGirlGroundSlash4Hit4.ActiveFrames + BladeGirlGroundSlash4Hit4.CooldownFrames + 1; // 5 + 8 + 23 + 1
+            BladeGirlGroundSlash4Hit4.CancellableEdFrame = BladeGirlGroundSlash4Hit4.StartupFrames + BladeGirlGroundSlash4Hit4.ActiveFrames + BladeGirlGroundSlash4Hit4.CooldownFrames + 1; // 41 + 8 + 23 + 1 == 73, i.e. past "RecoveryFrames" == cancellable to the end
             BladeGirlGroundSlash4Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
                 PbPrimitivesOverride.BladeGirlSlidingId);
@@ -440,6 +481,12 @@ namespace JoltCSharp {
             var BasicRapidFireHit4 = BlackShooter1RapidFire.Hits[3];
             BasicRapidFireHit1.Damage = BasicRapidFireHit2.Damage = BasicRapidFireHit3.Damage = BasicRapidFireHit4.Damage = 4;
             BasicRapidFireHit1.Hardness = BasicRapidFireHit2.Hardness = BasicRapidFireHit3.Hardness = BasicRapidFireHit4.Hardness = 4;
+            // "PbSkills.BasicRapidFireHit1..4" still name the deleted "SFX/PistolEmit" address. Hits 2..4 are copy-constructed
+            // from "BasicRapidFireHit1" inside "PbSkills", so they captured the old literal too -- hence one line per hit.
+            BasicRapidFireHit1.FireballEmitSfxName = "gen_00_compensated";
+            BasicRapidFireHit2.FireballEmitSfxName = "gen_00_compensated";
+            BasicRapidFireHit3.FireballEmitSfxName = "gen_00_compensated";
+            BasicRapidFireHit4.FireballEmitSfxName = "gen_00_compensated";
 
             var RedRidinghoodGroundPistol1 = underlying[PbPrimitivesOverride.RedRidinghoodGroundPistol1Id];
             var RedRidinghoodGroundPistol1Hit1 = RedRidinghoodGroundPistol1.Hits[0];
@@ -463,6 +510,13 @@ namespace JoltCSharp {
             RedRidinghoodGroundPistol3.RecoveryFramesOnHit = RedRidinghoodGroundPistol3.RecoveryFrames;
             RedRidinghoodGroundPistol3.RecoveryFramesOnBlock = RedRidinghoodGroundPistol3.RecoveryFrames;
 
+            // These three hits are copy-constructed from "PbSkills.BasicPistolBulletAir" too, so they also carry the deleted
+            // "SFX/PistolEmit" address (it resolves to nothing now -- "SFX/PistolEmit1" is the registered clip) and would
+            // fire silently. Repoint them to the same shot as the hunter pistol.
+            RedRidinghoodGroundPistol1Hit1.FireballEmitSfxName = "gen_00_compensated";
+            RedRidinghoodGroundPistol2Hit1.FireballEmitSfxName = "gen_00_compensated";
+            RedRidinghoodGroundPistol3Hit1.FireballEmitSfxName = "gen_00_compensated";
+
             var HunterPistol = underlying[PbPrimitivesOverride.HunterPistolId];
             var HunterPistolHit1 = HunterPistol.Hits[0];
 
@@ -479,11 +533,14 @@ namespace JoltCSharp {
             var HunterPistolCrouchHit1 = HunterPistolCrouch.Hits[0];
 
             //HunterPistolHit1.FireballEmitSfxName = "PistolEmit1_compensated";
+            // One plain assignment per skill: each of these five bullets is its own "BulletConfig" (they only inherit the
+            // base values by value-copy in "PbSkills"), so chaining through "HunterPistolHit1.FireballEmitSfxName" here
+            // would be an extra indirection, not a shared field.
             HunterPistolHit1.FireballEmitSfxName = "gen_00_compensated";
-            HunterPistolAirHit1.FireballEmitSfxName = HunterPistolHit1.FireballEmitSfxName;
-            HunterPistolWallHit1.FireballEmitSfxName = HunterPistolHit1.FireballEmitSfxName;
-            HunterPistolWalkingHit1.FireballEmitSfxName = HunterPistolHit1.FireballEmitSfxName;
-            HunterPistolCrouchHit1.FireballEmitSfxName = HunterPistolHit1.FireballEmitSfxName;
+            HunterPistolAirHit1.FireballEmitSfxName = "gen_00_compensated";
+            HunterPistolWallHit1.FireballEmitSfxName = "gen_00_compensated";
+            HunterPistolWalkingHit1.FireballEmitSfxName = "gen_00_compensated";
+            HunterPistolCrouchHit1.FireballEmitSfxName = "gen_00_compensated";
 
             // [NOTE] "HunterChargedPistol*" is deliberately untouched here: the charged skill and its bullet keep
 

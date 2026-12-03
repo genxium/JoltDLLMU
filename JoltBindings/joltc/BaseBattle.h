@@ -1362,6 +1362,21 @@ public:
     }
 
     virtual JPH::ValidateResult validateLhsCharacterContact(const CharacterDownsync* lhsCurrChd, const CharacterDownsync* rhsCurrChd) const {
+        if (globalPrimitiveConsts->no_skill() != lhsCurrChd->active_skill_id() && globalPrimitiveConsts->no_skill_hit() != lhsCurrChd->active_skill_hit()) {
+            const Skill* skill = nullptr;
+            const BulletConfig* blConfig = nullptr;
+            FindBulletConfig(lhsCurrChd->active_skill_id(), lhsCurrChd->active_skill_hit(), skill, blConfig, globalConfigConsts->skill_configs());
+            if (nullptr != skill && nullptr != blConfig && blConfig->omit_soft_pushback()) {  
+                return JPH::ValidateResult::RejectContact; 
+            }
+        } else if (globalPrimitiveConsts->no_skill() != rhsCurrChd->active_skill_id() && globalPrimitiveConsts->no_skill_hit() != rhsCurrChd->active_skill_hit()) {  
+            const Skill* skill = nullptr;
+            const BulletConfig* blConfig = nullptr;
+            FindBulletConfig(rhsCurrChd->active_skill_id(), rhsCurrChd->active_skill_hit(), skill, blConfig, globalConfigConsts->skill_configs());
+            if (nullptr != skill && nullptr != blConfig && blConfig->omit_soft_pushback()) {  
+                return JPH::ValidateResult::RejectContact; 
+            }
+        }
         return JPH::ValidateResult::AcceptContact;
     }
 
@@ -1958,7 +1973,7 @@ public:
                         //ioSettings.mCombinedFriction = 0.0f;
                         //ioSettings.mCombinedRestitution = 1.0f;
                     }
-                } 
+                }
 
                 auto& trapConfigs = globalConfigConsts->trap_configs();
                 if (bothDynamic && trapConfigs.count(trapConfigFromTiled->tpt())) {
@@ -2032,6 +2047,10 @@ public:
                 if (invincibleSet.count(lhsCurrChd->ch_state()) || invincibleSet.count(rhsCurrChd->ch_state())) {
                     ioSettings.mIsSensor = true;
                 }
+                if (lhsCurrChd->ground_ud() == ud2 || rhsCurrChd->ground_ud() == ud1) {
+                    // [REMINDER] In this case, we want the "character stepping on character" situation to end asap.
+                    ioSettings.mCombinedFriction = 0.05f;
+                }
             }
         }
         
@@ -2039,39 +2058,7 @@ public:
             ioSettings.mInvMassScale1 = max(0.f, 1.f - pseudoKinematicFactor1);
             ioSettings.mInvMassScale2 = max(0.f, 1.f - pseudoKinematicFactor2);
         }
-/*
-#ifndef NDEBUG
-        const Bullet* nextBl = nullptr;
-        const Skill* skill = nullptr;
-        const BulletConfig* blConfig = nullptr;
-        uint64_t blUd = 0, obstableUd = 0;
-        Vec3 blPhySysVel = Vec3::sZero();
-        if ((UDT_BL == udt1)) {
-            if (transientUdToNextBl.count(ud1)) {
-                nextBl = transientUdToNextBl.at(ud1);
-            }
-            blPhySysVel = inBody1.GetLinearVelocity();
-            blUd = ud1;
-            obstableUd = ud2;
-        } else if ((UDT_BL == udt2)) {
-            if (transientUdToNextBl.count(ud2)) {
-                nextBl = transientUdToNextBl.at(ud2);
-            }
-            blPhySysVel = inBody2.GetLinearVelocity();
-            blUd = ud2;
-            obstableUd = ud1;
-        }
 
-        if (nullptr != nextBl) {
-            FindBulletConfig(nextBl->skill_id(), nextBl->active_skill_hit(), skill, blConfig);
-            if (MechanicalBouncerSpherical == blConfig->b_type()) {
-                std::ostringstream oss;
-                oss << "MechanicalBouncerSpherical bullet collides with obstable, blUd=" << blUd << ", obstableUd=" << obstableUd << ", nextBlVel=(" << nextBl->vel_x() << "," << nextBl->vel_y() << "), blPhySysVel = (" << blPhySysVel.GetX() << ", " << blPhySysVel.GetY() << "), penetration worldSpaceNormal = (" << inManifold.mWorldSpaceNormal.GetX() << ", " << inManifold.mWorldSpaceNormal.GetY() << "), penetration depth = " << inManifold.mPenetrationDepth << ", (combinedRestitution = " << ioSettings.mCombinedRestitution << ", combinedFriction = " << ioSettings.mCombinedFriction << ", mInvMassScale1 = " << ioSettings.mInvMassScale1 << ", mInvMassScale2 = " << ioSettings.mInvMassScale2 << ")" << std::endl;
-                Debug::Log(oss.str(), DColor::Yellow);
-            }
-        }
-#endif // !NDEBUG
-*/
         // Others are intentionally left blank by the time of writing.
     }
 

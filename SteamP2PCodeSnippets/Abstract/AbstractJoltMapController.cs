@@ -1352,11 +1352,17 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             assignShouldShakeCameraIfApplicable(in npc);
         }
 
+        if (BulletHitTrace.enabled) {
+            BulletHitTrace.BeginRdf(rdfId, (int)rdf.BulletCount);
+        }
         for (int k = 0; k < rdf.BulletCount; k++) {
             var bullet = rdf.Bullets[k];
             if (primitives.TerminatingBulletId == bullet.Id) break;
             var (skillConfig, bulletConfig) = FindBulletConfig(bullet.SkillId, bullet.ActiveSkillHit, PbPrimitivesOverride.Instance.getUnderlying(), PbSkillsOverride.Instance);
             if (null == skillConfig || null == bulletConfig) continue;
+            if (BulletHitTrace.enabled && BulletHitTrace.Watches(bulletConfig.AnimName)) {
+                BulletHitTrace.Add(bullet.BlState, bullet.FramesInBlState);
+            }
 
             (newTlPosHolder.x, newTlPosHolder.y) = (bullet.X - bulletConfig.HitboxHalfSizeX, bullet.Y + bulletConfig.HitboxHalfSizeY); // Top-left
 
@@ -1367,7 +1373,13 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             (newBlPosHolder.x, newBlPosHolder.y) = (bullet.X - bulletConfig.HitboxHalfSizeX, bullet.Y - bulletConfig.HitboxHalfSizeY); // bottom-left
 
             if (!bulletConfig.BeamCollision && !bulletConfig.BeamRendering) {
-                if (!isGameObjPositionWithinCamera(newTlPosHolder) && !isGameObjPositionWithinCamera(newTrPosHolder) && !isGameObjPositionWithinCamera(newBlPosHolder) && !isGameObjPositionWithinCamera(newBrPosHolder)) continue;
+                if (!isGameObjPositionWithinCamera(newTlPosHolder) && !isGameObjPositionWithinCamera(newTrPosHolder) && !isGameObjPositionWithinCamera(newBlPosHolder) && !isGameObjPositionWithinCamera(newBrPosHolder)) {
+                    if (BulletHitTrace.Watches(bulletConfig.AnimName)) {
+                        BulletHitTrace.AddOffCameraCulled();
+                        BulletHitTrace.Once("culled:" + bullet.Id, "rdf=" + rdfId + " id=" + bullet.Id + " state=" + bullet.BlState + " pos=(" + bullet.X + "," + bullet.Y + ") is OFF-CAMERA, its anim node was NOT updated this rdf");
+                    }
+                    continue;
+                }
             }
 
             var bulletUd = Bindings.APP_CalcBulletUserData(bullet.Id);
@@ -1413,6 +1425,10 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                     }
                 }
             }
+        }
+
+        if (BulletHitTrace.enabled) {
+            BulletHitTrace.EndRdf();
         }
 
         for (int k = 0; k < rdf.DynamicTrapCount; k++) {
