@@ -84,6 +84,7 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
         */
         BulletState clipState = newState;
         int clipFrameIdx = frameIdxInAnim;
+        bool traceHit = BulletHitTrace.Watches(bulletConfig.AnimName);
         if (BulletType.Summon == bulletConfig.BType && BulletState.Hit != newState) {
             if (BulletState.StartUp == newState) {
                 return false;
@@ -102,6 +103,9 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
         if (BulletState.Hit == newState) {
             //Debug.Log($"@currRdfId={currRdfId}, bullet.Id={bullet.Id} typed {bulletConfig.BType} in Hit state is FramesInBlState={bullet.FramesInBlState}");
             if (frameIdxInAnim > bulletConfig.HitAnimRdfCnt) {
+                if (traceHit) {
+                    BulletHitTrace.Warn("hitExpired:" + bullet.Id, "id=" + bullet.Id + " hit VFX expired rdf=" + currRdfId + " framesInState=" + frameIdxInAnim + " > HitAnimRdfCnt=" + bulletConfig.HitAnimRdfCnt + ", node hidden");
+                }
                 return false;
             }
         }

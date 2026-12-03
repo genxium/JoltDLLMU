@@ -131,6 +131,16 @@ namespace jtshared {
             return this;
         }
 
+        public BulletConfig SetOmitSoftPushback(bool val) {
+            this.OmitSoftPushback = val;
+            return this;
+        }
+
+        public BulletConfig SetEmissionInduced(bool val) {
+            this.EmissionInduced = val;
+            return this;
+        }
+
         public BulletConfig SetSelfLockVel(float x, float y, float yWhenFlying) {
             this.SelfLockVelX = x;
             this.SelfLockVelY = y;
@@ -172,11 +182,6 @@ namespace jtshared {
 
         public BulletConfig SetMhType(MultiHitType mhType) {
             MhType = mhType;
-            return this;
-        }
-
-        public BulletConfig SetOmitSoftPushback(bool val) {
-            OmitSoftPushback = val;
             return this;
         }
 
