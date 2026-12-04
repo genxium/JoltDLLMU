@@ -146,16 +146,25 @@ int Wolverine1NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, con
         const uint32_t activeSkillHit = currChd.active_skill_hit();
         baseBattleFilter->FindBulletConfig(activeSkillId, activeSkillHit, activeSkill, activeBlConfig, globalConfigConsts->skill_configs());
         if (nullptr != activeSkill && nullptr != activeBlConfig) {
-            bool activeSkillHitCancellable = (
-                activeBlConfig->cancellable_st_frame() <= currChd.frames_in_ch_state()
-                                                && 
-                                                currChd.frames_in_ch_state() <= activeBlConfig->cancellable_ed_frame()
-                                             ); 
+            const auto& cancelTransitDict = activeBlConfig->cancel_transit();
+            auto cancelTransitIt = cancelTransitDict.find(proposedEncodedPattern);
+            if (cancelTransitIt != cancelTransitDict.end()) {
+                uint32_t candSkillId = cancelTransitIt->second;
+                int cancellableStFramesCompensation = 0;
+                const auto& allSkillConfigs = globalConfigConsts->skill_configs();
+                auto candSkillIt = allSkillConfigs.find(candSkillId);
+                if (candSkillIt != allSkillConfigs.end()) {
+                    cancellableStFramesCompensation = candSkillIt->second.cancellable_st_frames_compensation();
+                }
 
-            if (activeSkillHitCancellable) {
-                auto cancelTransitDict = activeBlConfig->cancel_transit();
-                if (cancelTransitDict.count(proposedEncodedPattern)) {
-                    toUseSkillId = cancelTransitDict.at(proposedEncodedPattern); 
+                bool activeSkillHitCancellable = (
+                    activeBlConfig->cancellable_st_frame() <= currChd.frames_in_ch_state() + cancellableStFramesCompensation
+                                                    && 
+                                                    currChd.frames_in_ch_state() <= activeBlConfig->cancellable_ed_frame()
+                                                 ); 
+
+                if (activeSkillHitCancellable) {
+                    toUseSkillId = candSkillId;
                     baseBattleFilter->FindBulletConfig(toUseSkillId, 1, toUseSkill, toUseBlConfig, globalConfigConsts->skill_configs());
                 }
             }

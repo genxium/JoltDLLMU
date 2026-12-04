@@ -58,6 +58,11 @@ public class JoltInplaceHpBarAnimController : AbstractCacheableAnimNode<Characte
             overflowHpFiller.size = newSizeHolder;
         } else {
             int overwhelmedHpSectionIdx = (hp / HP_PER_SECTION);
+            // [WARNING] "hpColors" only has a handful of entries: a high-HP character (e.g. a boss with 900 HP)
+            // would index past its end every frame (IndexOutOfRangeException in "updateAnimUnderlying").
+            if (overwhelmedHpSectionIdx >= hpColors.Length) {
+                overwhelmedHpSectionIdx = hpColors.Length - 1;
+            }
             var overwhelmedColor = hpColors[overwhelmedHpSectionIdx];
 
             int baseHpSectionIdx = overwhelmedHpSectionIdx - 1;

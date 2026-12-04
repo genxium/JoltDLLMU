@@ -36,5 +36,30 @@ int BlackShooter2NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, 
     } else {
         newVisionReaction = TARGET_CH_REACTION_FLEE_OPPO;
     }
+
+    {
+        const float xfac = (0 < currChdFacing.GetX()) ? 1.0f : -1.0f;
+        Vec3 aimN(xfac*selfNpcPositionDiffForOppoChUd.GetX(), xfac*selfNpcPositionDiffForOppoChUd.GetY(), 0);
+        const float aimLength = aimN.Length();
+        const float lengthEps = globalPrimitiveConsts->length_eps();
+        if (lengthEps < aimLength) {
+            aimN = aimN / aimLength;
+            const float kSin45 = 0.70710678f;
+            if (kSin45 < std::abs(aimN.GetY())) {
+                aimN = Vec3(0 <= aimN.GetX() ? kSin45 : -kSin45, 0 < aimN.GetY() ? kSin45 : -kSin45, 0);
+            }
+            Quat aimQ;
+            if (aimN.GetX() < 0 && std::abs(aimN.GetY()) <= lengthEps) {
+                aimQ = Quat(0, 0, 1, 0);
+            } else {
+                aimQ = Quat::sFromTo(Vec3(1, 0, 0), aimN);
+            }
+            baseBattleFilter->clampRotatedXAxisToXOYPlane(aimQ);
+            nextChd->set_aiming_q_x(aimQ.GetX());
+            nextChd->set_aiming_q_y(aimQ.GetY());
+            nextChd->set_aiming_q_z(aimQ.GetZ());
+            nextChd->set_aiming_q_w(aimQ.GetW());
+        }
+    }
     return newVisionReaction;
 }

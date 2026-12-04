@@ -11,6 +11,12 @@ bool BackendBattle::ResetStartRdf(WsReq* initializerMapData) {
     return res;
 }
 
+void BackendBattle::Clear() {
+    BaseBattle::Clear();
+    snapshotArena.Reset();
+    downsyncSnapshotHolder = google::protobuf::Arena::Create<DownsyncSnapshot>(&snapshotArena);
+}
+
 void BackendBattle::produceDownsyncSnapshot(uint64_t unconfirmedMask, int stIfdId, int edIfdId, bool withRefRdf, DownsyncSnapshot** pOutResult) {
     JPH_ASSERT(stIfdId >= ifdBuffer.StFrameId);
     JPH_ASSERT(edIfdId <= ifdBuffer.EdFrameId);

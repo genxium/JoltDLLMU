@@ -9,6 +9,7 @@
 #include "ShieldGuard1NpcReaction.h"
 #include "Bat1NpcReaction.h"
 #include "Wolverine1NpcReaction.h"
+#include "GolemNpcReaction.h"
 #include <map>
 
 extern JOLTC_EXPORT std::unordered_map<uint32_t, BaseNpcReaction*> globalNpcReactionMap;

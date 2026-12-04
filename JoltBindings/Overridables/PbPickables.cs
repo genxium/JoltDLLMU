@@ -47,14 +47,25 @@ namespace JoltCSharp {
                  PickupType = primitiveConsts.Pkts.Coin,
                  TakesGravity = true,
                  ActiveAnimName = "Coin",
-                 Amount1 = 1
+                 Amount1 = 1,
+                 HurtboxHalfSizeY = 14.5f / 32f
              };
 
              PickableConfig DragonCrystal = new PickableConfig {
                  PickupType = primitiveConsts.Pkts.DragonCrystal,
                  TakesGravity = true,
                  ActiveAnimName = "DragonCrystal",
-                 Amount1 = 1
+                 Amount1 = 1,
+                 HurtboxHalfSizeY = 16.5f / 32f
+             };
+
+             PickableConfig Bomb = new PickableConfig {
+                 PickupType = primitiveConsts.Pkts.Bomb,
+                 TakesGravity = true,
+                 ActiveAnimName = "Bomb",
+                 Amount1 = 1,
+                 GrantsAdhocSkillId = PbPrimitives.AdhocBombId,
+                 GrantsInvBadgeName = "Bomb",
              };
 
             underlying = new MapField<uint, PickableConfig> {
@@ -64,6 +75,7 @@ namespace JoltCSharp {
                 { InvDRefillSmall.PickupType, InvDRefillSmall },
                 { Coin.PickupType, Coin },
                 { DragonCrystal.PickupType, DragonCrystal },
+                { Bomb.PickupType, Bomb },
             };
 
             return true;

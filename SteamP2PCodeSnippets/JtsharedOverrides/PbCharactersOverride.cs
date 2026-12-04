@@ -87,6 +87,29 @@ namespace JoltCSharp {
             BOUNTYHUNTER.WalkingSfxName = "FootStep1";
             BOUNTYHUNTER.JumpingSfxName = "Jump1";
             BOUNTYHUNTER.LandingSfxName = "Landing1";
+            /*
+            [BountyHunter] Keep the WALK CYCLE in phase across a walking pistol shot.
+
+            Without this entry "JoltCharacterAnimController.updateAnimUnderlying" treats "Walking" as a one-shot clip:
+            "normalizedTime = framesInNewState * EstimatedSecondsPerRdf / clip.length", CLAMPED to 1.0. Continuous walking looks
+            fine only because "Walking" is in "INTERRUPT_WAIVE_SET" (after the first seek the Animator free-runs), but every
+            RE-ENTRY into "Walking" re-seeks with that formula -- and "WalkingAtk1 -> Walking" is exactly such a re-entry, once
+            per shot. "frames_in_ch_state" there is the engine's WALKING CLOCK, which the engine deliberately keeps continuous
+            across "WalkingAtk1" ("CharacterDownsync.lower_part_rdf_cnt", see the "lowerPartForward/ReverseTransitionSet" block in
+            "BaseBattle::postStepSingleChdStateCorrection"), so the re-entry carries a large value: the "Walking" clip is
+            8 * 112 ms == 896 ms == ~54 rdf, hence after ~0.9 s of walking every shot's re-entry clamps to normalizedTime 1.0 and
+            snaps the legs back to frame 0 -- during rapid fire the cycle never gets past its first frames and the lower body looks
+            frozen/janky.
+
+            Declaring "Walking" here selects the MODULO branch instead, i.e. the phase becomes
+            "framesInNewState % (fps * clip.length)" and survives the shot. The offset is 0 -- unlike "BLADEGIRL" (12) there is no
+            non-looping wind-up prefix, the whole 8-frame tag IS the loop.
+
+            [REMINDER] Purely visual: "LoopingChStates" has no consumer in "BaseBattle", so no dynamics/rollback change. It also
+            makes the walk phase re-derived from the rollback-safe "frames_in_ch_state" every rdf instead of living inside the
+            Animator, which the other looping characters already rely on.
+            */
+            BOUNTYHUNTER.LoopingChStates.Add((int)CharacterState.Walking, 0);
 
             var RED_RIDINGHOOD = underlying[PbPrimitivesOverride.SPECIES_RED_RIDINGHOOD];
             // [REMINDER] "SpeciesName" is not just a label: it is the lookup key for BOTH the character prefab
@@ -134,6 +157,13 @@ namespace JoltCSharp {
             BLACKSABER1.VisionBottomRadius = (32.0f);
             BLACKSABER1.ColliderDensity = (32.0f);
 
+            var BLACKSHOOTER2 = underlying[PbPrimitivesOverride.SPECIES_BLACKSHOOTER2];
+            BLACKSHOOTER2.Hp = 40;
+            BLACKSHOOTER2.Speed = 0.45f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+            BLACKSHOOTER2.AngYSpeed = 0.6f * BLACKSHOOTER2.AngYSpeed;
+            BLACKSHOOTER2.VisionHalfHeight = (176.0f);
+
+
             var WOLVERINE1 = underlying[PbPrimitivesOverride.SPECIES_WOLVERINE1];
 
             WOLVERINE1.Hardness = 3;
@@ -141,7 +171,7 @@ namespace JoltCSharp {
             WOLVERINE1.CapsuleHalfHeight = (18.0f);
             WOLVERINE1.ShrinkedCapsuleRadius = (9.0f);
             WOLVERINE1.ShrinkedCapsuleHalfHeight = (10.0f);
-            WOLVERINE1.AngYSpeed = 0.8f*WOLVERINE1.AngYSpeed;
+            WOLVERINE1.AngYSpeed = 0.8f * WOLVERINE1.AngYSpeed;
             WOLVERINE1.LayDownCapsuleRadius = (9.0f);
             WOLVERINE1.LayDownCapsuleHalfHeight = (8.0f);
             WOLVERINE1.DyingCapsuleRadius = (9.0f);
@@ -167,6 +197,50 @@ namespace JoltCSharp {
             WOLVERINE1.AwakingFramesInvincible = 135;
             WOLVERINE1.LoopingChStates.Add((int)CharacterState.Atk4, -55);
             WOLVERINE1.InplacePromptYOffset = 48f;
+
+            /*
+            [GOLEM] "JoltCharacterAnimController.updateAnimUnderlying" only loops a state when it has a
+            "LoopingChStates" entry; otherwise it plays "framesInNewState / (fps * clipLength)" and clamps at 1.0, so a
+            continuously-held state (idle, walking) freezes on the clip's last frame after one pass. The Golem is the
+            first character whose Idle1/Walking clips have more than one frame, hence the entries below (offset 0 =
+            loop the whole clip).
+            */
+            var GOLEM = underlying[PbPrimitivesOverride.SPECIES_GOLEM];
+            GOLEM.LoopingChStates.Add((int)CharacterState.Idle1, 0);
+            GOLEM.LoopingChStates.Add((int)CharacterState.Walking, 0);
+
+            GOLEM.Speed = 0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+
+            /*
+            [GOLEM] Vision: the Golem's own footprint is a blind spot, so an opponent standing inside it is never acquired.
+            The frustum is a tapered cylinder along the facing axis ("VisionHalfHeight" is the half LENGTH), placed so
+            its rear edge sits ~122 px in front of the centre; the front reach is unchanged (~342 px).
+            */
+            GOLEM.VisionOffsetX = (240.0f);
+            GOLEM.VisionHalfHeight = (110.0f);
+
+            GOLEM.CapsuleRadius = (20.0f);
+            GOLEM.CapsuleHalfHeight = (15.0f);
+            GOLEM.ShrinkedCapsuleRadius = (20.0f);
+            GOLEM.ShrinkedCapsuleHalfHeight = (15.0f);
+            GOLEM.LayDownCapsuleRadius = (20.0f);
+            GOLEM.LayDownCapsuleHalfHeight = (15.0f);
+            GOLEM.DyingCapsuleRadius = (20.0f);
+            GOLEM.DyingCapsuleHalfHeight = (15.0f);
+            GOLEM.DimmedCapsuleRadius = (20.0f);
+            GOLEM.DimmedCapsuleHalfHeight = (15.0f);
+            GOLEM.CoreCapsuleOffsetY = (113.0f);
+
+            GOLEM.Parts[2].JointOffsetX = (50.0f);
+            GOLEM.Parts[2].JointOffsetY = (68.0f);
+            GOLEM.Parts[2].BoxHalfSizeX = (14.0f);
+            GOLEM.Parts[2].BoxHalfSizeY = (21.0f);
+
+            GOLEM.Parts[1].JointOffsetX = (32.0f);
+            GOLEM.Parts[1].JointOffsetY = (141.0f);
+            GOLEM.Parts[1].BoxHalfSizeX = (12.0f);
+            GOLEM.Parts[1].BoxHalfSizeY = (9.0f);
+
             rectifyByPPU();
 
             foreach (var ch in underlying.Values) {
@@ -209,6 +283,25 @@ namespace JoltCSharp {
                 ch.WallJumpAccMagY /= DEFAULT_PIXELS_PER_UNIT;
 
                 ch.InplacePromptYOffset /= DEFAULT_PIXELS_PER_UNIT;
+
+                /*
+                [WARNING] The multipart fields are authored in the same pixel units as "CapsuleRadius" & friends, so
+                they MUST be rectified too -- otherwise e.g. the Golem's core capsule offset (148) and part boxes
+                (y up to 220) stay in pixels while the capsule becomes 1.25 world units, producing a ~200-unit-tall
+                collider that spawns inside the terrain and gets ejected skywards (invisible character).
+                */
+                ch.CoreCapsuleOffsetY /= DEFAULT_PIXELS_PER_UNIT;
+                foreach (var part in ch.Parts) {
+                    part.JointOffsetX /= DEFAULT_PIXELS_PER_UNIT;
+                    part.JointOffsetY /= DEFAULT_PIXELS_PER_UNIT;
+                    part.JointOffsetZ /= DEFAULT_PIXELS_PER_UNIT;
+                    part.BoxHalfSizeX /= DEFAULT_PIXELS_PER_UNIT;
+                    part.BoxHalfSizeY /= DEFAULT_PIXELS_PER_UNIT;
+                    part.ShapeOffsetX /= DEFAULT_PIXELS_PER_UNIT;
+                    part.ShapeOffsetY /= DEFAULT_PIXELS_PER_UNIT;
+                    part.ShapeOffsetZ /= DEFAULT_PIXELS_PER_UNIT;
+                    part.GaitMaxXOffset /= DEFAULT_PIXELS_PER_UNIT;
+                }
             }
         }
     }

@@ -592,17 +592,35 @@ public:
     }
 
     inline static float InvSqrt32(float number) {
-        long i;
+        /*
+        [WARNING] "int32_t" instead of "long": on LP64 platforms (e.g. Linux x64) "long" is 8 bytes, hence the original "*(long*)&y" would read/write PAST the 4-byte float and corrupt the stack frame.
+        */
+        int32_t i;
         float x2, y;
         const float threehalfs = 1.5F;
 
         x2 = number * 0.5F;
         y = number;
-        i = *(long*)&y;
+        i = *(int32_t*)&y;
         i = 0x5f3759df - (i >> 1);
         y = *(float*)&i;
         y = y * (threehalfs - (x2 * y * y));
 
+        return y;
+    }
+
+    /*
+    [REMINDER] "InvSqrt32" carries up to ~0.17% relative error (one Newton-Raphson step after the bit hack), which is fine wherever the result merely scales something, but NOT wherever the result must stay UNIT-LENGTH:
+
+    - a non-unit quaternion of length "1+e" scales the vector it rotates by "1+2e" on EVERY application, i.e. that error would compound over a bullet's lifetime, and
+    - Jolt itself asserts "Quat::IsNormalized()" (tolerance 1e-5 on "|q|^2") in "Quat::operator*(Quat, Vec3)" etc.
+
+    Two more Newton-Raphson steps ("e -> 1.5*e^2") bring the relative error down to ~1e-11, i.e. better than a single-precision "sqrt", while staying libm-free and bit-reproducible (a fixed sequence of "+,-,*,/").
+    */
+    inline static float InvSqrt32Refined(float number) {
+        float y = InvSqrt32(number);
+        y *= (1.5f - 0.5f*number*y*y);
+        y *= (1.5f - 0.5f*number*y*y);
         return y;
     }
 
@@ -689,7 +707,8 @@ public:
         }
     }
 
-    inline void clampRotatedXAxisToXOYPlane(Quat& ioQ) {
+
+    inline void clampRotatedXAxisToXOYPlane(Quat& ioQ) const {
         const JPH::Vec3 swungXAxis = ioQ*cXAxis;
         if (0 == swungXAxis.GetZ()) {
             // To save computational cost, most cases should return here.
@@ -758,6 +777,32 @@ public:
             && Summon != blConfig->b_type()
             && blConfig->has_air_linear_damping()
             && 0 < blConfig->air_linear_damping();
+    }
+
+    /*
+    See "BulletConfig.hopper_missile" & the "missile_*" fields for the semantics.
+
+    "isHopperMissileHomingSteerable" needs BOTH "hopper_missile" and a positive "missile_angular_speed" -- without the latter a missile never turns, hence neither its "target_ud" bookkeeping nor a narrow phase vision query would make any difference. "Melee"/"TerrainMelee" bullets are excluded because their positions/rotations are derived from the offender/trap collider upon each batch put, i.e. any homing rotation would be discarded right away. 
+    */
+    inline bool isHopperMissileHomingSteerable(const BulletConfig* blConfig) const {
+        return nullptr != blConfig
+            && blConfig->hopper_missile()
+            && blConfig->has_missile_angular_speed()
+            && 0 < blConfig->missile_angular_speed()
+            && Melee != blConfig->b_type()
+            && TerrainMelee != blConfig->b_type()
+            && Summon != blConfig->b_type();
+    }
+
+    inline bool isHopperMissileVisionConfigured(const BulletConfig* blConfig) const {
+        return nullptr != blConfig
+            && blConfig->hopper_missile()
+            && blConfig->has_missile_vision_half_height()
+            && blConfig->has_missile_vision_top_radius()
+            && blConfig->has_missile_vision_bottom_radius()
+            && 0 < blConfig->missile_vision_half_height()
+            && 0 < blConfig->missile_vision_top_radius()
+            && 0 < blConfig->missile_vision_bottom_radius();
     }
 
     virtual void FindTrapConfig(const uint32_t trapSpeciesId, const uint32_t trapId, const std::unordered_map<uint32_t, const TrapConfigFromTiled*> inTrapConfigFromTileDict, const TrapConfig*& outTpConfig, const TrapConfigFromTiled*& outTpConfigFromTiled, const google::protobuf::Map<uint32_t, TrapConfig>& trapConfigs) const = 0;

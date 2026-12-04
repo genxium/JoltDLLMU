@@ -135,7 +135,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected float bulletZ = -5;
     protected float footstepAttenuationZ = 200.0f;
 
-    private string MATERIAL_REF_THICKNESS = "_Thickness";
 
     protected bool hideInplaceHpBars = false;
 
@@ -332,7 +331,11 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
     public GameObject loadCharacterPrefab(CharacterConfig chConfig) {
         string path = $"JoltChPrefabs/{chConfig.SpeciesName}";
-        return Addressables.LoadAssetAsync<GameObject>(path).WaitForCompletion();
+        var go = Addressables.LoadAssetAsync<GameObject>(path).WaitForCompletion();
+        if (null == go) {
+            UnityEngine.Debug.LogError($"[DIAG] loadCharacterPrefab: Addressables returned NULL for address '{path}' (speciesId={chConfig.SpeciesId})");
+        }
+        return go;
     }
 
     public GameObject loadBulletPrefab(BulletConfig bulletConfig) {
@@ -365,13 +368,34 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     public GameObject loadPickablePrefab(PickableConfig pickableConfig) {
         var pkConfig = PbPickablesOverride.Instance.getUnderlying()[pickableConfig.PickupType];
         string path = $"JoltPkPrefabs/{pkConfig.ActiveAnimName}";
-        return Addressables.LoadAssetAsync<GameObject>(path).WaitForCompletion();
+        GameObject prefab = null;
+        try {
+            prefab = Addressables.LoadAssetAsync<GameObject>(path).WaitForCompletion();
+        } catch (System.Exception ex) {
+            Debug.LogWarning($"[loadPickablePrefab] failed to load \"{path}\": {ex.Message}");
+        }
+        if (null == prefab) {
+            Debug.LogWarning($"[loadPickablePrefab] no prefab at \"{path}\", falling back to \"JoltPkPrefabs/HpSmall\".");
+            try {
+                prefab = Addressables.LoadAssetAsync<GameObject>("JoltPkPrefabs/HpSmall").WaitForCompletion();
+            } catch (System.Exception ex) {
+                Debug.LogError($"[loadPickablePrefab] fallback prefab also failed to load: {ex.Message}");
+            }
+        }
+        return prefab;
     }
 
     public GameObject loadInplaceHpBarPrefab(CharacterConfig chConfig) {
         return inplaceHpBarPrefab;
     }
 
+    // Colour source for an aiming ray: the offender's own team, straight off the synced downsync.
+    protected uint resolveBulletTeamIdOfUd(ulong ud) {
+        if (activeChdDictionary.ContainsKey(ud)) {
+            return (uint)activeChdDictionary[ud].BulletTeamId;
+        }
+        return 0;
+    }
     public GameObject loadAimingRayPrefab() {
         return aimingRayPrefab;
     }
@@ -590,6 +614,20 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                         var ud = APP_CalcTrapUserData(trap.Id);
                         trapUdToConfigFromTiled[ud] = configFromTiled;
                         dynamicTrapCount++;
+                    }
+                    Destroy(child.gameObject); // Delete the whole "ObjectLayer"
+                    break;
+                case MapLayerType.Pickable:
+                    foreach (Transform pkChild in child) {
+                        if (!pkChild.gameObject.activeSelf) {
+                            continue;
+                        }
+                        var pickablePlaceholder = pkChild.GetComponent<PickablePlaceholder>();
+                        if (null == pickablePlaceholder) {
+                            Debug.LogWarning($"[createSelfParsedStartRdf] child \"{pkChild.name}\" of the Pickable layer has no PickablePlaceholder, skipped.");
+                            continue;
+                        }
+                        startRdf.Pickables.Add(pickablePlaceholder.BuildPickable(pickableIdCounter++));
                     }
                     Destroy(child.gameObject); // Delete the whole "ObjectLayer"
                     break;
@@ -1143,7 +1181,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 selfPlayerWx = wx;
                 selfPlayerWy = wy;
                 selfBattleHeading.SetCharacter(player, currCharacterDownsync);
-
                 if (null != chConfig.Atk1Magazine) {
                     var slotData = currCharacterDownsync.Atk1Magazine;
                     if (null != slotData && InventorySlotStockType.NoneIv != slotData.StockType) {
@@ -1201,6 +1238,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                         slotConfig = chOverride.InitInventorySlots[i];
                     }
                     if (InventorySlotStockType.NoneIv == slotData.StockType) continue; // [WARNING] An empty slot keeps its fixed index for the whole battle, hence "continue" instead of "break".
+                    if (0 == slotData.Quota && PbPrimitivesOverride.Instance.getUnderlying().NoSkill == slotData.AdhocSkillId) continue;
                     // [WARNING] "BtnC" belongs to the super attack gauge now, hence slot 0 starts at "BtnD". "BtnF" is NOT assigned in
                     // "VirtualJoystick.prefab" yet, so a second inventory slot is simply not rendered until it is.
                     var targetBtn = (0 == i ? iptmgr.btnD : iptmgr.btnF);
@@ -1251,7 +1289,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 newPosHolder.Set(wx, wy, effZ);
             }
 
-            chAnimCtrl.gameObject.transform.position = newPosHolder; // [WARNING] Even if not selfPlayer, we have to set position of the other players regardless of new positions being visible within camera or not, otherwise outdated other players' node might be rendered within camera! 
+            chAnimCtrl.gameObject.transform.position = newPosHolder; // [WARNING] Even if not selfPlayer, we have to set position of the other players regardless of new positions being visible within camera or not, otherwise outdated other players' node might be rendered within camera!
             int effFramesInChState = currCharacterDownsync.FramesInChState;
             if (0 < currCharacterDownsync.HitSelfStunFrames) {
                 if (PbPrimitivesOverride.Instance.getUnderlying().NoSkill != currCharacterDownsync.ActiveSkillId && PbPrimitivesOverride.Instance.getUnderlying().NoSkillHit != currCharacterDownsync.ActiveSkillHit) {
@@ -1498,9 +1536,26 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 var aimingRay = stepResultHolder.AimingRays[k];
 
                 var (animCtrl, oldUd) = aimingRayAnimPool.GetOrCreateAnimNode(aimingRay.OffenderUd, cacheGroupId: 0, insConfig: 0, underlyingMap.transform);
+        animCtrl.applyAimRayColor(resolveBulletTeamIdOfUd(aimingRay.OffenderUd));
                 animCtrl.updateAnim(rdfId, aimingRay.OffenderUd, aimingRay, 0, 0, 0);
 
-                var (wStX, wStY) = (0.5f * (aimingRay.StX + aimingRay.EdX), 0.5f * (aimingRay.StY + aimingRay.EdY));
+                // [AIM] The engine rotates its bullet offset around the character's FEET while the aiming arm rotates around
+                // its SHOULDER, so the two drift apart as soon as the aim is angled (most visibly when facing left). Keep the
+                // engine's direction and length, but move the START onto the arm's muzzle so the ray leaves the barrel.
+                float rayDx = aimingRay.EdX - aimingRay.StX, rayDy = aimingRay.EdY - aimingRay.StY;
+                float rayStX = aimingRay.StX, rayStY = aimingRay.StY;
+                JoltCharacterAnimController offenderAnimCtrl = null;
+                bool offenderFound = npcAnimPool.TryGetActiveAnimNode(aimingRay.OffenderUd, out offenderAnimCtrl);
+                if (!offenderFound) {
+                    offenderFound = playerAnimPool.TryGetActiveAnimNode(aimingRay.OffenderUd, out offenderAnimCtrl);
+                }
+                Vector3 muzzle;
+                if (offenderFound && null != offenderAnimCtrl && offenderAnimCtrl.TryGetAimingMuzzleWorld(out muzzle)) {
+                    rayStX = muzzle.x;
+                    rayStY = muzzle.y;
+                }
+
+                var (wStX, wStY) = (rayStX + 0.5f * rayDx, rayStY + 0.5f * rayDy);
 
                 newPosHolder.Set(wStX, wStY, 0);
                 animCtrl.transform.position = newPosHolder;

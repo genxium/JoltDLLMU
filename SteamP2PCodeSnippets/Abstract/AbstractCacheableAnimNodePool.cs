@@ -137,8 +137,7 @@ public abstract class AbstractCacheableAnimNodePool<T, S, C, G, A> where A : Abs
         return g;
     }
 
-    public (A, ulong) GetOrCreateAnimNode(in ulong ud, in G cacheGroupId, in C insConfig, in Transform parent, in int specifiedLayer = -1) {
-        A g = null;
+    public (A, ulong) GetOrCreateAnimNode(in ulong ud, in G cacheGroupId, in C insConfig, in Transform parent, in int specifiedLayer = -1) {        A g = null;
         ulong oldUd = terminatingUd;
         if (activeAnimNodes.ContainsKey(ud)) {
             if (0 == cacheGroupId.CompareTo(activeAnimNodes[ud].GetCacheGroupId())) {
@@ -183,5 +182,16 @@ public abstract class AbstractCacheableAnimNodePool<T, S, C, G, A> where A : Abs
         }
 
         return (g, oldUd);
+    }
+
+    /// <summary>
+    /// Looks up an already-active node without creating or recycling one, so a renderer can ask "is this ud on screen
+    /// right now, and where is its object" (e.g. snapping the aiming ray's start onto the character's arm muzzle).
+    /// </summary>
+    public bool TryGetActiveAnimNode(in ulong ud, out A node) {
+        node = null;
+        if (null == activeAnimNodes) return false;
+        if (!activeAnimNodes.TryGetValue(ud, out node)) return false;
+        return null != node;
     }
 }

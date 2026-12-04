@@ -102,7 +102,6 @@ const std::unordered_set<CharacterState> nonAttackingSet = {
     Dashing,
     BackDashing,
     Sliding,
-    GroundDodged, 
     InAirIdle1NoJump,
     InAirIdle1ByJump,
     InAirIdle1ByWallJump,
@@ -145,7 +144,6 @@ const std::unordered_set<CharacterState> shrinkedSizeSet = {
     OnWallIdle1,
     Sliding,
     Dashing,
-    GroundDodged,
     CrouchIdle1,
     CrouchAtk1,
     /*

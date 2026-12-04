@@ -2,14 +2,19 @@
 #define NPC_REACTION_H_ 1
 
 #include "BaseBattleCollisionFilter.h"
+#include "joltc_export.h"
 
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <cstdint>
 #include <map>
+#include <atomic>
 
 using namespace jtshared;
 using namespace JPH;
+
+extern JOLTC_EXPORT std::atomic<int32_t> gNpcReactionLiveCnt;
 
 using VISION_HIT_COLLECTOR_T = AllHitCollisionCollector<CollideShapeCollector>;
 
@@ -48,6 +53,11 @@ const float TURNAROUND_FROM_MV_BLOCKER_DX_THRESHOLD = 24.0f;
 class BaseNpcReaction {
 public:
     BaseNpcReaction() {
+        ++gNpcReactionLiveCnt;
+    }
+
+    virtual ~BaseNpcReaction() {
+        --gNpcReactionLiveCnt;
     }
 
     /*

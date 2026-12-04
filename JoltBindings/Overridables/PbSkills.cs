@@ -507,6 +507,7 @@ namespace JoltCSharp {
                    RecoveryFramesOnBlock = BasicAirDashingHit1.StartupFrames+BasicAirDashingHit1.ActiveFrames+BasicAirDashingHit1.CooldownFrames,
                    RecoveryFramesOnHit = BasicAirDashingHit1.StartupFrames+BasicAirDashingHit1.ActiveFrames+BasicAirDashingHit1.CooldownFrames,
                    InvocationType = SkillInvocation.RisingEdge,
+                   AirDashQuotaDelta = 1,
                    BoundChState = CharacterState.InAirDashing
             }.AddHit(
                     new BulletConfig(BasicAirDashingHit1)
@@ -753,6 +754,28 @@ namespace JoltCSharp {
             .AddHit(BasicTimedBombHit1) 
             .AddHit(BasicTimedBombHit2);
 
+             BulletConfig AdhocBombProjectile = new BulletConfig(BasicTimedBombHit1)
+                .SetStartupFrames(12)
+                .SetActiveFrames(90)
+                .SetCooldownFrames(24)
+                .SetHitboxOffsets(16f, 20f)
+                .SetHitboxHalfSizes(5f, 5f);
+
+             BulletConfig AdhocBombExplosion = new BulletConfig(BasicTimedBombHit2)
+                .SetDamage(30);
+
+             Skill AdhocBomb = new Skill{
+                Id = AdhocBombId,
+                   RecoveryFrames = AdhocBombProjectile.StartupFrames+AdhocBombProjectile.CooldownFrames,
+                   RecoveryFramesOnBlock = AdhocBombProjectile.StartupFrames+AdhocBombProjectile.CooldownFrames,
+                   RecoveryFramesOnHit = AdhocBombProjectile.StartupFrames+AdhocBombProjectile.CooldownFrames,
+                   MpDelta = 0,
+                   InvocationType = SkillInvocation.RisingEdge,
+                   BoundChState = CharacterState.AdhocBomb,
+            }
+            .AddHit(AdhocBombProjectile)
+            .AddHit(AdhocBombExplosion);
+
              BulletConfig SlowBladeHit2 = new BulletConfig(BasicBladeHit1)
                 .SetDamage(18)
                 .SetStartupFrames(26)
@@ -802,6 +825,29 @@ namespace JoltCSharp {
             .AddHit(new BulletConfig(BasicChargedPistolBulletGround)
                     .SetHitboxOffsets(BasicChargedPistolBulletGround.HitboxOffsetX, BlackShooter2CannonOffsetY)
             );
+
+             Skill BlackShooter2Pistol = new Skill {
+                Id = BlackShooter2PistolId,
+                   RecoveryFrames = 136,
+                   RecoveryFramesOnBlock = 136,
+                   RecoveryFramesOnHit = 136,
+                   InvocationType = SkillInvocation.RisingEdge,
+                   BoundChState = CharacterState.Atk1,
+            }
+            .AddHit(new BulletConfig(BasicPistolBulletAir)
+                    .SetHitboxOffsets(16f, RedRidinghoodPistolOffsetY)
+                    .SetStartupFrames(120)
+                    .SetCooldownFrames(16)
+                    .SetHitboxHalfSizes(8f, 8f)
+                    .SetDamage(15)
+                    .SetAnimName("PistolBullet3")
+                    .SetSelfLockVel(0f, primitiveConsts.NoLockVel, 0)
+                    .SetPushbacks(2.0f * BATTLE_DYNAMICS_FPS, primitiveConsts.NoLockVel)
+                    .SetAllowsWalking(false)
+                    .SetAirLinearDamping(0.2f)
+                    .SetCancellableFrames(40, 60)
+            );
+             BlackShooter2Pistol.Hits[0].FireballEmitSfxName = "gen_00_compensated";
 
              Skill BlackSaber2AirSlash1 = new Skill {
                 Id = BlackSaber2AirSlash1Id,
@@ -1201,6 +1247,62 @@ namespace JoltCSharp {
                 // Other field values don't matter
             }.AddHit(DefaultAirJumpVfx);
 
+            /*
+            [DEMO] "HopperMissileDemo" -- the authoring sample of a "hopper_missile" homing projectile.
+
+            ENGINE BEHAVIOR (see "BaseBattle::addNewCharacterBulletToNextFrame" & "BaseBattle::stepHopperMissileHoming"):
+
+            1. Upon firing, the bullet inherits "CharacterDownsync.locking_on_ud" into "Bullet.target_ud".
+
+            2. While "Bullet.target_ud" is non-empty, the bullet KEEPS its linear velocity MAGNITUDE while rotating its heading -- and the velocity direction along with it, i.e. it actually curves -- toward "target_ud" at "MissileAngularSpeed" rad/s, stopping once its heading points at the target within "cAngleEps" (see "CppOnlyConsts.h"). Its local +X axis always stays aligned with the velocity.
+
+            3. The "MissileVision*" fields make it VISION-GUIDED. The tapered-cylinder volume below lives in the bullet's LOCAL frame (local +X axis == the instantaneous heading, the tip offset by "MissileVisionOffsetX/Y", extending +/- "MissileVisionHalfHeight" along that axis with "MissileVisionTopRadius"/"MissileVisionBottomRadius" as the radii), and is queried by the very same Jolt narrow phase "CollideShape" plus the line-of-sight "CastRay" that "BaseNpcReaction" uses for an NPC's vision.
+               - "target_ud" is DROPPED as soon as it escapes that volume, and a new target is searched once per "(MissileSearchIntervalPow2Minus1 + 1)" render frames (the same "&" trick as "CharacterConfig.VisionSearchIntervalPow2Minus1", i.e. the value is "2^k - 1").
+               - A candidate must be a living character of a DIFFERENT "bullet_team_id" without "frames_invincible".
+               - Leaving "MissileVisionHalfHeight"/"MissileVisionTopRadius"/"MissileVisionBottomRadius" unset turns vision OFF, and the bullet then just traces its emission-time "target_ud" until its active frames end.
+
+            UNITS: like every other "BulletConfig" of this file, distances are CANVAS PIXELS ("PbSkillsOverride.rectifyByPPU" converts them to world units on the Unity side); "MissileAngularSpeed" is in rad/s and is NOT a length.
+
+            [WARNING] This skill is deliberately NOT referenced by any "CharacterConfig.init_skill_transit" nor by any "BulletConfig.cancel_transit", i.e. no character can fire it until someone wires it up -- it exists as an authoring sample, and "FrontendTest/TestCase48/49/50" drive "hits[0]" (vision-guided) and "hits[1]" (lock-only, no vision) directly through a pre-populated "RenderFrame".
+            */
+            BulletConfig HopperMissileDemoHit1 = new BulletConfig(BasicPistolBulletAir) {
+                StartupFrames = 6,
+                ActiveFrames = 300, // long enough to fly the whole arc of "FrontendTest/TestCase48"
+                CooldownFrames = 30,
+                Damage = 10,
+                Speed = 6.0f * BATTLE_DYNAMICS_FPS,
+                // [REMINDER] "MagicalFireball" is a KINEMATIC sensor, i.e. its trajectory is fully determined by "Bullet.vel_*" -- exactly what a homing missile wants.
+                BType = BulletType.MagicalFireball,
+                RenderRotationAlongVelocity = true,
+                HopperMissile = true,
+                MissileAngularSpeed = 2.0f, // rad/s, i.e. 180 degrees in ~1.57 s
+                MissileSearchIntervalPow2Minus1 = (1u << 5) - 1, // re-search once per 32 rdf
+                MissileVisionOffsetX = 16f,
+                MissileVisionOffsetY = 0f,
+                MissileVisionHalfHeight = 500f,
+                MissileVisionTopRadius = 380f,
+                MissileVisionBottomRadius = 380f,
+            };
+
+            // The lock-only variant: no vision at all, i.e. it traces whatever "target_ud" it inherited upon firing until its active frames end (see point 3 above).
+            BulletConfig HopperMissileDemoHit2 = new BulletConfig(HopperMissileDemoHit1);
+            HopperMissileDemoHit2.ClearMissileVisionOffsetX();
+            HopperMissileDemoHit2.ClearMissileVisionOffsetY();
+            HopperMissileDemoHit2.ClearMissileVisionHalfHeight();
+            HopperMissileDemoHit2.ClearMissileVisionTopRadius();
+            HopperMissileDemoHit2.ClearMissileVisionBottomRadius();
+
+            Skill HopperMissileDemo = new Skill {
+                Id = HopperMissileDemoId,
+                RecoveryFrames = 30,
+                RecoveryFramesOnBlock = 30,
+                RecoveryFramesOnHit = 30,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }
+            .AddHit(HopperMissileDemoHit1)
+            .AddHit(HopperMissileDemoHit2);
+
             underlying = new MapField<uint, Skill> {
                 { BladeGirlAirSlash1Id, BladeGirlAirSlash1 },
                 { BladeGirlGroundSlash1Id, BladeGirlGroundSlash1 },
@@ -1233,6 +1335,7 @@ namespace JoltCSharp {
                 { ShieldGuard1GroundSlashId, ShieldGuard1GroundSlash },
                 { Bat1BiteId, Bat1Bite },
                 { BlackShooter2CannonId, BlackShooter2Cannon },
+        { BlackShooter2PistolId, BlackShooter2Pistol },
                 { BlackSaber2GroundSlash1Id, BlackSaber2GroundSlash1 },
                 { BlackSaber2AirSlash1Id, BlackSaber2AirSlash1 },
 
@@ -1249,6 +1352,8 @@ namespace JoltCSharp {
 
                 { TerrainSpikeId, TerrainSpike },
                 { DefaultAirJumpSkillId, DefaultAirJump },
+                { HopperMissileDemoId, HopperMissileDemo },
+                { AdhocBombId, AdhocBomb },
             };
 
             return true;

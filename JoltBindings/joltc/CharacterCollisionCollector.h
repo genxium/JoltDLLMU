@@ -86,6 +86,89 @@ public:
     }
 };
 
+/*
+[REMINDER] "VisionRayCastBodyFilter" answers a DIFFERENT question than "VisionBodyFilter" does:
+
+- "VisionBodyFilter" decides which bodies the NPC's vision SHAPE may register at all -- characters of both teams,
+  visible traps and terrain must stay accepted, otherwise "extractKeyEntitiesInVision" could no longer track
+  "toHandleAllyUd"/"toHandleOppoChUd".
+- "VisionRayCastBodyFilter" decides which bodies may HIDE a registered candidate from the per-candidate line-of-sight
+  raycast. The rule is TEAM-scoped: a TEAMMATE never hides anything, because a same-team contact is already inert by
+  design ("BaseBattle::OnContactCommon" turns it into a sensor) -- it is physically transparent, so it must not be
+  optically opaque either. A character of ANOTHER TEAM keeps hiding, otherwise e.g. an opponent body could no longer
+  protect an opponent standing behind it.
+
+  Before this filter, "VisionBodyFilter::ShouldCollideLocked" accepted teammates here too, so a big same-team body
+  standing next to a small NPC discarded every opponent hit as "blocked by others": the NPC lost its target, fell back
+  to "NpcGoal::NIdle" and stood still forever. The Golem made it obvious because its "CPK_TERRAIN_ONLY" legs (which are
+  non-colliding for characters) are wide enough to enclose the eye point of a BlackSaber1, but any same-team body could
+  trigger it.
+
+  [WARNING] With a null "mBaseBattleFilter" the team of the peer cannot be resolved (the mvBlocker-candidate call site in
+  "extractNpcVisionReaction" passes null on purpose, so that call site keeps its historical "anything occludes" rule);
+  in that case every character still hides.
+*/
+class VisionRayCastBodyFilter : public VisionBodyFilter {
+public:
+    using VisionBodyFilter::VisionBodyFilter;
+
+    /*
+    [REMINDER] The team rule itself, as a pure predicate: "true" means "these two are teammates, so the rhs must not
+    hide anything from the lhs". Kept static so "TestCase59" can assert it from live downsyncs -- the transient
+    ud->chd maps that "isSameTeamCharacter(udt, ud)" reads are already torn down once a step returns.
+    */
+    inline static bool	isSameTeamChdPair(const CharacterDownsync* lhsChd, const CharacterDownsync* rhsChd) {
+        if (nullptr == lhsChd || nullptr == rhsChd) return false;
+        return rhsChd->bullet_team_id() == lhsChd->bullet_team_id();
+    }
+
+    inline bool			isSameTeamCharacter(const uint64_t udtRhs, const uint64_t udRhs) const {
+        if (nullptr == mBaseBattleFilter) return false;
+        if (UDT_PLAYER != udtRhs && UDT_NPC != udtRhs) return false;
+        return isSameTeamChdPair(mSelfChd, mBaseBattleFilter->immutableCurrChdPtrFromUd(udtRhs, udRhs));
+    }
+
+    virtual bool			ShouldCollideLocked([[maybe_unused]] const Body &inBody) const override {
+        const uint64_t udRhs = inBody.GetUserData();
+        const uint64_t udtRhs = BaseBattleCollisionFilter::getUDT(udRhs);
+        if (isSameTeamCharacter(udtRhs, udRhs)) {
+            return false; // A teammate is not a barrier.
+        }
+
+        return VisionBodyFilter::ShouldCollideLocked(inBody);
+    }
+};
+
+/*
+[REMINDER] "BulletVisionBodyFilter" serves the same purpose for a "hopper_missile" bullet's line-of-sight "CastRay" as "VisionBodyFilter" does for an NPC's, but a bullet has neither a "CharacterDownsync" nor a tracked ground body, thus there's nothing to validate contact-wise here -- it only has to decide WHICH bodies may occlude the bullet's vision: characters, dynamic traps and terrain obstacles, but NOT sensors (triggers & pickables), other bullets or hurtbox/shieldbox overrides.
+*/
+class BulletVisionBodyFilter : public BodyFilter {
+public:
+    BodyID   mSelfBodyID;
+
+    explicit BulletVisionBodyFilter(const BodyID& inSelfBodyID) : mSelfBodyID(inSelfBodyID) {
+
+    }
+
+    virtual bool			ShouldCollide([[maybe_unused]] const BodyID &inBodyID) const {
+        return inBodyID != mSelfBodyID;
+    }
+
+    virtual bool			ShouldCollideLocked([[maybe_unused]] const Body &inBody) const {
+        const uint64_t udRhs = inBody.GetUserData();
+        const uint64_t udtRhs = BaseBattleCollisionFilter::getUDT(udRhs);
+        switch (udtRhs) {
+        case UDT_PLAYER:
+        case UDT_NPC:
+        case UDT_TRAP:
+        case UDT_OBSTACLE:
+            return true;
+        default:
+            return false;
+        }
+    }
+};
+
 class ChdPostPhysicsNarrowPhaseBodyFilter : public BodyFilter {
 public:
     const AABox* mSelfAABB;
@@ -124,6 +207,7 @@ using ContactPoints = StaticArray<Vec3, 64>;
 class CollisionUdHolder_ThreadSafe {
 private:
     std::vector<uint64_t> uds;
+    std::vector<SubShapeID> selfSubShapeIDs; // the hitting body's OWN sub-shape (multipart characters)
     std::vector<ContactPoints> contactPointsPerUd;
     std::vector<Vec3> worldSpaceNorms;
     std::vector<BodyID> bodyIDs;
@@ -140,6 +224,7 @@ public:
         contactPointsPerUd.reserve(inSize);
         for (int i = 0; i < inSize; ++i) {
             uds.push_back(0);
+            selfSubShapeIDs.push_back(SubShapeID());
             contactPointsPerUd.push_back(ContactPoints());
             worldSpaceNorms.push_back(Vec3::sZero());
             bodyIDs.push_back(BodyID());
@@ -150,13 +235,14 @@ public:
 
     // [WARNING] All fields, including "contactPointsPerUd", will be destructed implicitly when "delete holder" is called in "~CollisionUdHolderStockCache_ThreadSafe". See https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Core/StaticArray.h#L44 for more information.
 
-    bool Add_ThreadSafe(const uint64_t inUd, const ContactPoints& inContactPoints, const Vec3& inWorldSpaceNorm, const BodyID& inBodyID, const SubShapeID& inSubShapeID) {
+    bool Add_ThreadSafe(const uint64_t inUd, const ContactPoints& inContactPoints, const Vec3& inWorldSpaceNorm, const BodyID& inBodyID, const SubShapeID& inSubShapeID, const SubShapeID& inSelfSubShapeID) {
         int idx = cnt.fetch_add(1);
         if (idx >= size) {
             --cnt;
             return false;
         }
         uds[idx] = inUd;
+        selfSubShapeIDs[idx] = inSelfSubShapeID;
         contactPointsPerUd[idx] = inContactPoints; // It does work this way, see https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Core/StaticArray.h#L225.
         worldSpaceNorms[idx] = inWorldSpaceNorm;
         bodyIDs[idx] = inBodyID;
@@ -178,6 +264,21 @@ public:
         outBodyID = bodyIDs[idx];
         outSubShapeID = subShapeIDs[idx];
         seenUdsDuringReading_NotThreadSafe.insert(cand);
+        return true;
+    }
+
+    /*
+    [REMINDER] Raw (non-deduping) access, used by multipart characters to aggregate ALL contacts of the same
+    bullet across sub-shapes before deciding "shield absorbed" vs "hurtbox damaged" (see "stepSingleChdState").
+    */
+    int GetRawCnt_Realtime() const {
+        return cnt;
+    }
+
+    bool GetRawEntry_NotThreadSafe(const int idx, uint64_t& outUd, SubShapeID& outSelfSubShapeID) {
+        if (0 > idx || idx >= size) return false;
+        outUd = uds[idx];
+        outSelfSubShapeID = selfSubShapeIDs[idx];
         return true;
     }
 

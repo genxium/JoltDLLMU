@@ -10,6 +10,8 @@
 
 #include <climits>
 
+std::atomic<int32_t> gNpcReactionLiveCnt{0};
+
 #ifndef NDEBUG
 #include "DebugLog.h"
 #endif
@@ -141,6 +143,25 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
 
     Another branch to handle "toHandleOppoBlUd".
     */
+
+    /*
+    [WARNING] Re-derive "selfPositionDiffForOppoChUd" from the COLLIDER positions instead of trusting what
+    "extractKeyEntitiesInVision" collected from the vision shape. For a humanoid-sized character the collected
+    value is close enough, but for a multipart/giant NPC (e.g. "Golem", whose compound shape is ~240 units tall)
+    the collected diff could be tens/hundreds of units off, which makes the opponent look "above me" and triggers
+    the unreachable-jump veto in the caller, effectively freezing the NPC. The "toRevengeOppoUd" branch below
+    already uses this same source of truth.
+
+    [REMINDER] Kept strictly to multipart characters: for regular characters the collected value (which uses COM
+    positions while flying) is load-bearing for the existing NPC tests.
+    */
+    if (0 != toHandleOppoChUd && 0 < cc->parts_size() && !currIsFlying) {
+        RVec3 toHandleOppoColliderPos = baseBattleFilter->getColliderPositionByUd(toHandleOppoChUd, biNoLock);
+        if (!toHandleOppoColliderPos.IsNaN()) {
+            selfPositionDiffForOppoChUd = toHandleOppoColliderPos - selfPosition;
+        }
+    }
+
     if (0 != toHandleOppoChUd && !selfPositionDiffForOppoChUd.IsNaN() && (0 == currChd.locking_on_ud() || toHandleOppoChUd == currChd.locking_on_ud())) {
         newVisionReaction = deriveNpcVisionReactionAgainstOppoChUd(currRdfId, baseBattleFilter, selfCollider, selfBodyID, selfUd, currChd, massProps, currChdFacing, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, canJumpWithinInertia, visionDirection, toHandleOppoChUd, selfPositionDiffForOppoChUd, opponentBehindMe, opponentAboveMe, opponentIsAttacking, opponentIsFacingMe);
 
@@ -599,7 +620,7 @@ void BaseNpcReaction::extractKeyEntitiesInVision(int currRdfId, const Vec3& mvIn
             if (foundSameLockedUd) {
                 continue;
             }
-            VisionBodyFilter visionRayCastBodyFilter(currRdfId, selfAABB, ((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, selfBodyID, selfUd, UDT_NPC, baseBattleFilter);
+            VisionRayCastBodyFilter visionRayCastBodyFilter(currRdfId, selfAABB, ((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, selfBodyID, selfUd, UDT_NPC, baseBattleFilter);
             RRayCast ray(visionNarrowPhaseInBaseOffset, hit.mContactPointOn1);
             bool rayTestPassed = false;
             RayCastResult rcResult;
@@ -785,7 +806,7 @@ void BaseNpcReaction::extractKeyEntitiesInVision(int currRdfId, const Vec3& mvIn
                 rayTestCanIgnoreground = true;
             }
 
-            VisionBodyFilter visionRayCastBodyFilter(currRdfId, selfAABB, ((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, selfBodyID, selfUd, UDT_NPC, nullptr);
+            VisionRayCastBodyFilter visionRayCastBodyFilter(currRdfId, selfAABB, ((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, selfBodyID, selfUd, UDT_NPC, nullptr);
             RRayCast ray(visionNarrowPhaseInBaseOffset, hit.mContactPointOn1);
             RayCastResult rcResult;
             narrowPhaseQuery->CastRay(ray, rcResult, {}, {}, visionRayCastBodyFilter); // [REMINDER] "RayCast direction" MUST come with a magnitude, i.e. DON'T just use a normalized vector!
