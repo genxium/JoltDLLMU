@@ -51,6 +51,8 @@ endif()
 
 set(PB_GEN_ROOT ${OVERRIDE_BINARY_DESTINATION}/pb_gen)
 
+set(CPP_EXCEPTIONS_ENABLED ON CACHE BOOL "Enable C++ exceptions" FORCE)
+
 include(${JOLT_BINDINGS_ROOT}/JoltBindingsBeforeTarget.cmake)
 
 add_library(${TARGET_NAME} SHARED ${JOLTC_SRC_FILES} ${NPC_REACTION_SRC_FILES})

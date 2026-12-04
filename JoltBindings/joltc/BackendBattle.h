@@ -11,7 +11,7 @@ using namespace JPH;
 class JOLTC_EXPORT BackendBattle : public BaseBattle {
 public:
     BackendBattle(int renderBufferSize, int inputBufferSize, TempAllocator* inGlobalTempAllocator) : BaseBattle(renderBufferSize, inputBufferSize, inGlobalTempAllocator, BackendBattle::ArenaAllocStepResult)  {
-        downsyncSnapshotHolder = google::protobuf::Arena::Create<DownsyncSnapshot>(&pbSemiPermAllocator);
+        downsyncSnapshotHolder = google::protobuf::Arena::Create<DownsyncSnapshot>(&snapshotArena);
         wsReqHolder = google::protobuf::Arena::Create<WsReq>(&pbSemiPermAllocator);
 
         JPH_ASSERT (nullptr != downsyncSnapshotHolder->GetArena()); // [WARNING] Otherwise too inefficient in memory usage, e.g. when calling "unsafe_arena_set_allocated_xxx" would "delete" existing field first
@@ -54,6 +54,24 @@ public:
 
     int GetDynamicsRdfId();
 
+    virtual void Clear() override;
+
+    void produceDownsyncSnapshotForTest(const uint64_t unconfirmedMask, const int stIfdId, const int edIfdId, const bool withRefRdf, DownsyncSnapshot** outResult) {
+        produceDownsyncSnapshot(unconfirmedMask, stIfdId, edIfdId, withRefRdf, outResult);
+    }
+    void releaseDownsyncSnapshotArenaOwnershipForTest(DownsyncSnapshot* downsyncSnapshot) {
+        releaseDownsyncSnapshotArenaOwnership(downsyncSnapshot);
+    }
+    const DownsyncSnapshot* getDownsyncSnapshotHolderForTest() const {
+        return downsyncSnapshotHolder;
+    }
+    DownsyncSnapshot* mutableDownsyncSnapshotHolderForTest() {
+        return downsyncSnapshotHolder;
+    }
+    uint64_t getSnapshotArenaSpaceAllocatedForTest() const {
+        return snapshotArena.SpaceAllocated();
+    }
+
     static inline StepResult* ArenaAllocStepResult(google::protobuf::Arena* theAllocator) {
         auto* stepResult = google::protobuf::Arena::Create<StepResult>(theAllocator);
         // Don't preallocate aiming rays for backend
@@ -63,6 +81,7 @@ public:
 protected:
     void produceDownsyncSnapshot(uint64_t unconfirmedMask, int stIfdId, int edIfdId, bool withRefRdf, DownsyncSnapshot** outResult);
     void releaseDownsyncSnapshotArenaOwnership(DownsyncSnapshot* downsyncSnapshot);
+    google::protobuf::Arena snapshotArena;
     DownsyncSnapshot* downsyncSnapshotHolder = nullptr;
     WsReq* wsReqHolder = nullptr;
 

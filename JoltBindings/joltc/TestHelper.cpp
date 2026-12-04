@@ -49,6 +49,10 @@ void TestHelper::ProvisionPreallocatedCharacterDownsync(CharacterDownsync* singl
 
 void TestHelper::ProvisionPreallocatedPlayerCharacterDownsync(PlayerCharacterDownsync* single, int buffCapacity, int debuffCapacity, int inventoryCapacity, int bulletImmuneRecordCapacity) {
     single->set_join_index(globalPrimitiveConsts->magic_join_index_invalid());
+
+    single->set_beats_cnt(0);
+    single->set_beaten_cnt(0);
+
     ProvisionPreallocatedCharacterDownsync(single->mutable_chd(), buffCapacity, debuffCapacity, inventoryCapacity, bulletImmuneRecordCapacity);
 }
 

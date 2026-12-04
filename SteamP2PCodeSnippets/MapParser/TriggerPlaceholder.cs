@@ -43,7 +43,7 @@ namespace Assets.Scripts.MapParser {
 
         public OptionalUint publishingToTriggerIdUponExhausted; // [WARNING] Points to a "topo_lv" smaller than itself, and "A.topo_lv < B.topo_lv" means "A" is an ancestor of "B".
 
-        public OptionalBool subCycleDriven; 
+        public OptionalBool subCycleDriven;
 
         public bool shouldRender;
 

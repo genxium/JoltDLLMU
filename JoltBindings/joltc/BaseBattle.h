@@ -10,11 +10,15 @@
 #include "CharacterCollisionCollector.h"
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 
 #include <vector>
 #include <map>
 #include <set>
 #include <deque>
+#include <string>
 
 #ifndef NDEBUG
 #include "DebugLog.h"
@@ -515,6 +519,9 @@ public:
     }
 
     inline static void AssertNearlySame(const PlayerCharacterDownsync& lhs, const PlayerCharacterDownsync& rhs) {
+        JPH_ASSERT(lhs.beats_cnt() == rhs.beats_cnt());
+        JPH_ASSERT(lhs.beaten_cnt() == rhs.beaten_cnt());
+
         auto lhsChd = lhs.chd();
         auto rhsChd = rhs.chd();
         AssertNearlySame(lhsChd, rhsChd);
@@ -554,6 +561,7 @@ public:
         JPH_ASSERT(lhs.btn_e_holding_rdf_cnt() == rhs.btn_e_holding_rdf_cnt());
         JPH_ASSERT(lhs.btn_f_holding_rdf_cnt() == rhs.btn_f_holding_rdf_cnt());
         JPH_ASSERT(lhs.frames_invincible() == rhs.frames_invincible());
+        JPH_ASSERT(lhs.frames_to_omit_soft_pushback() == rhs.frames_to_omit_soft_pushback());
         JPH_ASSERT(lhs.frames_to_recover() == rhs.frames_to_recover());
         JPH_ASSERT(lhs.hit_self_stun_frames() == rhs.hit_self_stun_frames());
         JPH_ASSERT(lhs.locking_on_ud() == rhs.locking_on_ud());
@@ -706,6 +714,7 @@ protected:
     std::unordered_map<uint64_t, Pickable*> transientUdToNextPickable;
 
     std::unordered_map<uint64_t, atomic<int>> transientOffenderUdToSuperAtkGaugeInc;
+    std::unordered_map<uint64_t, atomic<int>> transientOffenderUdToBeatsCntInc;
 
     std::unordered_map<uint64_t, RefConst<Shape>> transientUdToTerrainSpikeShape; // [REMINDER] The "JPH::Shape" instances held by "transientUdToTerrainSpikeShape" DON'T share heap-memory with those "JPH::Body.mShape" held by "cachedXxColliders". See comments around "cachedBlColliders" for more information.
     std::unordered_map<uint64_t, RefConst<Shape>> transientUdToColliderShapeOverrides; // See "transientUdToTerrainSpikeShape" for heap-memory management concerns.
@@ -898,6 +907,93 @@ protected:
         ioCacheKey.speciesId = speciesId;
     }
 
+    /*
+    Multipart character support: one "JPH::Character" whose shape is a "MutableCompoundShape" built from
+    "CharacterConfig.parts". A part's 32-bit compound user data ("CompoundShape::GetCompoundUserData") is
+    "partIdx | (role << PART_TAG_ROLE_SHIFT)"; the BODY keeps the usual "UDT_PLAYER"/"UDT_NPC" user data.
+    */
+    static constexpr int32_t cMaxCharacterParts = 8;
+    static constexpr int32_t PART_KNOB_STRIDE = 1; // one float (radians about +Z) per part in "CharacterDownsync.kinematic_knobs"
+    static constexpr uint32_t PART_TAG_IDX_BITS = 12;
+    static constexpr uint32_t PART_TAG_IDX_MASK = (1u << PART_TAG_IDX_BITS) - 1u;
+    static constexpr uint32_t PART_TAG_ROLE_SHIFT = PART_TAG_IDX_BITS;
+
+    static inline uint32_t makePartTag(const uint32_t partIdx, const uint32_t role) {
+        return (role << PART_TAG_ROLE_SHIFT) | (partIdx & PART_TAG_IDX_MASK);
+    }
+
+    static inline uint32_t partIdxOfTag(const uint32_t tag) {
+        return (tag & PART_TAG_IDX_MASK);
+    }
+
+    static inline uint32_t roleOfTag(const uint32_t tag) {
+        return (tag >> PART_TAG_ROLE_SHIFT);
+    }
+
+    // [REMINDER] Keep in sync with "CharacterPartKind".
+    static inline uint32_t tagRoleOfPartKind(const CharacterPartKind kind) {
+        switch (kind) {
+        case CharacterPartKind::CPK_HURTBOX:
+            return 1;
+        case CharacterPartKind::CPK_SHIELD:
+            return 2;
+        case CharacterPartKind::CPK_TERRAIN_ONLY:
+            return 3;
+        default:
+            return 0;
+        }
+    }
+
+    static inline uint32_t roleOfSubShape(const Shape* shape, const SubShapeID& subShapeID) {
+        if (nullptr == shape || EShapeType::Compound != shape->GetType()) {
+            return 0;
+        }
+        const CompoundShape* compound = static_cast<const CompoundShape*>(shape);
+        SubShapeID remainder;
+        const uint32_t idx = compound->GetSubShapeIndexFromID(subShapeID, remainder);
+        return roleOfTag(compound->GetCompoundUserData(idx));
+    }
+
+    static inline bool isTerrainOnlySubShape(const Shape* shape, const SubShapeID& subShapeID) {
+        return (3 == roleOfSubShape(shape, subShapeID));
+    }
+
+    static inline const CharacterPartConfig* partConfigOfSubShape(const CharacterConfig* cc, const Shape* shape, const SubShapeID& subShapeID) {
+        if (nullptr == cc || 0 == cc->parts_size() || nullptr == shape || EShapeType::Compound != shape->GetType()) {
+            return nullptr;
+        }
+        const CompoundShape* compound = static_cast<const CompoundShape*>(shape);
+        SubShapeID remainder;
+        const uint32_t idx = compound->GetSubShapeIndexFromID(subShapeID, remainder);
+        if (idx >= static_cast<uint32_t>(cc->parts_size())) {
+            return nullptr;
+        }
+        return &cc->parts(idx);
+    }
+
+    static inline bool partServesAsGroundOrWall(const CharacterPartConfig& part) {
+        switch (part.serves_as_ground_or_wall()) {
+        case GroundWallServing::GROUND_WALL_SERVING_ALWAYS:
+            return true;
+        case GroundWallServing::GROUND_WALL_SERVING_NEVER:
+            return false;
+        default:
+            return (2 != tagRoleOfPartKind(part.kind()));
+        }
+    }
+
+    static inline bool acceptsTerrainOnlyPeer(const uint64_t peerUdt) {
+        return (UDT_OBSTACLE == peerUdt || UDT_TRAP == peerUdt);
+    }
+
+    // Aggregated verdict of all contacts between one bullet and ONE multipart character in a single frame.
+    typedef struct PartHitVerdict {
+        bool absorb;      // any "CPK_SHIELD" sub-shape was hit => total absorb
+        int32_t yieldPct; // otherwise the max "damage_yield_pct" among the hit "CPK_HURTBOX" sub-shapes
+    } PART_HIT_VERDICT;
+
+    RefConst<Shape> createCharacterCompoundShape(const CharacterConfig* cc);
+
     InputFrameDownsync* getOrPrefabInputFrameDownsync(int inIfdId, uint32_t inSingleJoinIndex, uint64_t inSingleInput, bool fromUdp, bool fromTcp, bool& outExistingInputMutated);
 
     /* 
@@ -932,7 +1028,8 @@ protected:
 
     void processSingleCharacterInput(const int currRdfId, float dt, int patternId, bool jumpedOrNot, bool slipJumpedOrNot, int effDx, int effDy, bool slowDownToAvoidOverlap, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, uint64_t ud, bool currEffInAir, bool currCrouching, bool currOnWall, bool currDashing, bool currWalking, bool currInBlockStun, bool currAtked, bool currParalyzed, const bool currIsFlying, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CharacterDownsync* nextChd, RenderFrame* nextRdf, bool& usedSkill, const CH_COLLIDER_T* chCollider, InputInducedMotion* ioInputInducedMotion, bool& ioGravityDirty, bool& ioFrictionDirty);
 
-    void transitToGroundDodgedChState(const CharacterDownsync& currChd, const Vec3 currChdFacing, CharacterDownsync* nextChd, const CharacterConfig* cc, bool currParalyzed, InputInducedMotion* ioInputInducedMotion);
+    void grantDodgeFrames(const CharacterConfig* cc, CharacterDownsync* nextChd, int& outNewEffDodgeRdfCnt);
+    bool shouldGrantDodgeByBulletHit(const CharacterDownsync& currChd, const uint64_t udtLhs, const Bullet& rhsCurrBl, const CharacterConfig* cc, const BulletConfig** outDodgeBulletConfig) const;
     void calcFallenDeath(const RenderFrame* currRdf, RenderFrame* nextRdf);
     bool isInBlownUpStartup(const CharacterDownsync& cd, const CharacterConfig* cc);
     bool isInJumpStartup(const CharacterDownsync& cd, const CharacterConfig* cc);
@@ -968,6 +1065,7 @@ protected:
         const uint64_t udLhs, const uint64_t udtLhs, const CharacterDownsync* currChd, const bool currIsFlying, CharacterDownsync* nextChd, const Vec3& nextChdFacing,
         const uint64_t udRhs, const uint64_t udtRhs,
         const ContactPoints& inContactPoints,
+        const int32_t damageYieldPct, const bool absorb,
         uint32_t& outNewEffDebuffSpeciesId, int& outNewDamage, bool& outNewEffAtked, bool& outNewEffBlownUp, int& outNewEffFramesToRecover, int& outEffDef1QuotaReduction, float& outNewEffPushbackVelX, float& outNewEffPushbackVelY, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff, bool& outShouldSkipGroundServing, bool& outShouldSkipWallServing);
 
     void handleLhsTrapCollisionWithRhsBullet(
@@ -983,6 +1081,19 @@ protected:
     bool addNewCharacterBulletToNextFrame(const int currRdfId, const CharacterDownsync* currChd, const Vec3& currChdFacing, const CharacterConfig* cc, const bool currParalyzed, const bool currEffInAir, const Skill* skillConfig, const int activeSkillHit, const uint32_t activeSkillId, RenderFrame* nextRdf, const Bullet* referenceBullet, const BulletConfig* referenceBulletConfig, const uint64_t offenderUd, const int bulletTeamId);
     bool addNewTerrainSpikeToNextFrame(const int currRdfId, const Vec3& pos, const Quat& rot, RenderFrame* nextRdf, const uint64_t offenderUd, const int bulletTeamId);
 
+    /*
+    "hopper_missile" homing, see "BulletConfig.hopper_missile" & the "missile_*" fields for the semantics.
+
+    - "isHopperMissileTargetEligible" checks ONLY the game-state preconditions of a candidate target: a living, non-invincible character of a different "bullet_team_id".
+
+    - "searchHopperMissileTargetInVision" runs the bullet's narrow phase vision cone (plus a line-of-sight "CastRay") around the bullet, just like "BaseNpcReaction::extractKeyEntitiesInVision" does for an NPC; it returns "preferredUd" if that one is still in sight, otherwise the nearest opponent in sight iff "allowSearch", or 0.
+
+    - "stepHopperMissileHoming" refreshes "Bullet.target_ud" and then rotates the bullet's heading & velocity toward it, KEEPING the velocity magnitude.
+    */
+    bool isHopperMissileTargetEligible(const uint64_t candUd, const int selfBulletTeamId) const;
+    uint64_t searchHopperMissileTargetInVision(const Bullet& currBl, const BulletConfig* blConfig, const uint64_t preferredUd, const bool allowSearch, const Vec3Arg& selfBlPos, const BodyID& selfBodyID) const;
+    void stepHopperMissileHoming(const int currRdfId, const Bullet& currBl, Bullet* nextBl, const BulletConfig* blConfig, const float dt);
+
     bool addNewNpcToNextFrame(int currRdfId, float x, float y, float qx, float qy, float qz, float qw, uint32_t chSpeciesId, int teamId, NpcGoal initGoal, int initFramesToRecover, RenderFrame* nextRdf, uint32_t publishingToTriggerIdUponExhausted, uint64_t waveNpcKilledMaskCounter, uint32_t subscribesToTriggerId);
 
     void summonNpc(const int currRdfId, const Bullet& bl, const uint32_t chSpeciesId, const int initFramesToRecover, RenderFrame* nextRdf);
@@ -996,6 +1107,11 @@ protected:
     bool transitToDying(const int currRdfId, const PlayerCharacterDownsync& currPlayer, const bool cvInAir, PlayerCharacterDownsync* nextPlayer);
     bool transitToDying(const int currRdfId, const NpcCharacterDownsync& currNpc, const bool cvInAir, NpcCharacterDownsync* nextNpc);
     bool transitToDying(const int currRdfId, const Trap& currTp, Trap* nextTp);
+
+    static uint64_t calcBeatsCntCreditorUd(const CharacterDownsync& deadChd, const uint64_t deadUd);
+    void queueBeatsCntInc(const CharacterDownsync& deadChd, const uint64_t deadUd);
+    void applyBeatsCntInc(const uint64_t creditorUd, const int inc);
+    void creditKillerOf(const CharacterDownsync& deadChd, const uint64_t deadUd);
 
     void processDelayedBulletSelfVel(const int currRdfId, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, const bool currParalyzed, const bool nextEffInAir, InputInducedMotion* ioInputInducedMotion);
 
@@ -1130,9 +1246,16 @@ protected:
     bool FillInventorySlotFromConfig(const InventorySlotConfig* from, InventorySlot* to);
     bool FillInventoryFromConfig(const CharacterConfig* chConfig, CharacterDownsync* mutableChd, const CharacterBattleSpecificConfig* ccOverride);
 
+    /// The "init_skill_transit" table that actually decides whether a pattern yields a skill: a per-ud override wins over the species config.
+    const google::protobuf::Map<int32_t, uint32_t>* effectiveInitSkillTransit(const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride) const;
+
     bool useSkill(const int currRdfId, RenderFrame* nextRdf, const CharacterDownsync& currChd, const Vec3& currChdFacing, uint64_t ud, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CharacterDownsync* nextChd, int effDx, int effDy, int patternId, bool currEffInAir, bool currCrouching, bool currOnWall, bool currDashing, bool currWalking, bool currInBlockStun, bool currAtked, bool currParalyzed, int& outSkillId, const Skill*& outSkill, const BulletConfig*& outPivotBc);
 
-    void useInventorySlot(const int currRdfId, int slotArrIdx, const CharacterDownsync& currChd, const CharacterConfig* cc, CharacterDownsync* nextChd, bool& outSlotUsed, bool& outDodgedInBlockStun);
+    bool applySkillById(const int currRdfId, RenderFrame* nextRdf, const CharacterDownsync& currChd, const Vec3& currChdFacing, uint64_t ud, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CharacterDownsync* nextChd, bool currEffInAir, bool currParalyzed, int targetSkillId, int& outSkillId, const Skill*& outSkill, const BulletConfig*& outPivotBc);
+
+    bool useInventorySlot(const int currRdfId, RenderFrame* nextRdf, const int slotArrIdx, const CharacterDownsync& currChd, const Vec3& currChdFacing, uint64_t ud, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CharacterDownsync* nextChd, bool currEffInAir, bool currParalyzed, int& outSkillId, const Skill*& outSkill, const BulletConfig*& outPivotBc);
+
+    bool grantAdhocSkillToInventory(const uint32_t adhocSkillId, const int amount, const std::string& badgeName, CharacterDownsync* nextChd);
     static bool IsChargingAtkChState(CharacterState chState) {
         return (CharacterState::Atk7_Charging == chState);
     }
@@ -1362,20 +1485,8 @@ public:
     }
 
     virtual JPH::ValidateResult validateLhsCharacterContact(const CharacterDownsync* lhsCurrChd, const CharacterDownsync* rhsCurrChd) const {
-        if (globalPrimitiveConsts->no_skill() != lhsCurrChd->active_skill_id() && globalPrimitiveConsts->no_skill_hit() != lhsCurrChd->active_skill_hit()) {
-            const Skill* skill = nullptr;
-            const BulletConfig* blConfig = nullptr;
-            FindBulletConfig(lhsCurrChd->active_skill_id(), lhsCurrChd->active_skill_hit(), skill, blConfig, globalConfigConsts->skill_configs());
-            if (nullptr != skill && nullptr != blConfig && blConfig->omit_soft_pushback()) {  
-                return JPH::ValidateResult::RejectContact; 
-            }
-        } else if (globalPrimitiveConsts->no_skill() != rhsCurrChd->active_skill_id() && globalPrimitiveConsts->no_skill_hit() != rhsCurrChd->active_skill_hit()) {  
-            const Skill* skill = nullptr;
-            const BulletConfig* blConfig = nullptr;
-            FindBulletConfig(rhsCurrChd->active_skill_id(), rhsCurrChd->active_skill_hit(), skill, blConfig, globalConfigConsts->skill_configs());
-            if (nullptr != skill && nullptr != blConfig && blConfig->omit_soft_pushback()) {  
-                return JPH::ValidateResult::RejectContact; 
-            }
+        if (0 < lhsCurrChd->frames_to_omit_soft_pushback() || 0 < rhsCurrChd->frames_to_omit_soft_pushback()) {
+            return JPH::ValidateResult::RejectContact;
         }
         return JPH::ValidateResult::AcceptContact;
     }
@@ -1752,6 +1863,18 @@ public:
             return JPH::ValidateResult::RejectContact;
         }
 
+        if (nullptr != lhsCurrChd) {
+            if (UDT_PLAYER == udtRhs && transientUdToCurrPlayer.count(udRhs)) {
+                if (lhsCurrChd->bullet_team_id() == transientUdToCurrPlayer.at(udRhs)->chd().bullet_team_id()) {
+                    return JPH::ValidateResult::RejectContact;
+                }
+            } else if (UDT_NPC == udtRhs && transientUdToCurrNpc.count(udRhs)) {
+                if (lhsCurrChd->bullet_team_id() == transientUdToCurrNpc.at(udRhs)->chd().bullet_team_id()) {
+                    return JPH::ValidateResult::RejectContact;
+                }
+            }
+        }
+
         switch (udtRhs) {
         case UDT_PLAYER: {
             if (!transientUdToCurrPlayer.count(udRhs)) {
@@ -1908,6 +2031,20 @@ public:
         return bi->GetPosition(*bodyID);
     }
 
+    /*
+    [TEST-ONLY] Returns the shape of the COLLIDER CACHED for "speciesId" (i.e. after "batchRemoveFromPhySysAndCache"
+    put it back to the pool), or nullptr when the species has never been instantiated. Used by the CppTests to
+    assert that a multipart species really builds a compound with the expected sub-shape tags. Not used by the engine.
+    */
+    const Shape* getCachedChShapeBySpecies(const uint32_t speciesId) const {
+        CH_CACHE_KEY_T key(speciesId);
+        auto it = cachedChColliders.find(key);
+        if (it == cachedChColliders.end() || it->second.empty()) {
+            return nullptr;
+        }
+        return it->second.back()->GetShape();
+    }
+
 public:
     // #JPH::ContactListener
     /*
@@ -1943,12 +2080,12 @@ public:
         if (transientCollisionHolderApplicableUdtPairs.count({ udt1, udt2 })) {
             if (transientUdToCollisionUdHolder.count(ud1)) {
                 CollisionUdHolder_ThreadSafe* udHolder = transientUdToCollisionUdHolder.at(ud1);
-                udHolder->Add_ThreadSafe(ud2, inManifold.mRelativeContactPointsOn1, inManifold.mWorldSpaceNormal, inBody2.GetID(), inManifold.mSubShapeID2);
+                udHolder->Add_ThreadSafe(ud2, inManifold.mRelativeContactPointsOn1, inManifold.mWorldSpaceNormal, inBody2.GetID(), inManifold.mSubShapeID2, inManifold.mSubShapeID1);
             }
 
             if (transientUdToCollisionUdHolder.count(ud2)) {
                 CollisionUdHolder_ThreadSafe* udHolder = transientUdToCollisionUdHolder.at(ud2);
-                udHolder->Add_ThreadSafe(ud1, inManifold.mRelativeContactPointsOn2, -inManifold.mWorldSpaceNormal, inBody1.GetID(), inManifold.mSubShapeID1);
+                udHolder->Add_ThreadSafe(ud1, inManifold.mRelativeContactPointsOn2, -inManifold.mWorldSpaceNormal, inBody1.GetID(), inManifold.mSubShapeID1, inManifold.mSubShapeID2);
             }
         }
 
@@ -2047,6 +2184,9 @@ public:
                 if (invincibleSet.count(lhsCurrChd->ch_state()) || invincibleSet.count(rhsCurrChd->ch_state())) {
                     ioSettings.mIsSensor = true;
                 }
+                if (0 < lhsCurrChd->frames_to_omit_soft_pushback() || 0 < rhsCurrChd->frames_to_omit_soft_pushback()) {
+                    ioSettings.mIsSensor = true;
+                }
                 if (lhsCurrChd->ground_ud() == ud2 || rhsCurrChd->ground_ud() == ud1) {
                     // [REMINDER] In this case, we want the "character stepping on character" situation to end asap.
                     ioSettings.mCombinedFriction = 0.05f;
@@ -2054,6 +2194,28 @@ public:
             }
         }
         
+        {
+            const bool shieldIsLeft = (UDT_PLAYER_SHIELDBOX == udt1 || UDT_NPC_SHIELDBOX == udt1);
+            const bool shieldIsRight = (UDT_PLAYER_SHIELDBOX == udt2 || UDT_NPC_SHIELDBOX == udt2);
+            if (shieldIsLeft != shieldIsRight) {
+                const uint64_t shieldUd = (shieldIsLeft ? ud1 : ud2);
+                const uint64_t peerUd = (shieldIsLeft ? ud2 : ud1);
+                const uint64_t peerUdt = (shieldIsLeft ? udt2 : udt1);
+                if (UDT_BL != peerUdt) {
+                    bool servesAsGroundOrWall = false;
+                    if (UDT_PLAYER == peerUdt || UDT_NPC == peerUdt) {
+                        const CharacterDownsync* peerChd = immutableCurrChdPtrFromUd(peerUdt, peerUd);
+                        if (nullptr != peerChd && (peerChd->ground_ud() == shieldUd || peerChd->wall_ud() == shieldUd)) {
+                            servesAsGroundOrWall = true;
+                        }
+                    }
+                    if (!servesAsGroundOrWall) {
+                        ioSettings.mIsSensor = true;
+                    }
+                }
+            }
+        }
+
         if (bothDynamic && (0.f != pseudoKinematicFactor1 || 0.f != pseudoKinematicFactor2)) {
             ioSettings.mInvMassScale1 = max(0.f, 1.f - pseudoKinematicFactor1);
             ioSettings.mInvMassScale2 = max(0.f, 1.f - pseudoKinematicFactor2);
@@ -2077,6 +2239,15 @@ public:
         const JPH::ContactManifold& inManifold,
         JPH::ContactSettings& ioSettings) override {
         OnContactCommon(inBody1, inBody2, inManifold, ioSettings);
+    }
+
+    bool partNeverBlocksCharacters(uint64_t udt, uint64_t ud, const Shape* shape, const SubShapeID& subShapeID) const {
+        const CharacterDownsync* chd = immutableCurrChdPtrFromUd(udt, ud);
+        if (nullptr == chd) {
+            return false;
+        }
+        const CharacterPartConfig* part = partConfigOfSubShape(getCc(chd->species_id()), shape, subShapeID);
+        return (nullptr != part && !partServesAsGroundOrWall(*part));
     }
 
     // Called to validate if a contact should be allowed.
@@ -2106,6 +2277,28 @@ public:
         */
         if (transientUdToConstraintHelperBodyID.count(ud2) && inBody2.IsSensor()) return JPH::ValidateResult::RejectContact;
         if (transientUdToConstraintHelperBodyID.count(ud1) && inBody1.IsSensor()) return JPH::ValidateResult::RejectContact;
+
+        {
+            const bool shieldIsLeft = (UDT_PLAYER_SHIELDBOX == udt1 || UDT_NPC_SHIELDBOX == udt1);
+            const bool shieldIsRight = (UDT_PLAYER_SHIELDBOX == udt2 || UDT_NPC_SHIELDBOX == udt2);
+            if (shieldIsLeft != shieldIsRight) {
+                const uint64_t shieldUd = (shieldIsLeft ? ud1 : ud2);
+                const uint64_t peerUd = (shieldIsLeft ? ud2 : ud1);
+                const uint64_t peerUdt = (shieldIsLeft ? udt2 : udt1);
+                if (UDT_BL != peerUdt) {
+                    bool servesAsGroundOrWall = false;
+                    if (UDT_PLAYER == peerUdt || UDT_NPC == peerUdt) {
+                        const CharacterDownsync* peerChd = immutableCurrChdPtrFromUd(peerUdt, peerUd);
+                        if (nullptr != peerChd && (peerChd->ground_ud() == shieldUd || peerChd->wall_ud() == shieldUd)) {
+                            servesAsGroundOrWall = true;
+                        }
+                    }
+                    if (!servesAsGroundOrWall) {
+                        return JPH::ValidateResult::RejectContact;
+                    }
+                }
+            }
+        }
 
         bool origUdt1IsCharacter = (UDT_PLAYER == udt1 || UDT_NPC == udt1);
         bool needCharacterSwap = (UDT_PLAYER == udt2 || UDT_NPC == udt2) && !origUdt1IsCharacter;
@@ -2160,6 +2353,31 @@ public:
         }
 
         const JPH::CollideShapeResult effCollisionResult = (needCharacterSwap ? inCollisionResult.Reversed() : inCollisionResult);
+
+        /*
+        [REMINDER] Multipart veto: a "CPK_TERRAIN_ONLY" sub-shape (leg) only exists for obstacles/traps, i.e. it
+        never blocks characters or bullets but still supports the body and stops it at walls. Because the two
+        sub-shape IDs belong to "lhs"/"rhs" respectively (and "effCollisionResult" already accounts for the swap),
+        both sides must be tested.
+        */
+        if (isTerrainOnlySubShape(lhs->GetShape(), effCollisionResult.mSubShapeID1) && !acceptsTerrainOnlyPeer(udt2)) {
+            return JPH::ValidateResult::RejectContact;
+        }
+        if (isTerrainOnlySubShape(rhs->GetShape(), effCollisionResult.mSubShapeID2) && !acceptsTerrainOnlyPeer(udt1)) {
+            return JPH::ValidateResult::RejectContact;
+        }
+
+        /*
+        [REMINDER] "GROUND_WALL_SERVING_NEVER" also means "does not block a character": the contact itself is rejected
+        here, otherwise the contact constraint would still push the character even though it can no longer become its
+        "ground_ud"/"wall_ud". Arms keep colliding with obstacles/traps and still absorb bullets (a separate path).
+        */
+        if ((UDT_PLAYER == udt1 || UDT_NPC == udt1) && partNeverBlocksCharacters(udt2, ud2, rhs->GetShape(), effCollisionResult.mSubShapeID2)) {
+            return JPH::ValidateResult::RejectContact;
+        }
+        if ((UDT_PLAYER == udt2 || UDT_NPC == udt2) && partNeverBlocksCharacters(udt1, ud1, lhs->GetShape(), effCollisionResult.mSubShapeID1)) {
+            return JPH::ValidateResult::RejectContact;
+        }
 
         switch (udt1)
         {

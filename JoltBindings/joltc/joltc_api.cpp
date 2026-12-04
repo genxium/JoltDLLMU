@@ -44,6 +44,10 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
     globalPrimitiveConsts = new PrimitiveConsts(tmp);
 
     auto& chSpecies = globalPrimitiveConsts->ch_species();
+    for (auto& it : globalNpcReactionMap) {
+        delete it.second;
+    }
+    globalNpcReactionMap.clear();
     globalNpcReactionMap[chSpecies.blacksaber1()] = new BlackSaber1NpcReaction();
     globalNpcReactionMap[chSpecies.blackshooter1()] = new BlackShooter1NpcReaction();
     globalNpcReactionMap[chSpecies.blackthrower1()] = new BlackThrower1NpcReaction();
@@ -58,6 +62,7 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
 
     globalNpcReactionMap[chSpecies.wolverine1()] = new Wolverine1NpcReaction();
     globalNpcReactionMap[chSpecies.wolverine1_test_with_vision()] = new Wolverine1NpcReaction();
+    globalNpcReactionMap[chSpecies.golem()] = new GolemNpcReaction();
 
     waivingConstraintHelperTpts = {
         globalPrimitiveConsts->tpts().conveyor_belt(), 
@@ -114,6 +119,16 @@ bool JPH_Shutdown(void)
         delete globalTempAllocator;
         globalTempAllocator = nullptr;
     } 
+
+    for (auto& it : globalNpcReactionMap) {
+        delete it.second;
+    }
+    globalNpcReactionMap.clear();
+
+    delete globalPrimitiveConsts;
+    globalPrimitiveConsts = nullptr;
+    delete globalConfigConsts;
+    globalConfigConsts = nullptr;
 
     // Unregisters all types with the factory and cleans up the default material
     JPH::UnregisterTypes();

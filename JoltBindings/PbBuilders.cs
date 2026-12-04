@@ -170,6 +170,30 @@ namespace jtshared {
             return this;
         }
 
+        public BulletConfig SetHopperMissile(bool val) {
+            this.HopperMissile = val;
+            return this;
+        }
+
+        public BulletConfig SetMissileAngularSpeed(float radiansPerSecond) {
+            this.MissileAngularSpeed = radiansPerSecond;
+            return this;
+        }
+
+        public BulletConfig SetMissileSearchIntervalPow2Minus1(uint pow2Minus1) {
+            this.MissileSearchIntervalPow2Minus1 = pow2Minus1;
+            return this;
+        }
+
+        public BulletConfig SetMissileVision(float offsetX, float offsetY, float halfHeight, float topRadius, float bottomRadius) {
+            this.MissileVisionOffsetX = offsetX;
+            this.MissileVisionOffsetY = offsetY;
+            this.MissileVisionHalfHeight = halfHeight;
+            this.MissileVisionTopRadius = topRadius;
+            this.MissileVisionBottomRadius = bottomRadius;
+            return this;
+        }
+
         public BulletConfig SetSimultaneousMultiHitCnt(uint simultaneousMultiHitCnt) {
             this.SimultaneousMultiHitCnt = simultaneousMultiHitCnt;
             return this;

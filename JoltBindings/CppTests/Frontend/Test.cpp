@@ -2,6 +2,7 @@
 #include "DebugLog.h"
 
 #include "FrontendBattle.h"
+#include "NpcReactionConsts.h"
 #include <chrono>
 #include <fstream>
 #include <filesystem>
@@ -92,6 +93,88 @@ RenderFrame* mockStartRdf(google::protobuf::Arena* theAllocator) {
 
     startRdf->set_npc_id_counter(npcIdCounter);
     startRdf->set_npc_count(npcIdCounter-1);
+
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+    startRdf->set_pickable_id_counter(pickableIdCounter);
+
+    return startRdf;
+}
+
+/*
+[GOLEM] The first multipart species: 1 player + 1 Golem on a flat floor. The Golem is spawned above the floor
+in "InAirIdle1NoJump" and must fall onto it, i.e. this test is the harness for the compound-shape work.
+*/
+RenderFrame* mockGolemTestStartRdf(google::protobuf::Arena* theAllocator) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    const int roomCapacity = 1;
+    auto* startRdf = TestHelper::NewPreallocatedRdf(roomCapacity, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    uint32_t pickableIdCounter = 1;
+    uint32_t npcIdCounter = 1;
+    uint32_t bulletIdCounter = 1;
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+
+    auto player1 = startRdf->mutable_players(0);
+    auto playerCh1 = player1->mutable_chd();
+    auto playerCh1Species = chSpecies.bountyhunter();
+    auto cc1 = characterConfigs[playerCh1Species];
+    playerCh1->set_x(+75); // INSIDE the Golem's "TERRAIN_ONLY" right leg (world x 34..100 after it settles at x=20), but clear of the torso/shield/fist
+    playerCh1->set_y(150);
+    playerCh1->set_speed(cc1.speed());
+    playerCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    playerCh1->set_frames_to_recover(0);
+    playerCh1->set_q_x(0);
+    playerCh1->set_q_y(0);
+    playerCh1->set_q_z(0);
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_x(0);
+    playerCh1->set_aiming_q_y(0);
+    playerCh1->set_aiming_q_z(0);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_vel_x(0);
+    playerCh1->set_vel_y(0);
+    playerCh1->set_hp(cc1.hp());
+    playerCh1->set_species_id(playerCh1Species);
+    playerCh1->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_x(0);
+    player1->set_revival_q_y(0);
+    player1->set_revival_q_z(0);
+    player1->set_revival_q_w(1);
+
+    auto npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(npcIdCounter++);
+    npc1->set_goal_as_npc(NpcGoal::NIdle);
+    auto npcCh1 = npc1->mutable_chd();
+    auto golemSpecies = chSpecies.golem();
+    auto golemCc = characterConfigs[golemSpecies];
+    npcCh1->set_x(+20);
+    npcCh1->set_y(300);
+    npcCh1->set_speed(golemCc.speed());
+    npcCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    npcCh1->set_frames_to_recover(0);
+    npcCh1->set_q_x(0);
+    npcCh1->set_q_y(0);
+    npcCh1->set_q_z(0);
+    npcCh1->set_q_w(1);
+    npcCh1->set_aiming_q_x(0);
+    npcCh1->set_aiming_q_y(0);
+    npcCh1->set_aiming_q_z(0);
+    npcCh1->set_aiming_q_w(1);
+    npcCh1->set_vel_x(0);
+    npcCh1->set_vel_y(0);
+    npcCh1->set_hp(golemCc.hp());
+    npcCh1->set_species_id(golemSpecies);
+    // [WARNING] Same team as the player ON PURPOSE: the Golem now has "HasVisionReaction", so a hostile team id
+    // would make it hunt and walk out of the leg geometry that this case is asserting (see "runTestCase52" for
+    // the hunting counterpart).
+    npcCh1->set_bullet_team_id(1);
+
+    startRdf->set_npc_id_counter(npcIdCounter);
+    startRdf->set_npc_count(npcIdCounter - 1);
 
     startRdf->set_bullet_id_counter(bulletIdCounter);
     startRdf->set_pickable_id_counter(pickableIdCounter);
@@ -6334,6 +6417,77 @@ void initTest34Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     mutablePkSpanwerTimeSeq3_1->add_init_op_list(3);
 }
 
+RenderFrame* mockAdhocBombStartRdf(google::protobuf::Arena* theAllocator) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+
+    const float playerX = 0.0f;
+    const float playerY = 110.0f;
+
+    auto player1 = startRdf->mutable_players(0);
+    auto playerCh1 = player1->mutable_chd();
+    auto playerCh1Species = chSpecies.bountyhunter();
+    auto cc1 = characterConfigs[playerCh1Species];
+    playerCh1->set_x(playerX);
+    playerCh1->set_y(playerY);
+    playerCh1->set_speed(cc1.speed());
+    playerCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    playerCh1->set_frames_to_recover(0);
+    playerCh1->set_q_x(0);
+    playerCh1->set_q_y(0);
+    playerCh1->set_q_z(0);
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_x(0);
+    playerCh1->set_aiming_q_y(0);
+    playerCh1->set_aiming_q_z(0);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_vel_x(0);
+    playerCh1->set_vel_y(0);
+    playerCh1->set_hp(cc1.hp());
+    playerCh1->set_species_id(playerCh1Species);
+    playerCh1->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_x(0);
+    player1->set_revival_q_y(0);
+    player1->set_revival_q_z(0);
+    player1->set_revival_q_w(1);
+
+    startRdf->set_npc_id_counter(1);
+    startRdf->set_npc_count(0);
+    startRdf->set_bullet_id_counter(1);
+
+    // The Bomb pickup, right on top of the player so that it is collected immediately.
+    auto pk1 = startRdf->add_pickables();
+    pk1->set_id(1);
+    pk1->set_pickup_type(globalPrimitiveConsts->pkts().bomb());
+    pk1->set_pk_state(PickableState::PIdle);
+    pk1->set_frames_in_pk_state(0);
+    pk1->set_x(playerX);
+    pk1->set_y(playerY);
+    pk1->set_z(0);
+    pk1->set_vel_x(0);
+    pk1->set_vel_y(0);
+    pk1->set_vel_z(0);
+    pk1->set_remaining_lifetime_rdf_count(globalPrimitiveConsts->magic_rdf_cnt_infinite());
+    pk1->set_remaining_recur_quota(1);
+    pk1->set_picker_ud(0);
+    startRdf->set_pickable_count(1);
+    startRdf->set_pickable_id_counter(2);
+
+    return startRdf;
+}
+
+void initTest54Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
+    auto startRdf = mockAdhocBombStartRdf(theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+}
+
 void initTest35Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
     auto startRdf = mockBtnFTestStartRdf(theAllocator);
     TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
@@ -8851,9 +9005,13 @@ bool runTestCase12(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         if (140 == outerTimerRdfId) {
             JPH_ASSERT(0 >= p2Chd.hp());
             JPH_ASSERT(CharacterState::Dying == p2Chd.ch_state());
+            JPH_ASSERT(1 == p2.beaten_cnt());
+            JPH_ASSERT(1 == p1.beats_cnt());
+            JPH_ASSERT(0 == p1.beaten_cnt());
         } else if (295 == outerTimerRdfId) {
             JPH_ASSERT(0 < p2Chd.hp());
             JPH_ASSERT(CharacterState::Idle1 == p2Chd.ch_state());
+            JPH_ASSERT(1 == p2.beaten_cnt());
         }
 
         outerTimerRdfId++;
@@ -8921,6 +9079,9 @@ bool runTestCase13(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             JPH_ASSERT(CharacterState::InAirDashing == p1Chd.ch_state());
             int expectedFc = outerTimerRdfId-247;
             JPH_ASSERT(p1Chd.frames_in_ch_state() == expectedFc);
+            // The air dash paid its "Skill.air_dash_quota_delta" (1) from the default quota of 1, i.e. the cost is declared by the skill
+            // rather than hardcoded on the "InAirDashing" state.
+            JPH_ASSERT(0 == p1Chd.remaining_air_dash_quota());
         } else if (268 == outerTimerRdfId) {
             JPH_ASSERT(CharacterState::InAirIdle1NoJump == p1Chd.ch_state());
         } else if (1023 == outerTimerRdfId) {
@@ -9124,6 +9285,8 @@ bool runTestCase15(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
 
         if (100 == outerTimerRdfId) {
             JPH_ASSERT(CharacterState::Dying == npc1Chd.ch_state());
+            JPH_ASSERT(1 == p1.beats_cnt());
+            JPH_ASSERT(0 == p1.beaten_cnt());
         }
 
         if (182 == outerTimerRdfId) {
@@ -11497,7 +11660,7 @@ bool runTestCase40(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 != flatToDownstairsTransitRdfId);
     JPH_ASSERT(0 != downstairsToGroundTransitRdfId);
     JPH_ASSERT(0 != groundToStairsPTransitRdfId);
-    JPH_ASSERT(0 != stairsPToFlatTransitRdfId); // [REMINDER] Before the fix of "BaseBattle::rectifyGroundNormal", this seemingly trivial assertion would fail.
+    JPH_ASSERT(0 != stairsPToFlatTransitRdfId); // [REMINDER] BeforeÂ theÂ fixÂ ofÂ "BaseBattle::rectifyGroundNormal",Â thisÂ seeminglyÂ trivialÂ assertionÂ wouldÂ fail.
 
     std::cout << "Passed TestCase40: Basic regular slope mechanics\n" << std::endl;
     theAllocator->Reset();
@@ -11994,7 +12157,1409 @@ bool runTestCase44(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     return true;
 }
 
+/*
+========================================= "BulletConfig.hopper_missile" test cases =========================================
+
+"PbSkills.HopperMissileDemo" has TWO hits which these test cases use directly:
+- "hits[0]": "hopper_missile" + "missile_angular_speed" + the whole "missile_vision_*" cone, i.e. VISION-GUIDED;
+- "hits[1]": the same bullet WITHOUT any "missile_vision_*" field, i.e. the "no vision" fallback which merely traces its emission-time "target_ud".
+
+Shared geometry: one flat floor whose TOP is at y == 100.
+- The "BountyHunter" player stands far left and only provides the bullet's "offender_ud"; the bullet itself is pre-populated into the start "RenderFrame", hence no input/pattern plumbing is needed.
+- The "HeadQuarter1" NPC ("Speed == 0" && "HasVisionReaction == false", hence it neither moves nor reacts) stands on the floor as the only damageable target.
+- The bullet starts in the air with a PURELY HORIZONTAL velocity (+X), i.e. it can only ever reach the NPC by HOMING (its straight path passes 200+ px above the NPC's head).
+*/
+enum HopperMissileScenario {
+    // No initial "target_ud" and the NPC is inside the bullet's vision cone: it must be ACQUIRED by the narrow phase query, then the bullet must curve onto it and damage it.
+    HMS_VisionAcquire = 0,
+    // An initial "target_ud" which sits OUTSIDE the bullet's vision cone: it must be DROPPED, and the bullet must then fly straight past the NPC without damaging it.
+    HMS_VisionDropOutOfCone = 1,
+    // "hits[1]" has no vision configured, and the same far-away target must be KEPT (i.e. the option-1 fallback) so that the bullet still curves onto it and damages it.
+    HMS_NoVisionTrace = 2,
+};
+
+uint32_t findHopperMissileDemoSkillId() {
+    for (auto& [candSkillId, candSkill] : globalConfigConsts->skill_configs()) {
+        if (2 <= candSkill.hits_size() && candSkill.hits(0).hopper_missile() && candSkill.hits(0).has_missile_angular_speed()) {
+            return candSkillId;
+        }
+    }
+    std::cerr << "HopperMissile/Couldn't find the 'hopper_missile' demo skill, is 'PbSkills.HopperMissileDemo' missing?" << std::endl;
+    exit(1);
+}
+
+RenderFrame* mockHopperMissileStartRdf(const HopperMissileScenario scenario, google::protobuf::Arena* theAllocator) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    const int roomCapacity = 1;
+    auto* startRdf = TestHelper::NewPreallocatedRdf(roomCapacity, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    uint32_t pickableIdCounter = 1;
+    uint32_t npcIdCounter = 1;
+    uint32_t bulletIdCounter = 1;
+
+    int activeSkillHit = 1;
+    bool withInitTarget = false;
+    float missileX = -400.0f, npcX = 0.0f;
+    const float missileY = 400.0f;
+    switch (scenario) {
+    case HMS_VisionAcquire:
+        // "target_ud" is left empty on purpose: only the bullet's own vision cone can acquire the NPC.
+        break;
+    case HMS_VisionDropOutOfCone:
+        /*
+        [WARNING] The NPC MUST stay behind the bullet for the whole flight: "stepHopperMissileHoming" re-searches once per 32 rdf, hence a merely "far ahead" target would inevitably be re-acquired as the bullet closes in, which is NOT what this scenario wants to test.
+        */
+        withInitTarget = true;
+        npcX = -1000.0f;
+        break;
+    case HMS_NoVisionTrace:
+        withInitTarget = true;
+        activeSkillHit = 2; // the lock-only variant
+        break;
+    }
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+
+    // The player only provides "Bullet.offender_ud"; it never fires anything in these test cases.
+    auto player1 = startRdf->mutable_players(0);
+    auto playerCh1 = player1->mutable_chd();
+    auto playerCh1Species = chSpecies.bountyhunter();
+    auto cc1 = characterConfigs[playerCh1Species];
+    playerCh1->set_x(-1600);
+    playerCh1->set_y(100);
+    playerCh1->set_speed(cc1.speed());
+    playerCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    playerCh1->set_frames_to_recover(0);
+    playerCh1->set_q_x(0);
+    playerCh1->set_q_y(0);
+    playerCh1->set_q_z(0);
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_x(0);
+    playerCh1->set_aiming_q_y(0);
+    playerCh1->set_aiming_q_z(0);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_vel_x(0);
+    playerCh1->set_vel_y(0);
+    playerCh1->set_hp(cc1.hp());
+    playerCh1->set_species_id(playerCh1Species);
+    playerCh1->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_x(0);
+    player1->set_revival_q_y(0);
+    player1->set_revival_q_z(0);
+    player1->set_revival_q_w(1);
+
+    // The target: "HeadQuarter1" is a static, vision-less character config, hence it neither walks away nor fights back.
+    auto npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(npcIdCounter++);
+    npc1->set_goal_as_npc(NpcGoal::NIdle);
+    auto npcCh1 = npc1->mutable_chd();
+    auto npcCh1Species = chSpecies.headquarter1();
+    auto npcCc1 = characterConfigs[npcCh1Species];
+    npcCh1->set_x(npcX);
+    npcCh1->set_y(100);
+    npcCh1->set_speed(npcCc1.speed());
+    npcCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    npcCh1->set_frames_to_recover(0);
+    npcCh1->set_q_x(0);
+    npcCh1->set_q_y(0);
+    npcCh1->set_q_z(0);
+    npcCh1->set_q_w(1);
+    npcCh1->set_aiming_q_x(0);
+    npcCh1->set_aiming_q_y(0);
+    npcCh1->set_aiming_q_z(0);
+    npcCh1->set_aiming_q_w(1);
+    npcCh1->set_vel_x(0);
+    npcCh1->set_vel_y(0);
+    npcCh1->set_hp(npcCc1.hp());
+    npcCh1->set_species_id(npcCh1Species);
+    npcCh1->set_bullet_team_id(2);
+
+    auto bl1 = startRdf->mutable_bullets(0);
+    bl1->set_id(bulletIdCounter++);
+    bl1->set_skill_id(findHopperMissileDemoSkillId());
+    bl1->set_active_skill_hit(activeSkillHit);
+    bl1->set_bl_state(BulletState::Active);
+    bl1->set_frames_in_bl_state(0);
+    bl1->set_x(missileX);
+    bl1->set_y(missileY);
+    bl1->set_z(0);
+    bl1->set_q_x(0);
+    bl1->set_q_y(0);
+    bl1->set_q_z(0);
+    bl1->set_q_w(1);
+    // "6.0f * BATTLE_DYNAMICS_FPS", i.e. the demo bullet's "Speed" -- "stepHopperMissileHoming" preserves this magnitude.
+    bl1->set_vel_x(360.0f);
+    bl1->set_vel_y(0);
+    bl1->set_vel_z(0);
+    bl1->set_team_id(1);
+    bl1->set_offender_ud(APP_CalcPlayerUserData(player1->join_index()));
+    bl1->set_originated_render_frame_id(startRdf->id());
+    if (withInitTarget) {
+        bl1->set_target_ud(APP_CalcNpcUserData(npc1->id()));
+    }
+
+    startRdf->set_npc_id_counter(npcIdCounter);
+    startRdf->set_npc_count(npcIdCounter - 1);
+
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+    startRdf->set_bullet_count(bulletIdCounter - 1);
+
+    startRdf->set_pickable_id_counter(pickableIdCounter);
+
+    return startRdf;
+}
+
+void initHopperMissileTestData(WsReq* initializerMapData, const HopperMissileScenario scenario, google::protobuf::Arena* theAllocator) {
+    auto startRdf = mockHopperMissileStartRdf(scenario, theAllocator);
+    std::vector<std::vector<float>> hopperMissileHulls = {
+        // One flat floor, whose TOP is at y == 100, wide enough for the bullet to fly past both ends of the action.
+        { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+    };
+    TestHelper::AddHullsToWsReq(initializerMapData, hopperMissileHulls, std::vector<bool>(hopperMissileHulls.size(), true), std::vector<bool>(hopperMissileHulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+}
+
+bool runHopperMissileScenario(FrontendBattle* reusedBattle, const HopperMissileScenario scenario, const char* label, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    const uint32_t hopperMissileSkillId = findHopperMissileDemoSkillId();
+    auto* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initHopperMissileTestData(initializerMapData, scenario, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const uint64_t npcUd = APP_CalcNpcUserData(1);
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + 260;
+    int newChaserRdfId = 0;
+
+    int npcHpAtStart = -1;
+    int acquireRdfId = -1, hitRdfId = -1;
+    uint64_t lastSeenTargetUd = 0;
+    float minVelY = 0, maxPosVelY = 0;
+    // [REMINDER] "stepHopperMissileHoming" ROTATES the velocity, it must never SCALE it -- sampling "|vel|^2" while the bullet is Active proves that.
+    float minSpeedSquared = -1.0f, maxSpeedSquared = 0.0f;
+    bool bulletEverSeen = false;
+
+    while (loopRdfCnt > outerTimerRdfId) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        if (!cmdInjected) {
+            std::cerr << "HopperMissileScenario(" << label << ")/Failed to inject cmd for outerTimerRdfId=" << outerTimerRdfId << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+
+        RenderFrame* outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+
+        if (0 < outerTimerRdf->npc_count()) {
+            const auto& npcChd = outerTimerRdf->npcs(0).chd();
+            if (0 > npcHpAtStart) npcHpAtStart = npcChd.hp();
+            if (npcChd.hp() < npcHpAtStart && 0 > hitRdfId) hitRdfId = outerTimerRdfId;
+        }
+
+        int bulletCnt = outerTimerRdf->bullet_count();
+        for (int i = 0; i < bulletCnt; i++) {
+            const auto& candBl = outerTimerRdf->bullets(i);
+            if (globalPrimitiveConsts->terminating_bullet_id() == candBl.id()) break;
+            if (hopperMissileSkillId != candBl.skill_id()) continue;
+            bulletEverSeen = true;
+            lastSeenTargetUd = candBl.target_ud();
+            if (0 != candBl.target_ud() && 0 > acquireRdfId) acquireRdfId = outerTimerRdfId;
+            if (candBl.vel_y() < minVelY) minVelY = candBl.vel_y();
+            if (candBl.vel_y() > maxPosVelY) maxPosVelY = candBl.vel_y();
+            if (BulletState::Active == candBl.bl_state()) {
+                // [REMINDER] The demo bullet has no "air_linear_damping", hence "|vel|" is expected to stay exactly at its injected value for as long as it's Active.
+                const float candSpeedSquared = candBl.vel_x()*candBl.vel_x() + candBl.vel_y()*candBl.vel_y();
+                if (0.0f > minSpeedSquared || candSpeedSquared < minSpeedSquared) minSpeedSquared = candSpeedSquared;
+                if (candSpeedSquared > maxSpeedSquared) maxSpeedSquared = candSpeedSquared;
+            }
+        }
+
+        outerTimerRdfId++;
+    }
+    const float maxAbsVelY = (maxPosVelY > -minVelY ? maxPosVelY : -minVelY);
+
+    bool scenarioOk = true;
+    if (!bulletEverSeen) {
+        std::cerr << "HopperMissileScenario(" << label << ")/The pre-populated bullet was never observed in any RenderFrame" << std::endl;
+        scenarioOk = false;
+    }
+
+    switch (scenario) {
+    case HMS_VisionAcquire:
+        // The NPC was NOT an initial target, hence a non-empty "target_ud" can only come from the bullet's own vision query.
+        if (npcUd != lastSeenTargetUd) {
+            std::cerr << "HopperMissileScenario(" << label << ")/Expected the bullet to ACQUIRE npcUd=" << npcUd << " through vision, but the last observed targetUd=" << lastSeenTargetUd << std::endl;
+            scenarioOk = false;
+        }
+        if (0 >= acquireRdfId) {
+            std::cerr << "HopperMissileScenario(" << label << ")/The bullet never had a non-empty target" << std::endl;
+            scenarioOk = false;
+        }
+        break;
+    case HMS_VisionDropOutOfCone:
+        /*
+        [REMINDER] The very first RenderFrame observed here is the injected start RDF itself, i.e. the pre-step state which legitimately still carries the pre-populated "target_ud"; from the first STEPPED rdf onwards it must be gone.
+        */
+        if (0 != lastSeenTargetUd || globalPrimitiveConsts->starting_render_frame_id() < acquireRdfId) {
+            std::cerr << "HopperMissileScenario(" << label << ")/Expected the out-of-vision target to be DROPPED on the first stepped rdf, but acquireRdfId=" << acquireRdfId << " and the last observed targetUd=" << lastSeenTargetUd << std::endl;
+            scenarioOk = false;
+        }
+        break;
+    case HMS_NoVisionTrace:
+        if (npcUd != lastSeenTargetUd) {
+            std::cerr << "HopperMissileScenario(" << label << ")/Expected the lock-only bullet to KEEP npcUd=" << npcUd << ", but the last observed targetUd=" << lastSeenTargetUd << std::endl;
+            scenarioOk = false;
+        }
+        break;
+    }
+
+    const bool shouldHit = (HMS_VisionDropOutOfCone != scenario);
+    if (shouldHit) {
+        if (0 >= hitRdfId) {
+            std::cerr << "HopperMissileScenario(" << label << ")/Expected the homing bullet to damage the NPC, but its hp stayed at " << npcHpAtStart << std::endl;
+            scenarioOk = false;
+        }
+        if (-1.0f < minVelY) {
+            std::cerr << "HopperMissileScenario(" << label << ")/Expected the bullet heading to be ROTATED (a downward vel_y), but minVelY=" << minVelY << std::endl;
+            scenarioOk = false;
+        }
+        /*
+        [REMINDER] The injected speed is 360 px/rdf-second and the demo bullet has no "air_linear_damping", so "|vel|^2" must stay at 129600 -- this is the guard against a non-unit turn quaternion, which would scale "|vel|" instead of just rotating it.
+        */
+        const float injectedSpeedSquared = 360.0f*360.0f;
+        if (0.0f > minSpeedSquared || injectedSpeedSquared*1.001f < maxSpeedSquared || injectedSpeedSquared*0.999f > minSpeedSquared) {
+            std::cerr << "HopperMissileScenario(" << label << ")/Expected the turn to PRESERVE |vel|^2 == " << injectedSpeedSquared << ", but it ranged over [" << minSpeedSquared << ", " << maxSpeedSquared << "]" << std::endl;
+            scenarioOk = false;
+        }
+    } else {
+        if (0 < hitRdfId) {
+            std::cerr << "HopperMissileScenario(" << label << ")/Expected NO hit, but the NPC was damaged at rdf=" << hitRdfId << std::endl;
+            scenarioOk = false;
+        }
+        if (0.001f < maxAbsVelY) {
+            std::cerr << "HopperMissileScenario(" << label << ")/Expected the target-less bullet to fly STRAIGHT, but maxAbsVelY=" << maxAbsVelY << std::endl;
+            scenarioOk = false;
+        }
+    }
+
+    std::cout << "HopperMissileScenario(" << label << ")/acquireRdfId=" << acquireRdfId << ", hitRdfId=" << hitRdfId << ", npcHpAtStart=" << npcHpAtStart << ", lastSeenTargetUd=" << lastSeenTargetUd << ", minVelY=" << minVelY << ", maxAbsVelY=" << maxAbsVelY << ", speedSquaredRange=[" << minSpeedSquared << ", " << maxSpeedSquared << "]" << std::endl;
+
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return scenarioOk;
+}
+
+bool runTestCase48(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    /*
+    [TESTCASE] a vision-guided "hopper_missile" ACQUIRES a target it was never locked onto, then CURVES onto it.
+    */
+    bool ok = runHopperMissileScenario(reusedBattle, HMS_VisionAcquire, "TestCase48", inSingleJoinIndex, theAllocator);
+    if (!ok) {
+        std::cerr << "Failed TestCase48: hopper_missile vision-based acquisition & steering" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase48: hopper_missile vision-based acquisition & steering" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase49(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    /*
+    [TESTCASE] a vision-guided "hopper_missile" DROPS a target that escaped its vision, and then flies straight instead of homing.
+    */
+    bool ok = runHopperMissileScenario(reusedBattle, HMS_VisionDropOutOfCone, "TestCase49", inSingleJoinIndex, theAllocator);
+    if (!ok) {
+        std::cerr << "Failed TestCase49: hopper_missile drops an out-of-vision target" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase49: hopper_missile drops an out-of-vision target" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase50(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    /*
+    [TESTCASE] without any "missile_vision_*" configured, a "hopper_missile" KEEPS tracing its emission-time "target_ud" -- even one that would be out of vision -- until its active frames end.
+    */
+    bool ok = runHopperMissileScenario(reusedBattle, HMS_NoVisionTrace, "TestCase50", inSingleJoinIndex, theAllocator);
+    if (!ok) {
+        std::cerr << "Failed TestCase50: hopper_missile without vision keeps tracing" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase50: hopper_missile without vision keeps tracing" << std::endl << std::endl;
+    return true;
+}
+
+void initTestGolemData(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
+    auto* startRdf = mockGolemTestStartRdf(theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+}
+
+/*
+[GOLEM] Phase-0 harness: the species exists, spawns as an NPC, falls and rests on the terrain.
+Once the compound shape + part semantics land, this case is where "cvSupported never flips", the leg tunnel
+and the shield-absorb-vs-hurtbox-damage assertions should be added.
+*/
+bool runTestCase51(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTestGolemData(initializerMapData, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const auto chSpecies = globalPrimitiveConsts->ch_species();
+    const auto golemSpecies = chSpecies.golem();
+    /*
+    [WARNING] Do NOT hash-lookup "globalConfigConsts->character_configs()" from the test executable:
+    the maps are built inside "joltc.dll" which statically links its OWN protobuf copy, hence the
+    randomized hash seeds differ across the module boundary and ".at()/count()" report "key not found"
+    even though iteration sees the key. Copy the map (or use iteration) instead, like the mock builders do.
+    */
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const auto golemCc = characterConfigs[golemSpecies];
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + 240;
+    int newChaserRdfId = 0;
+    bool sawGroundSupport = false;
+    bool sawIdle = false;
+
+    while (outerTimerRdfId < loopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+
+        auto outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        JPH_ASSERT(nullptr != outerTimerRdf);
+        JPH_ASSERT(1 == outerTimerRdf->npc_count());
+        auto& golemNpc = outerTimerRdf->npcs(0);
+        auto& golemChd = golemNpc.chd();
+
+        JPH_ASSERT(golemSpecies == golemChd.species_id());
+        JPH_ASSERT(golemCc.hp() == golemChd.hp());
+        JPH_ASSERT(0.0f < golemChd.y()); // must never sink through the floor
+
+        if (0 != golemChd.ground_ud()) sawGroundSupport = true;
+        if (CharacterState::Idle1 == golemChd.ch_state()) sawIdle = true;
+
+        /*
+        [PHASE-3] "CPK_TERRAIN_ONLY" veto: the player stands INSIDE the Golem's right leg and must NOT be pushed,
+        while the leg still supports the Golem (asserted by "sawGroundSupport" above).
+        */
+        const auto& playerChd = outerTimerRdf->players(0).chd();
+        JPH_ASSERT(70.0f < playerChd.x() && playerChd.x() < 80.0f);
+
+        outerTimerRdfId++;
+    }
+
+    /*
+    [PHASE-1] The pooled collider of a multipart species must be a compound whose sub-shape tags match
+    "CharacterPartConfig.part_idx/kind": tag = partIdx | (role << 12), role 1=HURTBOX, 2=SHIELD, 3=TERRAIN_ONLY.
+    */
+    const Shape* golemShape = reusedBattle->getCachedChShapeBySpecies(golemSpecies);
+    JPH_ASSERT(nullptr != golemShape);
+    JPH_ASSERT(EShapeType::Compound == golemShape->GetType());
+    const CompoundShape* golemCompound = static_cast<const CompoundShape*>(golemShape);
+    JPH_ASSERT((uint32_t)golemCc.parts_size() == golemCompound->GetNumSubShapes());
+    JPH_ASSERT(0x1000u == golemCompound->GetCompoundUserData(0)); // body, HURTBOX
+    JPH_ASSERT(0x1001u == golemCompound->GetCompoundUserData(1)); // head, HURTBOX
+    JPH_ASSERT(0x2002u == golemCompound->GetCompoundUserData(2)); // front fist arm, SHIELD (the back shield arm was removed)
+    JPH_ASSERT(0x3003u == golemCompound->GetCompoundUserData(3)); // left leg, TERRAIN_ONLY
+    JPH_ASSERT(0x3004u == golemCompound->GetCompoundUserData(4)); // right leg, TERRAIN_ONLY
+
+    JPH_ASSERT(sawGroundSupport);
+    JPH_ASSERT(sawIdle);
+    std::cout << "Passed TestCase51: Golem spawns, falls and rests on terrain\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+/*
+[GOLEM-AI] 1 player + 1 Golem, 150 units apart on a wide flat floor; the Golem starts facing the player with
+"NHuntThenIdle". It has vision + "GolemNpcReaction" but NO skills, so it may only walk/jump -- this case asserts
+that the movement AI closes the distance and that neither side loses hp.
+*/
+RenderFrame* mockGolemAiTestStartRdfImpl(google::protobuf::Arena* theAllocator, const float inPlayerX, const float inGolemX, const uint64_t inRevengeUd) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    const int roomCapacity = 1;
+    auto* startRdf = TestHelper::NewPreallocatedRdf(roomCapacity, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    uint32_t pickableIdCounter = 1;
+    uint32_t npcIdCounter = 1;
+    uint32_t bulletIdCounter = 1;
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+
+    auto player1 = startRdf->mutable_players(0);
+    auto playerCh1 = player1->mutable_chd();
+    auto playerCh1Species = chSpecies.bountyhunter();
+    auto cc1 = characterConfigs[playerCh1Species];
+    playerCh1->set_x(inPlayerX);
+    playerCh1->set_y(100);
+    playerCh1->set_speed(cc1.speed());
+    playerCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    playerCh1->set_frames_to_recover(0);
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_hp(cc1.hp());
+    playerCh1->set_species_id(playerCh1Species);
+    playerCh1->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_w(1);
+
+    auto npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(npcIdCounter++);
+    npc1->set_goal_as_npc(NpcGoal::NHuntThenIdle);
+    if (0 != inRevengeUd) {
+        // Used by the wall sub-case: the vision raycast is blocked by the wall, so the target is fed through the
+        // same "to_revenge_ud" path that a hit-from-afar NPC uses.
+        npc1->set_to_revenge_ud(inRevengeUd);
+        npc1->set_revenge_rdf_countdown(1000000);
+    }
+    auto npcCh1 = npc1->mutable_chd();
+    auto golemSpecies = chSpecies.golem();
+    auto golemCc = characterConfigs[golemSpecies];
+    npcCh1->set_x(inGolemX);
+    npcCh1->set_y(100);
+    npcCh1->set_speed(golemCc.speed());
+    npcCh1->set_ch_state(CharacterState::Idle1);
+    npcCh1->set_frames_to_recover(0);
+    // Facing the player (i.e. -x) so that the vision frustum covers it.
+    npcCh1->set_q_x(cTurnbackAroundYAxis.GetX());
+    npcCh1->set_q_y(cTurnbackAroundYAxis.GetY());
+    npcCh1->set_q_z(cTurnbackAroundYAxis.GetZ());
+    npcCh1->set_q_w(cTurnbackAroundYAxis.GetW());
+    npcCh1->set_aiming_q_x(cTurnbackAroundYAxis.GetX());
+    npcCh1->set_aiming_q_y(cTurnbackAroundYAxis.GetY());
+    npcCh1->set_aiming_q_z(cTurnbackAroundYAxis.GetZ());
+    npcCh1->set_aiming_q_w(cTurnbackAroundYAxis.GetW());
+    npcCh1->set_hp(golemCc.hp());
+    npcCh1->set_species_id(golemSpecies);
+    npcCh1->set_bullet_team_id(3);
+
+    startRdf->set_npc_id_counter(npcIdCounter);
+    startRdf->set_npc_count(npcIdCounter - 1);
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+    startRdf->set_pickable_id_counter(pickableIdCounter);
+    return startRdf;
+}
+
+RenderFrame* mockGolemAiTestStartRdf(google::protobuf::Arena* theAllocator) {
+    return mockGolemAiTestStartRdfImpl(theAllocator, -100.0f, +50.0f, 0);
+}
+
+// [PHASE-2] The wall sits between the two, so the vision raycast is blocked and the target is fed via "to_revenge_ud".
+RenderFrame* mockGolemTurnaroundStartRdf(google::protobuf::Arena* theAllocator) {
+    return mockGolemAiTestStartRdfImpl(theAllocator, -150.0f, +250.0f, BaseBattleCollisionFilter::calcPlayerUserData(1));
+}
+
+void initTestGolemAiData(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
+    auto* startRdf = mockGolemAiTestStartRdf(theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+}
+
+void initTestGolemTurnaroundData(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
+    auto* startRdf = mockGolemTurnaroundStartRdf(theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+}
+
+bool runTestCase52(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTestGolemAiData(initializerMapData, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto golemSpecies = chSpecies.golem();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const auto golemCc = characterConfigs[golemSpecies];
+    auto playerSpecies = chSpecies.bountyhunter();
+    const auto playerCc = characterConfigs[playerSpecies];
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + 300;
+    int newChaserRdfId = 0;
+    bool sawWalking = false;
+    float minGolemX = 1.0e9f;
+
+    while (outerTimerRdfId < loopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+
+        // [REMINDER] "FRONTEND_Step" computes frame "outerTimerRdfId + 1"; "outerTimerRdfId" itself has already been consumed (its "cached_cue_cmd" was cleared pre-physics).
+        auto steppedRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId + 1);
+        JPH_ASSERT(nullptr != steppedRdf);
+        JPH_ASSERT(1 == steppedRdf->npc_count());
+        auto& golemChd = steppedRdf->npcs(0).chd();
+        auto& playerChd = steppedRdf->players(0).chd();
+
+        JPH_ASSERT(0.0f < golemChd.y());
+        JPH_ASSERT(0.0f < playerChd.y());
+        // Movement-only AI: no damage on either side.
+        JPH_ASSERT(golemCc.hp() == golemChd.hp());
+        JPH_ASSERT(playerCc.hp() == playerChd.hp());
+
+        if (CharacterState::Walking == golemChd.ch_state()) sawWalking = true;
+        if (golemChd.x() < minGolemX) minGolemX = golemChd.x();
+        outerTimerRdfId++;
+    }
+
+    // The Golem loses the player ~120 px before reaching it (own body is a blind spot) and must then stand still.
+    JPH_ASSERT(sawWalking);
+    JPH_ASSERT(minGolemX < +40.0f);   // walked from +50 towards the player (at -100) ...
+    JPH_ASSERT(-40.0f < minGolemX);   // ... and stopped about one body radius short of it
+    JPH_ASSERT(-160.0f < minGolemX);  // and stayed inside the arena
+
+    /*
+    [PHASE-2] Wall turnaround: same two characters, but a wall between them. The wall blocks the vision raycast,
+    hence the target is provided through "to_revenge_ud"; the Golem must walk left, be stopped by the wall, and
+    walk away again instead of pressing into it forever (see "GolemNpcReaction::postStepDeriveNpcVisionReaction").
+    */
+    reusedBattle->Clear();
+
+    std::vector<std::vector<float>> walledHulls(hulls);
+    walledHulls.push_back({-20.0f, 100.0f, 40.0f, 100.0f, 40.0f, 400.0f, -20.0f, 400.0f}); // right face at x=40
+
+    WsReq* walledMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTestGolemTurnaroundData(walledMapData, walledHulls, theAllocator);
+    reusedBattle->ResetStartRdf(walledMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    float minWalledGolemX = 1.0e9f;
+    float peakAfterMinX = -1.0e9f;
+    bool sawTurnback = false;
+    outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int walledLoopRdfCnt = outerTimerRdfId + 300;
+    newChaserRdfId = 0;
+    while (outerTimerRdfId < walledLoopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+
+        auto steppedRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId + 1);
+        JPH_ASSERT(nullptr != steppedRdf);
+        JPH_ASSERT(1 == steppedRdf->npc_count());
+        const float golemX = steppedRdf->npcs(0).chd().x();
+        if (golemX < minWalledGolemX) {
+            minWalledGolemX = golemX;
+            peakAfterMinX = golemX;
+        }
+        if (peakAfterMinX < golemX) {
+            peakAfterMinX = golemX;
+            if (20.0f < peakAfterMinX - minWalledGolemX) sawTurnback = true;
+        }
+        outerTimerRdfId++;
+    }
+
+    JPH_ASSERT(minWalledGolemX < 200.0f); // approached the wall from +250
+    JPH_ASSERT(40.0f < minWalledGolemX);  // never crossed the wall (right face at x=40)
+    JPH_ASSERT(sawTurnback);              // walked away from the wall instead of pressing into it
+
+    std::cout << "Passed TestCase52: Golem movement AI (chase + wall turnaround, minGolemX=" << minGolemX << ", minWalledX=" << minWalledGolemX << ")\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+/*
+[GOLEM-CROTCH] Player spawned inside the Golem's footprint: it must never be acquired, so no walking and no turns.
+*/
+RenderFrame* mockGolemCrotchStartRdf(google::protobuf::Arena* theAllocator) {
+    return mockGolemAiTestStartRdfImpl(theAllocator, +50.0f, +50.0f, 0);
+}
+
+void initTestGolemCrotchData(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
+    auto* startRdf = mockGolemCrotchStartRdf(theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+}
+
+bool runTestCase53(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTestGolemCrotchData(initializerMapData, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto golemSpecies = chSpecies.golem();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const auto golemCc = characterConfigs[golemSpecies];
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + 180;
+    int newChaserRdfId = 0;
+    bool sawWalking = false;
+    bool sawHunting = false;
+    float maxAbsGolemXOffset = 0;
+    int facingFlips = 0;
+    int prevFacingSign = 0;
+    NpcGoal finalGoal = NpcGoal::NIdle;
+    float finalAbsDxToPlayer = 0;
+
+    while (outerTimerRdfId < loopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+
+        // [REMINDER] "FRONTEND_Step" computes frame "outerTimerRdfId + 1"; see "runTestCase52".
+        auto steppedRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId + 1);
+        JPH_ASSERT(nullptr != steppedRdf);
+        JPH_ASSERT(1 == steppedRdf->npc_count());
+        auto& golemNpc = steppedRdf->npcs(0);
+        auto& golemChd = golemNpc.chd();
+        auto& playerChd = steppedRdf->players(0).chd();
+
+        JPH_ASSERT(0.0f < golemChd.y());
+        JPH_ASSERT(golemCc.hp() == golemChd.hp());
+        if (CharacterState::Walking == golemChd.ch_state()) sawWalking = true;
+        if (0 != golemChd.locking_on_ud()) sawHunting = true;
+
+        const float absOffset = std::abs(golemChd.x() - +50.0f);
+        if (maxAbsGolemXOffset < absOffset) maxAbsGolemXOffset = absOffset;
+
+        Quat golemQ;
+        Vec3 golemFacing;
+        BaseBattleCollisionFilter::calcChdFacing(golemChd, golemQ, golemFacing);
+        const int facingSign = (0 < golemFacing.GetX() ? 1 : -1);
+        if (0 != prevFacingSign && prevFacingSign != facingSign) facingFlips++;
+        prevFacingSign = facingSign;
+
+        finalGoal = golemNpc.goal_as_npc();
+        finalAbsDxToPlayer = std::abs(golemChd.x() - playerChd.x());
+        outerTimerRdfId++;
+    }
+
+    JPH_ASSERT(!sawHunting);              // the opponent inside the footprint must never be acquired at all
+    JPH_ASSERT(!sawWalking);              // hence never any move command towards it ...
+    JPH_ASSERT(0 == facingFlips);         // ... and never a 180-degree turn towards it
+    JPH_ASSERT(maxAbsGolemXOffset < 5.0f); // it stays where it spawned instead of walking over/away from the player
+    JPH_ASSERT(NpcGoal::NIdle == finalGoal);
+    JPH_ASSERT(finalAbsDxToPlayer < golemCc.capsule_radius()); // the player is still standing in the crotch
+
+    std::cout << "Passed TestCase53: Golem treats its own crotch space as a blind spot (maxAbsGolemXOffset=" << maxAbsGolemXOffset << ", facingFlips=" << facingFlips << ", finalGoal=" << (int)finalGoal << ")\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+bool runTestCase54(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTest54Data(initializerMapData, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const PickableConfig* bombPickableConfigPtr = nullptr;
+    for (const auto& pair : globalConfigConsts->pickable_configs()) {
+        if (pair.first != globalPrimitiveConsts->pkts().bomb()) continue;
+        bombPickableConfigPtr = &pair.second;
+        break;
+    }
+    if (nullptr == bombPickableConfigPtr) {
+        std::ostringstream keyOss;
+        keyOss << "TestCase54/CANNOT RUN: no pickable_config for pickup_type=" << globalPrimitiveConsts->pkts().bomb()
+               << ", pickable_configs.size()=" << globalConfigConsts->pickable_configs().size() << ", keys=[";
+        for (const auto& pair : globalConfigConsts->pickable_configs()) keyOss << pair.first << " ";
+        keyOss << "]";
+        std::cerr << keyOss.str() << std::endl;
+        exit(1);
+    }
+    const auto& bombPickableConfig = *bombPickableConfigPtr;
+    JPH_ASSERT(bombPickableConfig.has_grants_adhoc_skill_id());
+    const uint32_t bombSkillId = bombPickableConfig.grants_adhoc_skill_id();
+    JPH_ASSERT(globalPrimitiveConsts->no_skill() != bombSkillId);
+
+    const uint64_t cBtnDOnly = 128; // "encodeInput(0, 0, 0,0,0, 1, 0,0,0,0)": BtnD level only
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int maxRdfId = startRdfId + 10 * globalPrimitiveConsts->battle_dynamics_fps();
+
+    int pickedRdfId = -1, castRdfId = -1, castRequestRdfId = -1, emptyPressRdfId = -1;
+    bool castRequested = false;
+    bool sawProjectile = false, sawExplosion = false, emptyPressIsNoOp = false;
+    int newChaserRdfId = 0;
+
+    int outerTimerRdfId = startRdfId;
+    while (outerTimerRdfId < maxRdfId) {
+        uint64_t inSingleInput = 0;
+        if (0 < pickedRdfId && !castRequested) {
+            // Press BtnD exactly once after the pickup.
+            inSingleInput = cBtnDOnly;
+            castRequested = true;
+            castRequestRdfId = outerTimerRdfId;
+        } else if (0 < castRdfId && 0 > emptyPressRdfId && outerTimerRdfId >= castRdfId + 2 * globalPrimitiveConsts->battle_dynamics_fps()) {
+            // Long after the skill ended: an EMPTY slot must swallow the press.
+            inSingleInput = cBtnDOnly;
+            emptyPressRdfId = outerTimerRdfId;
+        }
+
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_Step(reusedBattle);
+
+        RenderFrame* outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        const CharacterDownsync& chd = outerTimerRdf->players(0).chd();
+
+        if (0 > pickedRdfId && 0 < chd.inventory_slots_size()) {
+            const InventorySlot& slot0 = chd.inventory_slots(0);
+            if (bombSkillId == slot0.adhoc_skill_id()) {
+                JPH_ASSERT(InventorySlotStockType::QuotaIv == slot0.stock_type());
+                JPH_ASSERT(1 == slot0.quota());
+                JPH_ASSERT("Bomb" == slot0.badge_name());
+                pickedRdfId = outerTimerRdfId;
+                std::cout << "TestCase54/picked up at rdfId=" << pickedRdfId << ", slot0.quota=" << slot0.quota() << ", badge=" << slot0.badge_name() << std::endl;
+            }
+        }
+
+        if (0 < pickedRdfId && 0 > castRdfId && bombSkillId == chd.active_skill_id()) {
+            JPH_ASSERT(CharacterState::AdhocBomb == chd.ch_state());
+            JPH_ASSERT(0 == chd.inventory_slots(0).quota());
+            JPH_ASSERT(globalPrimitiveConsts->no_skill() == chd.inventory_slots(0).adhoc_skill_id());
+            castRdfId = outerTimerRdfId;
+            std::cout << "TestCase54/cast at rdfId=" << castRdfId << " (requested @" << castRequestRdfId << "), chState=" << (int)chd.ch_state() << std::endl;
+        }
+
+        if (0 < emptyPressRdfId && outerTimerRdfId == emptyPressRdfId + 1) {
+            JPH_ASSERT(CharacterState::AdhocBomb != chd.ch_state());
+            emptyPressIsNoOp = true;
+        }
+
+        for (int b = 0; b < outerTimerRdf->bullet_count(); b++) {
+            const Bullet& bl = outerTimerRdf->bullets(b);
+            if (bombSkillId != bl.skill_id()) continue;
+            if (1 == bl.active_skill_hit()) sawProjectile = true;
+            if (2 == bl.active_skill_hit()) sawExplosion = true;
+        }
+
+        outerTimerRdfId++;
+        if (sawExplosion && emptyPressIsNoOp) break;
+    }
+
+    JPH_ASSERT(0 < pickedRdfId);
+    JPH_ASSERT(0 < castRdfId);
+    JPH_ASSERT(sawProjectile);
+    JPH_ASSERT(sawExplosion);
+    JPH_ASSERT(emptyPressIsNoOp);
+
+    std::cout << "Passed TestCase54: pickable adhoc Bomb (grant -> BtnD use -> explosion, empty slot no-op)\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+/*
+[GOLEM-CORNER] A patrolling Golem walking into a wall must turn around once instead of vibrating in place.
+*/
+RenderFrame* mockGolemCornerStartRdf(google::protobuf::Arena* theAllocator) {
+    // Player behind the Golem (it faces +x), i.e. in its blind spot.
+    auto* startRdf = mockGolemAiTestStartRdfImpl(theAllocator, +90.0f, +300.0f, 0);
+    auto* npc1 = startRdf->mutable_npcs(0);
+    npc1->set_goal_as_npc(NpcGoal::NPatrol);
+    auto* npcCh1 = npc1->mutable_chd();
+    // Face +x so the patrol cue walks it into the right wall.
+    npcCh1->set_q_x(0);
+    npcCh1->set_q_y(0);
+    npcCh1->set_q_z(0);
+    npcCh1->set_q_w(1);
+    npcCh1->set_aiming_q_x(0);
+    npcCh1->set_aiming_q_y(0);
+    npcCh1->set_aiming_q_z(0);
+    npcCh1->set_aiming_q_w(1);
+    // Same constant cue that "transitToPatrol" writes for a +x facing.
+    InputFrameDecoded patrolIfd;
+    BaseBattleCollisionFilter::decodeInput(npc1->cached_cue_cmd(), &patrolIfd);
+    patrolIfd.set_dx(+2);
+    patrolIfd.set_dy(0);
+    npc1->set_cached_cue_cmd(BaseBattleCollisionFilter::encodeInput(patrolIfd));
+    return startRdf;
+}
+
+void initTestGolemCornerData(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
+    auto* startRdf = mockGolemCornerStartRdf(theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+}
+
+bool runTestCase55(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTestGolemCornerData(initializerMapData, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto golemSpecies = chSpecies.golem();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const auto golemCc = characterConfigs[golemSpecies];
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + 240;
+    int newChaserRdfId = 0;
+    float maxGolemX = -1.0e9f;
+    float deepestAfterMaxX = 1.0e9f;
+    bool sawTurnback = false;
+    int dxFlips = 0;
+    int prevDxSign = 0;
+    bool sawWalking = false;
+
+    while (outerTimerRdfId < loopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+
+        auto steppedRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId + 1);
+        JPH_ASSERT(nullptr != steppedRdf);
+        JPH_ASSERT(1 == steppedRdf->npc_count());
+        auto& golemNpc = steppedRdf->npcs(0);
+        auto& golemChd = golemNpc.chd();
+        JPH_ASSERT(0.0f < golemChd.y());
+        JPH_ASSERT(golemCc.hp() == golemChd.hp());
+
+        if (CharacterState::Walking == golemChd.ch_state()) sawWalking = true;
+
+        InputFrameDecoded cmdIfd;
+        BaseBattleCollisionFilter::decodeInput(golemNpc.cached_cue_cmd(), &cmdIfd);
+        const int dxSign = (0 == cmdIfd.dx() ? 0 : (0 < cmdIfd.dx() ? 1 : -1));
+        if (0 != dxSign && 0 != prevDxSign && dxSign != prevDxSign) dxFlips++;
+        if (0 != dxSign) prevDxSign = dxSign;
+
+        // The wall is on the +x side: it walks INTO it (+x), then must walk back (-x).
+        if (maxGolemX < golemChd.x()) {
+            maxGolemX = golemChd.x();
+            deepestAfterMaxX = golemChd.x();
+        }
+        if (golemChd.x() < deepestAfterMaxX) {
+            deepestAfterMaxX = golemChd.x();
+            if (20.0f < maxGolemX - deepestAfterMaxX) sawTurnback = true;
+        }
+        outerTimerRdfId++;
+    }
+
+    // Regression guard: the jitter inverted the patrol cue on every rdf of the grace window (~240 flips).
+    JPH_ASSERT(sawWalking);
+    JPH_ASSERT(10 >= dxFlips);
+    JPH_ASSERT(350.0f < maxGolemX);   // walked into the right wall (spawned at +300)
+    JPH_ASSERT(sawTurnback);          // and then walked back at least 20 px instead of vibrating in place
+
+    std::cout << "Passed TestCase55: Golem patrol wall turn-around (maxGolemX=" << maxGolemX << ", dxFlips=" << dxFlips << ")\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+std::map<int, uint64_t> testCmds56 = {
+    {0, 0},
+    {116, 0},
+    {117, 256},
+    {121, 3},
+    {200, 3},
+    {201, 0},
+    {2048, 0},
+};
+
+bool runTestCase56(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTest28Data(initializerMapData, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    int loopRdfCnt = outerTimerRdfId + 800;
+    int newChaserRdfId = 0;
+
+    int dodgeRdfId = -1;
+    int slideStartRdfId = -1, slideEndRdfId = -1;
+    int hpAtSlideStart = -1, hpAtSlideEnd = -1, hpAtEnd = -1;
+    int32_t maxFospDuringSlide = 0;
+    int32_t maxFriDuringSlide = 0;
+    int armedRdfsNotSliding = 0;
+
+    while (loopRdfCnt > outerTimerRdfId) {
+        uint64_t inSingleInput = getSelfCmdByRdfId(testCmds56, outerTimerRdfId);
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId);
+        if (!cmdInjected) {
+            std::cerr << "TestCase56/Failed to inject cmd for outerTimerRdfId=" << outerTimerRdfId << ", inSingleInput=" << inSingleInput << std::endl;
+            exit(1);
+        }
+
+        FRONTEND_Step(reusedBattle);
+
+        auto outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        const CharacterDownsync& p1Chd = outerTimerRdf->players(0).chd();
+
+        const bool isSliding = (Sliding == p1Chd.ch_state());
+        if (isSliding && 0 > slideStartRdfId) {
+            slideStartRdfId = outerTimerRdfId;
+            hpAtSlideStart = p1Chd.hp();
+        }
+        if (isSliding) {
+            slideEndRdfId = outerTimerRdfId;
+            hpAtSlideEnd = p1Chd.hp();
+            maxFospDuringSlide = std::max<int32_t>(maxFospDuringSlide, p1Chd.frames_to_omit_soft_pushback());
+            maxFriDuringSlide = std::max<int32_t>(maxFriDuringSlide, p1Chd.frames_invincible());
+        }
+        if (isSliding && 0 > dodgeRdfId && 20 <= p1Chd.frames_invincible()) {
+            dodgeRdfId = outerTimerRdfId;
+        }
+        if (0 > dodgeRdfId && 0 < p1Chd.frames_to_omit_soft_pushback()) {
+            // defensive: the timer can never precede the grant
+            dodgeRdfId = outerTimerRdfId;
+        }
+        if (0 <= dodgeRdfId && 0 < p1Chd.frames_to_omit_soft_pushback() && !isSliding) {
+            armedRdfsNotSliding++;
+        }
+
+        if (112 <= outerTimerRdfId && outerTimerRdfId < 158) {
+            std::cout << "TestCase56/rdfId=" << outerTimerRdfId
+                      << ", hp=" << p1Chd.hp()
+                      << ", cs=" << p1Chd.ch_state()
+                      << ", fc=" << p1Chd.frames_in_ch_state()
+                      << ", rec=" << p1Chd.frames_to_recover()
+                      << ", fri=" << p1Chd.frames_invincible()
+                      << ", fosp=" << p1Chd.frames_to_omit_soft_pushback()
+                      << ", vel=(" << p1Chd.vel_x() << ", " << p1Chd.vel_y() << ")"
+                      << ", x=" << p1Chd.x()
+                      << ", bulletCount=" << outerTimerRdf->bullet_count()
+                      << std::endl;
+        }
+
+        hpAtEnd = p1Chd.hp();
+        outerTimerRdfId++;
+    }
+
+    std::cout << "TestCase56/dodgeRdfId=" << dodgeRdfId << ", slide=[" << slideStartRdfId << ", " << slideEndRdfId << "], hp=[" << hpAtSlideStart << ", " << hpAtSlideEnd << "], hpAtEnd=" << hpAtEnd << ", maxFospDuringSlide=" << maxFospDuringSlide << ", maxFriDuringSlide=" << maxFriDuringSlide << ", armedRdfsNotSliding=" << armedRdfsNotSliding << std::endl;
+    JPH_ASSERT(0 <= slideStartRdfId && slideStartRdfId < slideEndRdfId);
+    JPH_ASSERT(slideStartRdfId <= dodgeRdfId && dodgeRdfId <= slideEndRdfId);
+    // A dodge arms both counters to the SAME value (see "grantDodgeFrames"), which is what keeps the body non-solid for exactly as long as
+    // it is invincible; the pair also catches a dodge length inflated by the remaining recovery instead of the config value.
+    JPH_ASSERT(0 < maxFospDuringSlide && maxFospDuringSlide == maxFriDuringSlide);
+    JPH_ASSERT(hpAtSlideStart == hpAtSlideEnd);
+    JPH_ASSERT(hpAtEnd <= hpAtSlideStart);
+    JPH_ASSERT(0 == armedRdfsNotSliding);
+
+    std::cout << "Passed TestCase56: auto ground dodge on an incoming Active bullet (dodgeRdfId=" << dodgeRdfId << ", slid=[" << slideStartRdfId << ", " << slideEndRdfId << "], dodgeRdfCnt=" << maxFospDuringSlide << ")\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+/*
+[F2] The third borrow site: "WriteSingleStepFrameLog" adopts a "RenderFrame" out of "rdfBuffer" into a "FrameLog"
+living on "pbTempAllocator" ("unsafe_arena_set_allocated_rdf"), and "ArenaFreeFrameLog" must detach it WITHOUT
+deleting -- deleting would be a double free against the rdf ring buffer's arena. Same contract as "BackendTest/TestCase7".
+*/
+bool runTestCase0(char* pbBytesPtr, int pbBytesCnt) {
+    /*
+    [LEAK] "PrimitiveConsts_Init" runs once per level load (see "AbstractJoltMapController.Start"), i.e. it MUST
+    release the "BaseNpcReaction" instances already held by "globalNpcReactionMap" instead of overwriting those map
+    entries and orphaning the previous instances.
+    */
+    const int reactionCntBefore = gNpcReactionLiveCnt.load();
+    const std::size_t reactionMapCntBefore = globalNpcReactionMap.size();
+    PrimitiveConsts_Init(pbBytesPtr, pbBytesCnt);
+    const int reactionCntAfter = gNpcReactionLiveCnt.load();
+    const std::size_t reactionMapCntAfter = globalNpcReactionMap.size();
+    std::cout << "[TestCase0] reaction-map re-init: entries=" << reactionMapCntBefore << "->" << reactionMapCntAfter
+              << ", liveInstances=" << reactionCntBefore << "->" << reactionCntAfter << std::endl;
+    const bool noLeak = (0 < reactionCntBefore && reactionCntBefore == reactionCntAfter && reactionMapCntBefore == reactionMapCntAfter);
+    std::cout << (noLeak ? "Passed TestCase0: reaction-map re-init is leak-free (entries=" : "FAILED TestCase0: reaction-map re-init leaks instances (entries=")
+              << reactionMapCntAfter << ", liveInstances=" << reactionCntAfter << ")\n" << std::endl;
+    JPH_ASSERT(noLeak);
+    return noLeak;
+}
+
+bool runLeakDetection() {
+    /*
+    [LEAK] Counterpart of TestCase0: "JPH_Shutdown" must release the reaction table as well, instead of leaving it
+    to process exit -- after the DLL's globals are torn down no instance may remain alive.
+    */
+    const int reactionCntAfterShutdown = gNpcReactionLiveCnt.load();
+    const bool noResidue = (0 == reactionCntAfterShutdown && nullptr == globalPrimitiveConsts && nullptr == globalConfigConsts);
+    std::cout << "[LeakDetection] shutdown: liveInstances=" << reactionCntAfterShutdown
+              << ", globalPrimitiveConsts=" << (nullptr == globalPrimitiveConsts ? "null" : "SET")
+              << ", globalConfigConsts=" << (nullptr == globalConfigConsts ? "null" : "SET") << std::endl;
+    std::cout << (noResidue ? "Passed LeakDetection: JPH_Shutdown releases the reaction table and the config tables (liveInstances=" : "FAILED LeakDetection: JPH_Shutdown leaves DLL globals alive (liveInstances=")
+              << reactionCntAfterShutdown << ")\n" << std::endl;
+    JPH_ASSERT(noResidue);
+    return noResidue;
+}
+
+bool runTestCase57(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTest1Data(initializerMapData, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cout << "  FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    const int slotId = reusedBattle->frameLogBuffer.EdFrameId; // "DryPut()" will assign this id
+    RenderFrame* borrowedRdf = reusedBattle->rdfBuffer.GetLast();
+    check(nullptr != borrowedRdf, "rdfBuffer holds an rdf to borrow");
+    const int borrowedRdfId = (nullptr == borrowedRdf ? 0 : borrowedRdf->id());
+
+    InputFrameDownsync delayedIfd;
+    delayedIfd.set_confirmed_list(0);
+    delayedIfd.set_udp_confirmed_list(0);
+    delayedIfd.set_input_count(1);
+    delayedIfd.add_input_list(0);
+
+    reusedBattle->WriteSingleStepFrameLog(slotId - 1, borrowedRdf, 0, 0, slotId - 1, &delayedIfd, false);
+    FrameLog* frameLog = reusedBattle->frameLogBuffer.GetByFrameId(slotId);
+    check(nullptr != frameLog, "frame log allocated for the slot");
+    check(nullptr != frameLog && frameLog->has_rdf() && &frameLog->rdf() == borrowedRdf, "frame log borrowed the rdf, not copied");
+
+    // The exact helper the production code calls on slot reuse and for every slot in "Clear()".
+    BaseBattle::ArenaFreeFrameLog(frameLog, &reusedBattle->pbTempAllocator);
+    check(!frameLog->has_rdf(), "ArenaFreeFrameLog detached the borrowed rdf");
+    check(borrowedRdfId == borrowedRdf->id(), "borrowed rdf survived the detach (no delete)");
+    check(borrowedRdf == reusedBattle->rdfBuffer.GetByFrameId(borrowedRdfId), "rdfBuffer still holds that rdf");
+
+    // The slot must be immediately reusable, i.e. the detach left it clean.
+    reusedBattle->WriteSingleStepFrameLog(slotId - 1, borrowedRdf, 0, 0, slotId - 1, &delayedIfd, false);
+    check(frameLog->has_rdf() && &frameLog->rdf() == borrowedRdf, "slot reusable after the detach");
+
+    std::cout << (ok ? "Passed TestCase57: frame-log borrow/release keeps the rdf alive" : "FAILED TestCase57: frame-log borrow/release contract violated") << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return ok;
+}
+
+static void probeOmitSoftPushbackPassThrough(std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* arena, bool armDodgeCounters, int* outCrossRdfId, float* outMinGap) {
+    *outCrossRdfId = -1;
+    *outMinGap = 1.0e9f;
+
+    FrontendBattle* battle = static_cast<FrontendBattle*>(FRONTEND_CreateBattle(512, true));
+    WsReq* req = google::protobuf::Arena::Create<WsReq>(arena);
+    RenderFrame* startRdf = mockBlackShooterTestStartRdf(arena);
+    startRdf->mutable_npcs(0)->set_goal_as_npc(NpcGoal::NIdle);
+    startRdf->mutable_npcs(0)->mutable_chd()->set_x(400);
+    startRdf->mutable_npcs(0)->mutable_chd()->set_y(100);
+    if (armDodgeCounters) {
+        // The same pair "grantDodgeFrames" arms; "frames_invincible" too, otherwise the NPC's shells add knockback noise.
+        startRdf->mutable_players(0)->mutable_chd()->set_frames_to_omit_soft_pushback(400);
+        startRdf->mutable_players(0)->mutable_chd()->set_frames_invincible(400);
+    }
+    TestHelper::AddHullsToWsReq(req, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    req->set_allocated_self_parsed_rdf(startRdf);
+    battle->ResetStartRdf(req, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int startingRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    int newChaserRdfId = 0;
+    for (int rdfId = startingRdfId; rdfId < startingRdfId + 120; rdfId++) {
+        uint64_t inSingleInput = (startingRdfId + 20 <= rdfId) ? 3u : 0u; // hold "right"
+        FRONTEND_UpsertSelfCmd(battle, inSingleInput, &newChaserRdfId);
+        FRONTEND_Step(battle);
+
+        auto rdf = battle->rdfBuffer.GetByFrameId(rdfId);
+        const CharacterDownsync& p1Chd = rdf->players(0).chd();
+        const CharacterDownsync& npcChd = rdf->npcs(0).chd();
+        float gap = npcChd.x() - p1Chd.x();
+        if (gap < *outMinGap && p1Chd.x() > 340.f) *outMinGap = gap;
+        if (0 > *outCrossRdfId && p1Chd.x() > npcChd.x() + 20.f) *outCrossRdfId = rdfId;
+
+        if (rdfId < startingRdfId + 20 || 0 == ((rdfId - startingRdfId) % 10)) {
+            std::cout << "  [PROBE_OSP arm=" << (armDodgeCounters ? 1 : 0) << "] rdf=" << rdfId
+                      << " p1x=" << p1Chd.x() << " p1y=" << p1Chd.y() << " cs=" << p1Chd.ch_state()
+                      << " fri=" << p1Chd.frames_invincible() << " fosp=" << p1Chd.frames_to_omit_soft_pushback()
+                      << " hp=" << p1Chd.hp()
+                      << " npcx=" << npcChd.x() << " npcCs=" << npcChd.ch_state()
+                      << " gap=" << gap << std::endl;
+        }
+    }
+
+    arena->Reset();
+    battle->Clear();
+    APP_DestroyBattle(battle);
+}
+
+bool runTestCase58(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    int crossPlain = -1, crossArmed = -1;
+    float gapPlain = 0.f, gapArmed = 0.f;
+
+    probeOmitSoftPushbackPassThrough(hulls, inSingleJoinIndex, theAllocator, false, &crossPlain, &gapPlain);
+    probeOmitSoftPushbackPassThrough(hulls, inSingleJoinIndex, theAllocator, true, &crossArmed, &gapArmed);
+
+    std::cout << "TestCase58/withoutCounters crossRdf=" << crossPlain << ", minGap=" << gapPlain
+              << "; withCounters crossRdf=" << crossArmed << ", minGap=" << gapArmed << std::endl;
+    // Without the counters the NPC's body stops the player short of its centre; with them the player walks through, i.e. a negative gap.
+    JPH_ASSERT(0 > crossPlain);
+    JPH_ASSERT(0.f < gapPlain && 40.f > gapPlain);
+    JPH_ASSERT(0 <= crossArmed);
+    JPH_ASSERT(0.f > gapArmed);
+
+    std::cout << "Passed TestCase58: omit-soft-pushback lets the slide pass through a stationary body (crossRdf=" << crossArmed << ", minGap=" << gapArmed << ")\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
 // Program entry point
+/*
+[GOLEM-ALLY-VISION] Occlusion by characters is TEAM-scoped: a same-team Golem standing next to a BlackSaber1 must not
+blind it (a teammate is physically inert, so it must not be optically opaque either), while an OTHER-TEAM character
+standing in between must still hide the target, and a real wall must still block acquisition as before. Also pins the
+other half of "allies are inert": a same-team contact is a sensor, so a Golem spawned exactly on top of the
+BlackSaber1 displaces neither of them.
+
+Geometry: the BlackSaber1 ("BS1") stands at x=+50 facing -x, its vision frustum is 32..48 wide and its eye is
+only "VisionOffsetX"=16 px in front of its centre, i.e. at x=+34, y=+10 above the feet. The player sits at x=+5,
+45 px ahead and inside that frustum. The Golem's parts reach the eye line only through its "CPK_TERRAIN_ONLY"
+legs (boxes 66x72 at JointOffsetX=+-47), which is exactly why the ally used to hide the player.
+*/
+typedef struct AllyGolemVisionRun {
+    bool sawLockedOn = false;
+    bool sawWalking = false;
+    float minBsX = 1.0e9f;
+    float maxAbsBsXOffsetFromSpawn = 0;
+    float maxAbsGolemXOffsetFromSpawn = 0;
+    bool teamRuleProbed = false;
+    bool probedAllyIsTeammate = false;
+    bool probedOppoIsTeammate = false;
+    bool probedPlayerIsTeammate = false;
+} AllyGolemVisionRun;
+
+RenderFrame* mockAllyGolemVisionStartRdf(google::protobuf::Arena* theAllocator, const float inPlayerX, const float inBsX, const float inGolemX, const NpcGoal inBsGoal, const bool inWithGolem, const float inBlockerX, const bool inWithBlocker) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    auto characterConfigs = globalConfigConsts->character_configs();
+
+    auto* player1 = startRdf->mutable_players(0);
+    auto* playerCh1 = player1->mutable_chd();
+    const auto playerSpecies = chSpecies.bountyhunter();
+    const auto playerCc = characterConfigs[playerSpecies];
+    playerCh1->set_x(inPlayerX);
+    playerCh1->set_y(100);
+    playerCh1->set_speed(playerCc.speed());
+    playerCh1->set_ch_state(CharacterState::Idle1);
+    playerCh1->set_frames_to_recover(0);
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_hp(playerCc.hp());
+    playerCh1->set_species_id(playerSpecies);
+    playerCh1->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_w(1);
+
+    uint32_t npcIdCounter = 1;
+    if (inWithGolem) {
+        // [REMINDER] "NIdle" keeps the Golem parked (its own footprint is a blind spot, so it never acquires the
+        // player 45 px away); the case is about the ally body, not about the Golem's movement AI.
+        auto* golemNpc = startRdf->mutable_npcs(0);
+        golemNpc->set_id(npcIdCounter++);
+        golemNpc->set_goal_as_npc(NpcGoal::NIdle);
+        const auto golemSpecies = chSpecies.golem();
+        const auto golemCc = characterConfigs[golemSpecies];
+        auto* golemChd = golemNpc->mutable_chd();
+        golemChd->set_x(inGolemX);
+        golemChd->set_y(100);
+        golemChd->set_speed(golemCc.speed());
+        golemChd->set_ch_state(CharacterState::Idle1);
+        golemChd->set_frames_to_recover(0);
+        golemChd->set_q_x(cTurnbackAroundYAxis.GetX());
+        golemChd->set_q_y(cTurnbackAroundYAxis.GetY());
+        golemChd->set_q_z(cTurnbackAroundYAxis.GetZ());
+        golemChd->set_q_w(cTurnbackAroundYAxis.GetW());
+        golemChd->set_aiming_q_x(cTurnbackAroundYAxis.GetX());
+        golemChd->set_aiming_q_y(cTurnbackAroundYAxis.GetY());
+        golemChd->set_aiming_q_z(cTurnbackAroundYAxis.GetZ());
+        golemChd->set_aiming_q_w(cTurnbackAroundYAxis.GetW());
+        golemChd->set_hp(golemCc.hp());
+        golemChd->set_species_id(golemSpecies);
+        golemChd->set_bullet_team_id(3); // same team as the BlackSaber1
+    }
+
+    const int bsIdx = (inWithGolem ? 1 : 0);
+    auto* bsNpc = startRdf->mutable_npcs(bsIdx);
+    bsNpc->set_id(npcIdCounter++);
+    bsNpc->set_goal_as_npc(inBsGoal);
+    const auto bsSpecies = chSpecies.blacksaber1();
+    const auto bsCc = characterConfigs[bsSpecies];
+    auto* bsChd = bsNpc->mutable_chd();
+    bsChd->set_x(inBsX);
+    bsChd->set_y(100);
+    bsChd->set_speed(bsCc.speed());
+    bsChd->set_ch_state(CharacterState::Idle1);
+    bsChd->set_frames_to_recover(0);
+    // Facing -x, i.e. toward the player, so the vision frustum covers it.
+    bsChd->set_q_x(cTurnbackAroundYAxis.GetX());
+    bsChd->set_q_y(cTurnbackAroundYAxis.GetY());
+    bsChd->set_q_z(cTurnbackAroundYAxis.GetZ());
+    bsChd->set_q_w(cTurnbackAroundYAxis.GetW());
+    bsChd->set_aiming_q_x(cTurnbackAroundYAxis.GetX());
+    bsChd->set_aiming_q_y(cTurnbackAroundYAxis.GetY());
+    bsChd->set_aiming_q_z(cTurnbackAroundYAxis.GetZ());
+    bsChd->set_aiming_q_w(cTurnbackAroundYAxis.GetW());
+    bsChd->set_hp(bsCc.hp());
+    bsChd->set_species_id(bsSpecies);
+    bsChd->set_bullet_team_id(3);
+
+    if (inWithBlocker) {
+        // [REMINDER] A humanoid of the PLAYER's team, i.e. an OTHER-TEAM character for the BlackSaber1: it must still
+        // hide the player standing behind it. A 16x32 humanoid at x=+22 spans x 14..30, so the BlackSaber1's eye at
+        // x=+34 starts outside it while the ray towards the player (whose near face is at x=+13) crosses it.
+        const int blockerIdx = (inWithGolem ? 2 : 1);
+        auto* blockerNpc = startRdf->mutable_npcs(blockerIdx);
+        blockerNpc->set_id(npcIdCounter++);
+        blockerNpc->set_goal_as_npc(NpcGoal::NIdle);
+        const auto blockerSpecies = chSpecies.policeman1();
+        const auto blockerCc = characterConfigs[blockerSpecies];
+        auto* blockerChd = blockerNpc->mutable_chd();
+        blockerChd->set_x(inBlockerX);
+        blockerChd->set_y(100);
+        blockerChd->set_speed(blockerCc.speed());
+        blockerChd->set_ch_state(CharacterState::Idle1);
+        blockerChd->set_frames_to_recover(0);
+        blockerChd->set_q_w(1);
+        blockerChd->set_aiming_q_w(1);
+        blockerChd->set_hp(blockerCc.hp());
+        blockerChd->set_species_id(blockerSpecies);
+        blockerChd->set_bullet_team_id(1); // the player's team, i.e. hostile to the BlackSaber1
+    }
+
+    startRdf->set_npc_id_counter(npcIdCounter);
+    startRdf->set_npc_count(npcIdCounter - 1);
+    startRdf->set_bullet_id_counter(1);
+    startRdf->set_pickable_id_counter(1);
+    return startRdf;
+}
+
+AllyGolemVisionRun runAllyGolemVisionScenario(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const float inPlayerX, const float inBsX, const float inGolemX, const NpcGoal inBsGoal, const bool inWithGolem, const float inBlockerX, const bool inWithBlocker, const int inLoopRdfCnt, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockAllyGolemVisionStartRdf(theAllocator, inPlayerX, inBsX, inGolemX, inBsGoal, inWithGolem, inBlockerX, inWithBlocker);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    const auto bsSpecies = chSpecies.blacksaber1();
+    const auto golemSpecies = chSpecies.golem();
+    const auto blockerSpecies = chSpecies.policeman1();
+
+    AllyGolemVisionRun result;
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + inLoopRdfCnt;
+    int newChaserRdfId = 0;
+    while (outerTimerRdfId < loopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+
+        auto steppedRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId + 1);
+        JPH_ASSERT(nullptr != steppedRdf);
+
+        const NpcCharacterDownsync* bsNpc = nullptr;
+        const CharacterDownsync* golemChd = nullptr;
+        const CharacterDownsync* blockerChd = nullptr;
+        for (int i = 0; i < steppedRdf->npc_count(); i++) {
+            auto& npc = steppedRdf->npcs(i);
+            if (bsSpecies == npc.chd().species_id()) {
+                bsNpc = &npc;
+            } else if (golemSpecies == npc.chd().species_id()) {
+                golemChd = &(npc.chd());
+            } else if (blockerSpecies == npc.chd().species_id()) {
+                blockerChd = &(npc.chd());
+            }
+        }
+        JPH_ASSERT(nullptr != bsNpc);
+        auto& bsChd = bsNpc->chd();
+
+        /*
+        [REMINDER] Probe the occlusion TEAM rule on the live downsyncs. The other-team half cannot be asserted
+        behaviourally: an other-team blocker is necessarily NEARER than the target it hides, and target selection keeps
+        the nearest opponent ("bestVisionAlignmentForOppo"), so the blocker wins the lock slot whether or not it occludes.
+        */
+        if (!result.teamRuleProbed) {
+            const CharacterDownsync* playerChd = &(steppedRdf->players(0).chd());
+            result.probedAllyIsTeammate = VisionRayCastBodyFilter::isSameTeamChdPair(&bsChd, golemChd);
+            result.probedOppoIsTeammate = VisionRayCastBodyFilter::isSameTeamChdPair(&bsChd, blockerChd);
+            result.probedPlayerIsTeammate = VisionRayCastBodyFilter::isSameTeamChdPair(&bsChd, playerChd);
+            result.teamRuleProbed = true;
+        }
+
+        if (0 != bsChd.locking_on_ud()) result.sawLockedOn = true;
+        if (CharacterState::Walking == bsChd.ch_state()) result.sawWalking = true;
+        if (bsChd.x() < result.minBsX) result.minBsX = bsChd.x();
+        const float absBsOffset = std::abs(bsChd.x() - inBsX);
+        if (result.maxAbsBsXOffsetFromSpawn < absBsOffset) result.maxAbsBsXOffsetFromSpawn = absBsOffset;
+        if (nullptr != golemChd) {
+            const float absGolemOffset = std::abs(golemChd->x() - inGolemX);
+            if (result.maxAbsGolemXOffsetFromSpawn < absGolemOffset) result.maxAbsGolemXOffsetFromSpawn = absGolemOffset;
+        }
+        outerTimerRdfId++;
+    }
+
+    reusedBattle->Clear();
+    return result;
+}
+
+static void requireAllyGolemVision(const bool cond, const char* msg) {
+    if (cond) return;
+    std::cerr << "Failed TestCase59: " << msg << std::endl;
+    exit(1);
+}
+
+bool runTestCase59(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    std::vector<float> flatFloor = { -400, 0, -400, 100, 400, 100, 400, 0 };
+    std::vector<std::vector<float>> flatHulls = { flatFloor };
+
+    // [PHASE-1] The reported bug: same-team Golem right behind/beside the BlackSaber1. The player must still be acquired.
+    AllyGolemVisionRun nearGolem = runAllyGolemVisionScenario(reusedBattle, flatHulls, +5.0f, +50.0f, +70.0f, NpcGoal::NHuntThenIdle, true, 0.0f, false, 240, inSingleJoinIndex, theAllocator);
+    requireAllyGolemVision(nearGolem.sawLockedOn, "BlackSaber1 never acquired the player through a same-team Golem at +70");
+    requireAllyGolemVision(nearGolem.sawWalking, "BlackSaber1 never walked towards the player through a same-team Golem at +70");
+    requireAllyGolemVision(nearGolem.minBsX < 40.0f, "BlackSaber1 did not close the distance to the player through a same-team Golem at +70");
+
+    // A Golem whose legs overlap the BlackSaber1 itself must be just as harmless.
+    AllyGolemVisionRun overlappingGolem = runAllyGolemVisionScenario(reusedBattle, flatHulls, +5.0f, +50.0f, +50.0f, NpcGoal::NHuntThenIdle, true, 0.0f, false, 240, inSingleJoinIndex, theAllocator);
+    requireAllyGolemVision(overlappingGolem.sawLockedOn, "BlackSaber1 never acquired the player through a same-team Golem spawned on top of it");
+    requireAllyGolemVision(overlappingGolem.minBsX < 40.0f, "BlackSaber1 could not walk out of a same-team Golem spawned on top of it");
+
+    // [PHASE-2] Same-team contacts stay sensors: no displacement in either direction. Both characters are parked
+    // (idle goal) and the player is behind them, i.e. outside both vision frustums, so only contact response could
+    // move them.
+    AllyGolemVisionRun noPush = runAllyGolemVisionScenario(reusedBattle, flatHulls, +300.0f, +50.0f, +50.0f, NpcGoal::NIdle, true, 0.0f, false, 180, inSingleJoinIndex, theAllocator);
+    requireAllyGolemVision(!noPush.sawLockedOn, "an out-of-vision player was acquired in the no-push case");
+    requireAllyGolemVision(noPush.maxAbsBsXOffsetFromSpawn < 0.5f, "a same-team Golem pushed the idle BlackSaber1");
+    requireAllyGolemVision(noPush.maxAbsGolemXOffsetFromSpawn < 0.5f, "the BlackSaber1 pushed the idle same-team Golem");
+
+    // [PHASE-3] No regression on real occlusion: a wall between them must still hide the player.
+    std::vector<float> wallBetween = { +16, 100, +16, 200, +30, 200, +30, 100 };
+    std::vector<std::vector<float>> walledHulls = { flatFloor, wallBetween };
+    AllyGolemVisionRun wallOccluded = runAllyGolemVisionScenario(reusedBattle, walledHulls, +5.0f, +50.0f, 0.0f, NpcGoal::NHuntThenIdle, false, 0.0f, false, 240, inSingleJoinIndex, theAllocator);
+    requireAllyGolemVision(!wallOccluded.sawLockedOn, "BlackSaber1 acquired the player through a wall");
+    requireAllyGolemVision(!wallOccluded.sawWalking, "BlackSaber1 walked at the player through a wall");
+    requireAllyGolemVision(wallOccluded.maxAbsBsXOffsetFromSpawn < 0.5f, "BlackSaber1 moved despite the player being hidden by a wall");
+
+    // [PHASE-4] The other half of the rule, on live user data: an other-team character (the team-1 "Policeman1" at
+    // +22) and a player stay barriers, an ally Golem and any non-character body do not. This scene has all three
+    // characters, hence the probe runs here.
+    AllyGolemVisionRun teamRule = runAllyGolemVisionScenario(reusedBattle, flatHulls, +5.0f, +50.0f, +70.0f, NpcGoal::NHuntThenIdle, true, +22.0f, true, 24, inSingleJoinIndex, theAllocator);
+    requireAllyGolemVision(teamRule.teamRuleProbed, "the vision-occlusion team rule was never probed");
+    requireAllyGolemVision(teamRule.probedAllyIsTeammate, "a same-team Golem is not classified as a teammate");
+    requireAllyGolemVision(!teamRule.probedOppoIsTeammate, "an other-team character is misclassified as a teammate (it must stay a vision barrier)");
+    requireAllyGolemVision(!teamRule.probedPlayerIsTeammate, "the player is misclassified as a teammate (it must stay a vision barrier)");
+    // ... and the same scene must still behave: the BlackSaber1 fights the nearest other-team character instead of freezing.
+    requireAllyGolemVision(teamRule.sawLockedOn, "BlackSaber1 acquired nothing with both an ally Golem and an other-team character in front of it");
+
+    std::cout << "Passed TestCase59: occlusion by characters is team-scoped (nearGolem.minBsX=" << nearGolem.minBsX
+              << ", overlapGolem.minBsX=" << overlappingGolem.minBsX << ", wallOccluded.minBsX=" << wallOccluded.minBsX
+              << ", allyIsTeammate=" << (teamRule.probedAllyIsTeammate ? "yes" : "no")
+              << ", oppoIsTeammate=" << (teamRule.probedOppoIsTeammate ? "yes" : "no")
+              << ", playerIsTeammate=" << (teamRule.probedPlayerIsTeammate ? "yes" : "no") << ")\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
 int main(int argc, char** argv)
 {
 #ifndef NDEBUG
@@ -12015,6 +13580,11 @@ int main(int argc, char** argv)
     primitiveConstsFin.read(pbByteBuffer, pbBufferSizeLimit);
     size_t bytesRead = primitiveConstsFin.gcount(); // Get actual bytes read
     PrimitiveConsts_Init(pbByteBuffer, bytesRead);
+    std::cout << "==== TestCase0 runs HERE (before any battle); LeakDetection runs after JPH_Shutdown at the very end ====" << std::endl;
+    if (!runTestCase0(pbByteBuffer, (int)bytesRead)) {
+        std::cerr << "Aborting: TestCase0 reported a leak" << std::endl;
+        exit(1);
+    }
     primitiveConstsFin.close();
 
     std::ifstream configConstsFin(executableFolder.string() + "/ConfigConsts.pb", std::ios::in | std::ios::binary);
@@ -12488,12 +14058,28 @@ int main(int argc, char** argv)
     runTestCase45(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase46(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase47(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase48(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase49(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase50(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase51(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase52(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase53(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase54(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase55(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase56(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase57(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase58(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase59(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
 
     // clean up
     // [REMINDER] "startRdf" and "startRdf" will be automatically deallocated by the destructor of "wsReq"
     bool destroyRes = APP_DestroyBattle(battle);
     std::cout << "APP_DestroyBattle result=" << destroyRes << std::endl;
     JPH_Shutdown();
+    if (!runLeakDetection()) {
+        std::cerr << "Aborting: LeakDetection reported leftover DLL globals" << std::endl;
+        return 1;
+    }
 
 	return 0;
 }

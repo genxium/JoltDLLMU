@@ -208,9 +208,9 @@ namespace JoltCSharp {
                 .SetCooldownFrames(3)   // lifetime tail only, see the note above
                 .SetDamage(10)
                 .SetMeleeHitSelfStunFrames(PbPrimitivesOverride.BATTLE_DYNAMICS_FPS / 12) // the same feedback as "Atk3"
-                // "f83": bright slash arc 42..100 x 64..81, pivot == (55.5, 87). NOTE: the arc is much thinner than "Atk1/2/3"'s,
-                // so the strict "slash-red/box-area >= 75%" fit would collapse to its dense right tip (68..97 x 67..80). The box
-                // below covers the whole visible sweep instead, which is what the cleave should actually hit.
+                                                                                          // "f83": bright slash arc 42..100 x 64..81, pivot == (55.5, 87). NOTE: the arc is much thinner than "Atk1/2/3"'s,
+                                                                                          // so the strict "slash-red/box-area >= 75%" fit would collapse to its dense right tip (68..97 x 67..80). The box
+                                                                                          // below covers the whole visible sweep instead, which is what the cleave should actually hit.
                 .SetHitboxOffsets(15.5f, 15f)
                 .SetHitboxHalfSizes(29f, 9f)
                 .SetPushbacks(0.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
@@ -335,6 +335,9 @@ namespace JoltCSharp {
             BladeGirlGroundSlash3Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
                 PbPrimitivesOverride.BladeGirlSlidingId);
+
+            var BladeGirlSliding = underlying[PbPrimitivesOverride.BladeGirlSlidingId];
+            BladeGirlSliding.CancellableStFramesCompensation = 8;
 
             // "CrouchAtk1" -> currCrouching == true.
             BladeGirlCrouchSlash1Hit1.CancellableEdFrame = BladeGirlCrouchSlash1Hit1.StartupFrames + BladeGirlCrouchSlash1Hit1.ActiveFrames + BladeGirlCrouchSlash1Hit1.CooldownFrames + 1; // 5 + 12 + 4 + 1
@@ -488,6 +491,41 @@ namespace JoltCSharp {
             BasicRapidFireHit3.FireballEmitSfxName = "gen_00_compensated";
             BasicRapidFireHit4.FireballEmitSfxName = "gen_00_compensated";
 
+            var BlackShooter2Cannon = underlying[PbPrimitivesOverride.BlackShooter2CannonId];
+            var BlackShooter2CannonHit1 = BlackShooter2Cannon.Hits[0];
+            BlackShooter2CannonHit1.StartupFrames = 16;
+            BlackShooter2CannonHit1.ActiveFrames = 90;
+            BlackShooter2CannonHit1.CooldownFrames = 14;
+            BlackShooter2CannonHit1.Damage = 10;
+            BlackShooter2CannonHit1.HitStunFrames = 14;
+            BlackShooter2CannonHit1.BlockStunFrames = 10;
+            BlackShooter2CannonHit1.BlowUp = false;
+            BlackShooter2CannonHit1.HitInvincibleFrames = 0;
+            BlackShooter2CannonHit1.Hardness = 7;
+            BlackShooter2CannonHit1.GuardBreakerExtraHitCnt = 0;
+            BlackShooter2CannonHit1.Speed = 380f;
+            BlackShooter2CannonHit1.PushbackVelX = 110f;
+            BlackShooter2CannonHit1.PushbackVelY = 150f;
+            BlackShooter2CannonHit1.HitboxHalfSizeX = 4f;
+            BlackShooter2CannonHit1.HitboxHalfSizeY = 4f;
+            BlackShooter2CannonHit1.AnimName = "Missile1";
+            BlackShooter2CannonHit1.HitAnimRdfCnt = 12;
+            BlackShooter2CannonHit1.VanishingAnimRdfCnt = 30;
+
+            BlackShooter2CannonHit1.HopperMissile = true;
+            BlackShooter2CannonHit1.MissileAngularSpeed = 2.5f;
+            BlackShooter2CannonHit1.MissileSearchIntervalPow2Minus1 = (1u << 5) - 1;
+            BlackShooter2CannonHit1.MissileVisionOffsetX = 16f;
+            BlackShooter2CannonHit1.MissileVisionOffsetY = 0f;
+            BlackShooter2CannonHit1.MissileVisionHalfHeight = 300f;
+            BlackShooter2CannonHit1.MissileVisionTopRadius = 180f;
+            BlackShooter2CannonHit1.MissileVisionBottomRadius = 220f;
+            BlackShooter2CannonHit1.RenderRotationAlongVelocity = true;
+            BlackShooter2Cannon.RecoveryFrames = BlackShooter2CannonHit1.StartupFrames + BlackShooter2CannonHit1.CooldownFrames;
+            BlackShooter2Cannon.RecoveryFramesOnBlock = BlackShooter2Cannon.RecoveryFrames;
+            BlackShooter2Cannon.RecoveryFramesOnHit = BlackShooter2Cannon.RecoveryFrames;
+            BlackShooter2Cannon.Atk1MagazineDelta = 0;
+
             var RedRidinghoodGroundPistol1 = underlying[PbPrimitivesOverride.RedRidinghoodGroundPistol1Id];
             var RedRidinghoodGroundPistol1Hit1 = RedRidinghoodGroundPistol1.Hits[0];
             RedRidinghoodGroundPistol1Hit1.StartupFrames = 12; // "Atk1" fires at the 6th frame (idx 5) out of 12.
@@ -611,6 +649,9 @@ namespace JoltCSharp {
             HunterPistolCrouch.RecoveryFramesOnBlock = HunterPistolCrouch.RecoveryFrames;
             HunterPistolCrouch.RecoveryFramesOnHit = HunterPistolCrouch.RecoveryFrames;
 
+            // [BlackShooter2] The aiming ray is cast from the bullet's own muzzle offset, so this also sets where the line
+            // starts on his sprite (canvas pixels: his arm hangs around y=18..24 with the feet at y=33).
+            underlying[9001u].Hits[0].SetHitboxOffsets(16f, 18f);
             rectifyByPPU();
 
             _initialized = true;
@@ -642,6 +683,23 @@ namespace JoltCSharp {
                     }
                     if (PbPrimitivesOverride.Instance.getUnderlying().NoLockVel != b.PushbackVelY) {
                         b.PushbackVelY /= DEFAULT_PIXELS_PER_UNIT;
+                    }
+
+                    // "BulletConfig.missile_vision_*" are lengths too (see "PbSkills.HopperMissileDemo"); "MissileAngularSpeed" is rad/s, hence NOT rectified here.
+                    if (b.HasMissileVisionOffsetX) {
+                        b.MissileVisionOffsetX = b.MissileVisionOffsetX / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasMissileVisionOffsetY) {
+                        b.MissileVisionOffsetY = b.MissileVisionOffsetY / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasMissileVisionHalfHeight) {
+                        b.MissileVisionHalfHeight = b.MissileVisionHalfHeight / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasMissileVisionTopRadius) {
+                        b.MissileVisionTopRadius = b.MissileVisionTopRadius / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasMissileVisionBottomRadius) {
+                        b.MissileVisionBottomRadius = b.MissileVisionBottomRadius / DEFAULT_PIXELS_PER_UNIT;
                     }
 
                     /*

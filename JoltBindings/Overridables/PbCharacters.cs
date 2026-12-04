@@ -46,8 +46,6 @@ namespace JoltCSharp {
                 JumpStartupFrames = 3,
                 AccMagX = 0.13f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
                 AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
-                DashingEnabled = true,
-                SlidingEnabled = true,
                 OnWallEnabled = true,
                 CrouchingEnabled = true,
                 CrouchingAtkEnabled = true, // It's actually weird to have "false == CrouchingAtkEnabled && true == CrouchingEnabled", but flexibility provided anyway
@@ -67,14 +65,11 @@ namespace JoltCSharp {
                 DyingCapsuleRadius = (8.0f),
                 DyingCapsuleHalfHeight = (8.0f),
                 Hardness = 5,
-                HasDimmedAnim = true,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 DefaultAirDashQuota = 1,
                 DefaultAirJumpQuota = 1,
-                GroundDodgeEnabledByRdfCntFromBeginning = 12,
-                GroundDodgedFramesInvincible = 25,
-                GroundDodgedFramesToRecover = 30,
-                GroundDodgedSpeed = (4.0f) * BATTLE_DYNAMICS_FPS,
+                DodgeEnabledByRdfCntFromBeginning = 12,
+                DodgedFramesInvincible = 12,
                 GaugeIncWhenExhausted = 80,
                 Ifc = IfaceCat.Flesh,
                 TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
@@ -95,8 +90,6 @@ namespace JoltCSharp {
                 JumpStartupFrames = 3,
                 AccMagX = 0.13f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
                 AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
-                DashingEnabled = true,
-                SlidingEnabled = true,
                 OnWallEnabled = true,
                 CrouchingEnabled = true,
                 CrouchingAtkEnabled = true,
@@ -119,10 +112,8 @@ namespace JoltCSharp {
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 DefaultAirDashQuota = 1,
                 DefaultAirJumpQuota = 1,
-                GroundDodgeEnabledByRdfCntFromBeginning = 12,
-                GroundDodgedFramesInvincible = 25,
-                GroundDodgedFramesToRecover = 30,
-                GroundDodgedSpeed = (4.0f) * BATTLE_DYNAMICS_FPS,
+                DodgeEnabledByRdfCntFromBeginning = 12,
+                DodgedFramesInvincible = 12,
                 Atk1UsesMagazine = true,
                 Atk1Magazine = new InventorySlotConfig {
                     StockType = InventorySlotStockType.TimedMagazineIv,
@@ -178,7 +169,6 @@ namespace JoltCSharp {
                 DyingCapsuleRadius = (6.0f),
                 DyingCapsuleHalfHeight = (4.0f),
                 Hardness = 6,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 50,
                 Ifc = IfaceCat.Metal,
@@ -207,7 +197,6 @@ namespace JoltCSharp {
                 DyingCapsuleRadius = (6.0f),
                 DyingCapsuleHalfHeight = (4.0f),
                 Hardness = 6,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 50,
                 Ifc = IfaceCat.Metal,
@@ -245,7 +234,6 @@ namespace JoltCSharp {
                 DyingCapsuleRadius = (6.0f),
                 DyingCapsuleHalfHeight = (4.0f),
                 Hardness = 6,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 50,
                 Ifc = IfaceCat.Metal,
@@ -285,7 +273,6 @@ namespace JoltCSharp {
                 DyingCapsuleRadius = (6.0f),
                 DyingCapsuleHalfHeight = (4.0f),
                 Hardness = 6,
-                HasDimmedAnim = false,
                 ColliderDensity = 10.0f,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 50,
@@ -327,7 +314,6 @@ namespace JoltCSharp {
                 DyingCapsuleHalfHeight = (4.0f),
                 Hardness = 6,
                 ColliderDensity = 15.0f,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 50,
                 Ifc = IfaceCat.Metal,
@@ -370,7 +356,6 @@ namespace JoltCSharp {
                 DyingCapsuleHalfHeight = (4.0f),
                 Hardness = 6,
                 ColliderDensity = 15.0f,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 50,
                 Ifc = IfaceCat.Metal,
@@ -404,7 +389,6 @@ namespace JoltCSharp {
                 DyingCapsuleHalfHeight = (32.0f),
                 Hardness = 1000,
                 ColliderDensity = 128.0f,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 128,
                 Ifc = IfaceCat.Metal,
@@ -444,7 +428,6 @@ namespace JoltCSharp {
                 DyingCapsuleRadius = (6.0f),
                 DyingCapsuleHalfHeight = (4.0f),
                 Hardness = 4,
-                HasDimmedAnim = false,
                 ColliderDensity = 10.0f,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 50,
@@ -496,7 +479,6 @@ namespace JoltCSharp {
                 DyingCapsuleHalfHeight = (3.0f),
                 Hardness = 1, // Basically a touch to die species
                 ColliderDensity = 12.0f,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 MaxAscendingVelY = -DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 AntiGravityWhenIdle = true,
@@ -555,7 +537,6 @@ namespace JoltCSharp {
                 DyingCapsuleHalfHeight = (3.0f),
                 Hardness = 1, // Basically a touch to die species
                 ColliderDensity = 12.0f,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 MaxAscendingVelY = -DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 AntiGravityWhenIdle = true,
@@ -729,7 +710,6 @@ namespace JoltCSharp {
                 DyingCapsuleRadius = (6.0f),
                 DyingCapsuleHalfHeight = (4.0f),
                 Hardness = 6,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 80,
                 Ifc = IfaceCat.Metal,
@@ -770,7 +750,6 @@ namespace JoltCSharp {
                 DyingCapsuleRadius = (6.0f),
                 DyingCapsuleHalfHeight = (4.0f),
                 Hardness = 6,
-                HasDimmedAnim = false,
                 ColliderDensity = 10.0f,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 90,
@@ -806,7 +785,6 @@ namespace JoltCSharp {
                 DyingCapsuleHalfHeight = (3.0f),
                 Hardness = 1, // Basically a touch to die species
                 ColliderDensity = 12.0f,
-                HasDimmedAnim = false,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 MaxAscendingVelY = -DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 Ifc = IfaceCat.Flesh,
@@ -914,6 +892,109 @@ namespace JoltCSharp {
                 InplacePromptYOffset = (22.0f),
             };
 
+            /*
+            [GOLEM] The first multipart character. One "JPH::Character" whose shape is a "MutableCompoundShape":
+            sub-shape 0 is the movement capsule (the "Body" hurtbox, 80% damage yield) and sub-shapes 1..5 are the
+            head, two shield arms and two terrain-only legs. "PartIdx" MUST equal the sub-shape index.
+
+            Numbers are calibrated from "frontend6/Assets/Resources_moved/JoltChPrefabs/Golem.aseprite" at
+            1.4 px per world unit (i.e. 240 world units tall == 4x Wolverine1, which is the smallest scale at which
+            the measured crotch (29 units wide x 71 tall) still lets a 24x60 player capsule walk through).
+            The sprite is currently ONE baked layer, so the parts are static for now -- "PoseClips" stay empty.
+            */
+            CharacterConfig GOLEM = new CharacterConfig {
+                SpeciesId = SPECIES_GOLEM,
+                SpeciesName = "Golem",
+                Hp = 900,
+                Mp = 100,
+                MpRegenPerInterval = 0,
+                MpRegenInterval = 60,
+                LayDownFramesToRecover = 24,
+                GetUpInvincibleFrames = 34,
+                GetUpFramesToRecover = 30,
+                Speed = 1.2f * BATTLE_DYNAMICS_FPS,
+                AccMagX = 0.08f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
+                AngYSpeed = 0.35f * StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
+                JumpAccMagY = 0.0f,
+                JumpStartupFrames = 2,
+                OnWallEnabled = false,
+                CrouchingEnabled = false,
+                CrouchingAtkEnabled = false,
+
+                // [Movement AI] Vision-only for now: the reaction is "GolemNpcReaction" (registered in
+                // "globalNpcReactionMap", see "joltc_api.cpp"), and there is intentionally NO "InitSkillTransit"
+                // entry until the Golem gets an attack skill.
+                //
+                // [GOLEM] The frustum's rear edge sits ~122 px IN FRONT of the centre, keeping its own footprint blind;
+                // see "PbCharactersOverride.cs", which must stay in sync (the CppTests' pb is built from this block).
+                VisionOffsetX = (240.0f),
+                VisionOffsetY = (40.0f),
+                VisionHalfHeight = (110.0f),
+                VisionTopRadius = (160.0f),
+                VisionBottomRadius = (200.0f),
+                HasVisionReaction = true,
+                VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
+                VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
+
+                // Total 2 * (40 + 30) = 140 units; lifted by "CoreCapsuleOffsetY" so "chd.y" stays the feet.
+                CapsuleRadius = (40.0f),
+                CapsuleHalfHeight = (30.0f),
+                ShrinkedCapsuleRadius = (40.0f),
+                ShrinkedCapsuleHalfHeight = (30.0f),
+                LayDownCapsuleRadius = (40.0f),
+                LayDownCapsuleHalfHeight = (30.0f),
+                DyingCapsuleRadius = (40.0f),
+                DyingCapsuleHalfHeight = (30.0f),
+                DimmedCapsuleRadius = (40.0f),
+                DimmedCapsuleHalfHeight = (30.0f),
+                CoreCapsuleOffsetY = (148.0f),
+
+                Hardness = 12,
+                Ifc = IfaceCat.Rock,
+                MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                GaugeIncWhenExhausted = 80,
+                PseudoKinematicFactor = 1.0f,
+                DefaultAirJumpQuota = 0,
+                DefaultAirDashQuota = 0,
+                InplacePromptYOffset = (80.0f),
+
+                Parts = {
+                    // idx 0: the movement capsule == the "Body" hurtbox
+                    new CharacterPartConfig {
+                        PartIdx = 0, Kind = CharacterPartKind.CpkHurtbox, IsCoreCapsule = true,
+                        DamageYieldPct = 80, BaseQW = 1.0f,
+                    },
+                    // idx 1: head, full damage
+                    new CharacterPartConfig {
+                        PartIdx = 1, Kind = CharacterPartKind.CpkHurtbox,
+                        BoxHalfSizeX = (18.0f), BoxHalfSizeY = (14.0f),
+                        JointOffsetY = (220.0f),
+                        DamageYieldPct = 100, BaseQW = 1.0f,
+                    },
+                    // idx 2: front fist arm (only the front arm is configured; the back shield arm was removed)
+                    new CharacterPartConfig {
+                        PartIdx = 2, Kind = CharacterPartKind.CpkShield,
+                        BoxHalfSizeX = (14.0f), BoxHalfSizeY = (24.0f),
+                        JointOffsetX = (82.0f), JointOffsetY = (125.0f),
+                        DamageYieldPct = 0, BaseQW = 1.0f,
+                        ServesAsGroundOrWall = GroundWallServing.Never,
+                    },
+                    // idx 3/4: legs, terrain-only, inner faces leave a 28-unit tunnel
+                    new CharacterPartConfig {
+                        PartIdx = 3, Kind = CharacterPartKind.CpkTerrainOnly,
+                        BoxHalfSizeX = (33.0f), BoxHalfSizeY = (36.0f),
+                        JointOffsetX = (-47.0f), JointOffsetY = (36.0f),
+                        DamageYieldPct = 0, GaitMaxXOffset = (8.0f), BaseQW = 1.0f,
+                    },
+                    new CharacterPartConfig {
+                        PartIdx = 4, Kind = CharacterPartKind.CpkTerrainOnly,
+                        BoxHalfSizeX = (33.0f), BoxHalfSizeY = (36.0f),
+                        JointOffsetX = (47.0f), JointOffsetY = (36.0f),
+                        DamageYieldPct = 0, GaitMaxXOffset = (8.0f), BaseQW = 1.0f,
+                    },
+                },
+            };
+
             CharacterConfig RED_RIDINGHOOD = new CharacterConfig {
                 SpeciesId = SPECIES_RED_RIDINGHOOD,
                 SpeciesName = "RedRidinghood",
@@ -926,8 +1007,6 @@ namespace JoltCSharp {
                 JumpStartupFrames = 3,
                 AccMagX = 0.13f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
                 AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
-                DashingEnabled = false,
-                SlidingEnabled = false,
                 OnWallEnabled = false,
                 CrouchingEnabled = false,
                 CrouchingAtkEnabled = false,
@@ -1076,9 +1155,10 @@ namespace JoltCSharp {
             underlying.Add(BLACKSHOOTER1.SpeciesId, BLACKSHOOTER1);
 
             // BLACKSHOOTER2
-            BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), BlackShooter2CannonId);
-            BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), BlackShooter2CannonId);
-            BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter2CannonId);
+            BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), BlackShooter2PistolId);
+            BLACKSHOOTER2.AimingRayAtTarget = true;
+            BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), BlackShooter2PistolId);
+            BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter2PistolId);
             underlying.Add(BLACKSHOOTER2.SpeciesId, BLACKSHOOTER2);
 
             // BLACKTHROWER1
@@ -1139,6 +1219,7 @@ namespace JoltCSharp {
             // RED_RIDINGHOOD
             RED_RIDINGHOOD.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), RedRidinghoodGroundPistol1Id);
             underlying.Add(RED_RIDINGHOOD.SpeciesId, RED_RIDINGHOOD);
+            underlying.Add(GOLEM.SpeciesId, GOLEM);
 
             // POLICE characters
             underlying.Add(PARIS_POLICE_CHIEF.SpeciesId, PARIS_POLICE_CHIEF);
@@ -1149,6 +1230,16 @@ namespace JoltCSharp {
             // BLACKSABER1_TEST
             underlying.Add(BLACKSABER1_TEST_NO_VISION.SpeciesId, BLACKSABER1_TEST_NO_VISION);
             underlying.Add(BLACKSABER1_TEST_WITH_VISION.SpeciesId, BLACKSABER1_TEST_WITH_VISION);
+
+            CharacterConfig[] playableChConfigs = { BLADEGIRL, BOUNTY_HUNTER, RED_RIDINGHOOD };
+            foreach (CharacterConfig playableChConfig in playableChConfigs) {
+                if (0 < playableChConfig.InitInventorySlots.Count) continue;
+                playableChConfig.InitInventorySlots.Add(new InventorySlotConfig {
+                    StockType = InventorySlotStockType.QuotaIv,
+                    Quota = 0,
+                    BadgeName = "Bomb",
+                });
+            }
 
             return true;
         }

@@ -72,6 +72,11 @@ public class AbstractHpBarInUIHeading : AbstractHpBar {
             overflowHpNegInterpolator.rectTransform.sizeDelta = newSizeHolder;
         } else {
             int overwhelmedHpSectionIdx = (hp / HP_PER_SECTION);
+            // [WARNING] Same clamp as "JoltInplaceHpBarAnimController": "hpColors" has a fixed small length and a
+            // 900-HP character would index past it.
+            if (overwhelmedHpSectionIdx >= hpColors.Length) {
+                overwhelmedHpSectionIdx = hpColors.Length - 1;
+            }
             var overwhelmedColor = hpColors[overwhelmedHpSectionIdx];
 
             int baseHpSectionIdx = overwhelmedHpSectionIdx - 1;

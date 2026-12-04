@@ -478,6 +478,107 @@ bool runTestCase6(BackendBattle* reusedBattle, WsReq* initializerMapData) {
     return true;
 }
 
+/*
+[F2] "DownsyncSnapshot" never copies: "produceDownsyncSnapshot" borrows the "RenderFrame" and "InputFrameDownsync"
+instances out of "rdfBuffer"/"ifdBuffer" via "unsafe_arena_set_allocated_ref_rdf"/"UnsafeArenaAddAllocated", and
+"releaseDownsyncSnapshotArenaOwnership" must hand them back WITHOUT deleting. A delete on release would be a double
+free against the ring buffers' arena; a missed release would leave the reused holder owning foreign memory.
+*/
+bool runTestCase7(BackendBattle* reusedBattle, WsReq* initializerMapData) {
+    reusedBattle->ResetStartRdf(initializerMapData);
+    int maxPlayerInputFrontId = 0, minPlayerInputFrontId = 0;
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cout << "  FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // One player's batch fills "ifdBuffer" without advancing "lcacIfdId", leaving "dynamicsRdfId" on the start rdf.
+    auto req = google::protobuf::Arena::Create<WsReq>(&pbTestCaseDataAllocator);
+    req->set_join_index(1);
+    auto reqUpsync = req->mutable_upsync_snapshot();
+    reqUpsync->set_st_ifd_id(0);
+    for (int ifdId = 0; ifdId <= 30; ifdId++) {
+        reqUpsync->add_cmd_list(0);
+    }
+    long outBytesCnt = pbBufferSizeLimit;
+    memset(downsyncSnapshotByteBuffer, 0, sizeof(downsyncSnapshotByteBuffer));
+    reusedBattle->OnUpsyncSnapshotReceived(req->join_index(), req->upsync_snapshot(), false, true, downsyncSnapshotByteBuffer, &outBytesCnt, &forceConfirmedStEvictedCnt, &oldLcacIfdId, &newLcacIfdId, &oldDynamicsRdfId, &newDynamicsRdfId, &maxPlayerInputFrontId, &minPlayerInputFrontId);
+
+    const DownsyncSnapshot* holder = reusedBattle->getDownsyncSnapshotHolderForTest();
+    check(nullptr != holder, "snapshot holder exists");
+    check(!holder->has_ref_rdf(), "public flow left no ref_rdf attached to the reused holder");
+    check(0 == holder->ifd_batch_size(), "public flow left an empty ifd_batch on the reused holder");
+
+    const int ifdSt = reusedBattle->ifdBuffer.StFrameId;
+    const int ifdEd = ifdSt + 1;
+    check(ifdEd <= reusedBattle->ifdBuffer.EdFrameId, "ifdBuffer has a row to borrow");
+    InputFrameDownsync* borrowedIfd = reusedBattle->ifdBuffer.GetByFrameId(ifdSt);
+    check(nullptr != borrowedIfd, "borrowed ifd exists");
+
+    const int dynRdfId = reusedBattle->dynamicsRdfId;
+    const RenderFrame* borrowedRdf = reusedBattle->rdfBuffer.GetByFrameId(dynRdfId);
+    check(nullptr != borrowedRdf, "rdfBuffer holds the dynamics rdf");
+
+    DownsyncSnapshot* snap = nullptr;
+    reusedBattle->produceDownsyncSnapshotForTest(0u, ifdSt, ifdEd, true, &snap);
+    check(holder == snap, "produce reuses the single snapshot holder");
+    check(snap->has_ref_rdf() && borrowedRdf == &snap->ref_rdf(), "rdf was borrowed, not copied");
+    check(1 == snap->ifd_batch_size() && borrowedIfd == &snap->ifd_batch(0), "ifd was borrowed, not copied");
+
+    // A sentinel written AFTER the produce: had "release" deleted the borrowed row, this value would be gone.
+    borrowedIfd->set_input_count(0x5A5A);
+    const int borrowedRdfId = borrowedRdf->id();
+    reusedBattle->releaseDownsyncSnapshotArenaOwnershipForTest(snap);
+    check(!snap->has_ref_rdf(), "release detached ref_rdf");
+    check(0 == snap->ifd_batch_size(), "release detached the borrowed ifd");
+    check(0x5A5A == borrowedIfd->input_count(), "borrowed ifd survived the release (no delete)");
+    check(borrowedIfd == reusedBattle->ifdBuffer.GetByFrameId(ifdSt), "ifdBuffer still holds that row");
+    check(borrowedRdfId == borrowedRdf->id(), "borrowed rdf survived the release (no delete)");
+    check(borrowedRdf == reusedBattle->rdfBuffer.GetByFrameId(dynRdfId), "rdfBuffer still holds that rdf");
+
+    // The same holder must be immediately reusable, i.e. the previous release left nothing behind.
+    DownsyncSnapshot* snap2 = nullptr;
+    reusedBattle->produceDownsyncSnapshotForTest(0u, ifdSt, ifdEd, true, &snap2);
+    check(holder == snap2 && snap2->has_ref_rdf(), "second produce reuses the holder and borrows again");
+    reusedBattle->releaseDownsyncSnapshotArenaOwnershipForTest(snap2);
+    check(!snap2->has_ref_rdf() && 0 == snap2->ifd_batch_size(), "second release detaches again");
+    check(0x5A5A == borrowedIfd->input_count(), "borrowed ifd survived the second release too");
+
+    // [F1] The snapshot must not allocate on the battle-lifetime arena, and "Clear()" must recycle the snapshot
+    // arena -- otherwise every match hosted by this room keeps its gap-filled "ifd_batch" messages forever.
+    const uint64_t semiPermBefore = reusedBattle->pbSemiPermAllocator.SpaceAllocated();
+    for (int round = 0; round < 8; round++) {
+        DownsyncSnapshot* roundSnap = nullptr;
+        reusedBattle->produceDownsyncSnapshotForTest(0u, ifdSt, ifdEd, true, &roundSnap);
+        reusedBattle->releaseDownsyncSnapshotArenaOwnershipForTest(roundSnap);
+    }
+    const uint64_t semiPermAfter = reusedBattle->pbSemiPermAllocator.SpaceAllocated();
+    std::cout << "[TestCase7] pbSemiPermAllocator.SpaceAllocated: " << semiPermBefore << " -> " << semiPermAfter << std::endl;
+    check(semiPermBefore == semiPermAfter, "snapshot rounds do not grow the battle-lifetime arena");
+
+    // Grow the snapshot arena through the holder, then prove "Clear()" gives the blocks back to the arena.
+    const uint64_t snapArenaBaseline = reusedBattle->getSnapshotArenaSpaceAllocatedForTest();
+    DownsyncSnapshot* growHolder = reusedBattle->mutableDownsyncSnapshotHolderForTest();
+    for (int i = 0; i < 128; i++) growHolder->add_ifd_batch();
+    const uint64_t snapArenaGrown = reusedBattle->getSnapshotArenaSpaceAllocatedForTest();
+    check(snapArenaGrown > snapArenaBaseline, "snapshot arena grows with the holder's ifd_batch");
+    reusedBattle->Clear();
+    const uint64_t snapArenaAfterClear = reusedBattle->getSnapshotArenaSpaceAllocatedForTest();
+    std::cout << "[TestCase7] snapshotArena.SpaceAllocated: baseline=" << snapArenaBaseline << ", grown=" << snapArenaGrown << ", afterClear=" << snapArenaAfterClear << std::endl;
+    check(snapArenaAfterClear <= 4096ull, "Clear() returns the snapshot arena to a small baseline");
+    check(snapArenaAfterClear < snapArenaGrown, "Clear() releases the blocks the holder had grown");
+
+    const DownsyncSnapshot* holderAfterClear = reusedBattle->getDownsyncSnapshotHolderForTest();
+    check(nullptr != holderAfterClear, "holder re-created on the snapshot arena by Clear()");
+    check(nullptr != holderAfterClear && !holderAfterClear->has_ref_rdf() && 0 == holderAfterClear->ifd_batch_size(), "re-created holder is empty");
+
+    std::cout << (ok ? "Passed TestCase7: snapshot borrow/release keeps ring-buffer objects alive, and the snapshot arena is battle-scoped" : "FAILED TestCase7: snapshot borrow/release contract violated") << std::endl;
+    return ok;
+}
+
 // Program entry point
 int main(int argc, char** argv)
 {
@@ -555,6 +656,7 @@ int main(int argc, char** argv)
     runTestCase4(battle, initializerMapData);
     runTestCase5(battle, initializerMapData);
     runTestCase6(battle, initializerMapData);
+    runTestCase7(battle, initializerMapData);
     
     initializerMapData->Clear();
     pbTestCaseDataAllocator.Reset();

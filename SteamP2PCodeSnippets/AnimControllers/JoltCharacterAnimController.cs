@@ -12,7 +12,17 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         SetCacheGroupId(PbPrimitivesOverride.Instance.getUnderlying().ChSpecies.None);
     }
 
+    private const int TARGET_LAYER = 0; // We have only 1 layer, i.e. the baseLayer, playing at any time
+
     private string MATERIAL_REF_FLASH_INTENSITY = "_FlashIntensity";
+    private const float DODGE_FLASH_INTENSITY = 1.0f;
+    // Fraction of the dodge window spent ramping up, and the same at the end; the middle stays at full intensity.
+    private const float DODGE_FLASH_RAMP = 0.2f;
+    // Extra silhouette size at full flash, as a multiplier offset (0.12 = 12% bigger). The flash alone competes against the HDR "_Color" (3.5),
+    // so a size pop is what makes the cue register even when the added white is relatively small.
+    private const float DODGE_POP_SCALE = 0.12f;
+    // Latched while the size pop is applied, so it is undone exactly once when the dodge ends.
+    private bool dodgePopApplied = false;
     private float DAMAGED_FLASH_INTENSITY = 0.4f;
     private static int DAMAGED_FLASH_SCALE_FRAMES = 2;
     private static int DEFAULT_FRAMES_TO_FLASH_DAMAGED = (PbPrimitivesOverride.Instance.getUnderlying().DefaultFramesToShowDamaged >> DAMAGED_FLASH_SCALE_FRAMES);
@@ -34,6 +44,72 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     // -1 means "not in the post-impact phase".
     private int impactAnchorRdf = -1;
 
+    // [AIM] Optional per-species arm child driven by "CharacterDownsync.aiming_q", see "syncAimingArm".
+    // The arm sprite's pivot is authored at the shoulder, so the AimingPivot sits at the shoulder in character
+    // local space and the arm child sits at local zero; rotating the pivot aims the arm around the shoulder.
+    private Transform aimingPivot = null;
+    private SpriteRenderer aimingArmSr = null;
+    private bool aimingArmTried = false;
+    // Only these species own a "JoltChPrefabs/<SpeciesName>Arm" Sprite addressable. Probing an unregistered
+    // address makes Addressables log an "InvalidKeyException" (from "AsyncOperationBase.Complete", not catchable).
+    private static readonly HashSet<string> SPECIES_WITH_AIMING_ARM = new HashSet<string> { "BlackShooter2" };
+    private const float AIM_SHOULDER_X = 0.0f, AIM_SHOULDER_Y = 0.46875f;
+
+    private void syncAimingArm(in CharacterConfig chConfig, in CharacterDownsync chd) {
+        if (!SPECIES_WITH_AIMING_ARM.Contains(chConfig.SpeciesName)) { aimingArmTried = true; return; }
+        if (!aimingArmTried) {
+            aimingArmTried = true;
+            Sprite armSprite = null;
+            try {
+                armSprite = UnityEngine.AddressableAssets.Addressables.LoadAssetAsync<Sprite>($"JoltChPrefabs/{chConfig.SpeciesName}Arm").WaitForCompletion();
+            } catch (System.Exception) {
+                // a species without a "<SpeciesName>Arm" addressable simply has no aiming arm
+            }
+            if (null != armSprite) {
+                var pivotGo = new GameObject("AimingPivot");
+                aimingPivot = pivotGo.transform;
+                aimingPivot.SetParent(transform, false);
+                aimingPivot.localPosition = new Vector3(AIM_SHOULDER_X, AIM_SHOULDER_Y, 0f);
+                var armGo = new GameObject("AimingArm");
+                armGo.transform.SetParent(aimingPivot, false);
+                armGo.transform.localPosition = Vector3.zero;
+                aimingArmSr = armGo.AddComponent<SpriteRenderer>();
+                aimingArmSr.sprite = armSprite;
+                aimingArmSr.color = Color.white;
+                if (null != spr) { aimingArmSr.sortingLayerName = "Character"; aimingArmSr.sortingOrder = spr.sortingOrder + 1; }
+            }
+        }
+        if (null == aimingPivot) return;
+        // [AIM] The pivot sits at the shoulder and only the arm ROTATES with the aim, which keeps it attached to the
+        // torso. The parent mirrors with scale.x = -1 when facing left, so under a flipped parent a local angle "a"
+        // renders as world direction (-cos a, sin a); the X negation below compensates. The ray's start is snapped to
+        // this arm's muzzle by the map controller (see "TryGetAimingMuzzleWorld").
+        Vector3 facingDir = facingQ * Vector3.right;
+        Quaternion aimingQ = new Quaternion(chd.AimingQX, chd.AimingQY, chd.AimingQZ, chd.AimingQW);
+        Vector3 worldAimDir = 0 != chd.LockingOnUd ? aimingQ * facingDir : facingDir;
+        bool facingLeft = 0 > facingDir.x;
+        float localAngle = Mathf.Atan2(worldAimDir.y, facingLeft ? -worldAimDir.x : worldAimDir.x) * Mathf.Rad2Deg;
+        aimingPivot.localRotation = Quaternion.Euler(0f, 0f, localAngle);
+        aimingPivot.localScale = Vector3.one;
+        if (null != aimingArmSr) aimingArmSr.flipX = false;
+    }
+
+    // Muzzle tip in the arm sprite's pivot-relative pixel space: (17, -1) px for the 29x19 "BlackShooter2Arm".
+    private const float AIM_MUZZLE_OFFSET_PX_X = 17f, AIM_MUZZLE_OFFSET_PX_Y = -1f;
+
+    /// <summary>
+    /// World position of the aiming arm's muzzle, used by the map controller to snap the engine-emitted aiming ray's
+    /// START point onto the arm (the engine rotates its bullet offset around the feet, not the shoulder, so the two
+    /// drift apart whenever the aim is angled). Returns false when this character has no aiming arm.
+    /// </summary>
+    public bool TryGetAimingMuzzleWorld(out Vector3 muzzle) {
+        muzzle = Vector3.zero;
+        if (null == aimingArmSr || null == aimingArmSr.sprite) return false;
+        float ppu = 0 < aimingArmSr.sprite.pixelsPerUnit ? aimingArmSr.sprite.pixelsPerUnit : 32f;
+        muzzle = aimingArmSr.transform.TransformPoint(new Vector3(AIM_MUZZLE_OFFSET_PX_X / ppu, AIM_MUZZLE_OFFSET_PX_Y / ppu, 0f));
+        return true;
+    }
+
     protected static HashSet<CharacterState> INTERRUPT_WAIVE_SET = new HashSet<CharacterState> {
         Idle1,
         Atk1Charging,
@@ -51,13 +127,13 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         return material;
     }
 
-
     protected override bool lazyInit() {
         if (null != lookUpTable && 0 < lookUpTable.Count) return true;
         animator = getMainAnimator();
-        if (null == animator) return false;
+        if (null == animator) { UnityEngine.Debug.LogError($"[DIAG] lazyInit: no Animator on '{name}'"); return false; }
         spr = GetComponent<SpriteRenderer>();
-        if (null == spr) return false;
+        if (null == spr) { UnityEngine.Debug.LogError($"[DIAG] lazyInit: no SpriteRenderer on '{name}'"); return false; }
+        if (null == animator.runtimeAnimatorController) { UnityEngine.Debug.LogError($"[DIAG] lazyInit: Animator has NO controller on '{name}'"); return false; }
         if (null != sprDefaultMaterial) {
             spr.material = sprDefaultMaterial; // [WARNING] This assignment creates a copy of the material for the current SpriteRenderer, thus independent from other SpriteRenderers when being updated.
         }
@@ -88,6 +164,14 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
             }
             lookUpTable[chState] = clip;
         }
+        if (0 == lookUpTable.Count) {
+            var names = "";
+            foreach (AnimationClip clip in animator.runtimeAnimatorController.animationClips) names += clip.name + ",";
+            UnityEngine.Debug.LogError($"[DIAG] lazyInit: no CharacterState clips on '{name}', clips=[{names}]");
+        }
+        if (!lookUpTable.ContainsKey(AdhocBomb) && lookUpTable.ContainsKey(Atk1)) {
+            lookUpTable[AdhocBomb] = lookUpTable[Atk1];
+        }
         return true;
     }
 
@@ -96,8 +180,8 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
 
         // As this function might be called after many frames of a rollback, it's possible that the playing animation was predicted, different from "prevRdfCharacter.CharacterState" but same as "newCharacterState". More granular checks are needed to determine whether we should interrupt the playing animation.
         facingQ.Set(rdfCharacter.QX, rdfCharacter.QY, rdfCharacter.QZ, rdfCharacter.QW);
+        syncAimingArm(chConfig, rdfCharacter);
         Vector3 chdFacing = facingQ * Vector3.right;
-        // Update directions
 
         if (0 > chdFacing.x) {
             scaleHolder.Set(-1.0f, 1.0f, this.gameObject.transform.localScale.z);
@@ -127,10 +211,34 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         } else {
             flashIntensity = DAMAGED_FLASH_INTENSITY * remainingFramesToFlash / midway;
         }
+        bool dodgeFlashActive = false;
+        if (0 < rdfCharacter.FramesToOmitSoftPushback && rdfCharacter.FramesToOmitSoftPushback == rdfCharacter.FramesInvincible && 0 < chConfig.DodgedFramesInvincible) {
+            float dodgeProgress = 1f - Mathf.Clamp01((float)rdfCharacter.FramesToOmitSoftPushback / chConfig.DodgedFramesInvincible);
+            float dodgeRampIn = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(dodgeProgress / DODGE_FLASH_RAMP));
+            float dodgeRampOut = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((dodgeProgress - (1f - DODGE_FLASH_RAMP)) / DODGE_FLASH_RAMP));
+            float dodgeFlashIntensity = DODGE_FLASH_INTENSITY * Mathf.Min(dodgeRampIn, dodgeRampOut);
+            if (dodgeFlashIntensity > flashIntensity) {
+                flashIntensity = dodgeFlashIntensity;
+                dodgeFlashActive = true;
+                // Size pop, applied AFTER the facing block above so it overrides that block's "+-1,1" scale while keeping its sign.
+                float popSign = (0 > chdFacing.x ? -1f : 1f);
+                float popMagnitude = 1f + DODGE_POP_SCALE * (dodgeFlashIntensity / DODGE_FLASH_INTENSITY);
+                scaleHolder.Set(popSign * popMagnitude, popMagnitude, this.gameObject.transform.localScale.z);
+                this.gameObject.transform.localScale = scaleHolder;
+                dodgePopApplied = true;
+            } else if (dodgePopApplied) {
+                /* [WARNING] The facing block above only rewrites the scale when "chdFacing.x" is non-zero, so the pop must be undone explicitly
+                or it would stick for a character whose facing lands exactly on 0. */
+                float resetSign = (0 > chdFacing.x ? -1f : 1f);
+                scaleHolder.Set(resetSign, 1f, this.gameObject.transform.localScale.z);
+                this.gameObject.transform.localScale = scaleHolder;
+                dodgePopApplied = false;
+            }
+        }
         material.SetFloat(MATERIAL_REF_FLASH_INTENSITY, flashIntensity);
         material.SetInt("_EleDamageFlash", 0);
         material.SetColor("_FlashColor", ELE_DAMAGED_COLOR[PbPrimitivesOverride.Instance.getUnderlying().Elets.None]);
-        if (0 < flashIntensity) {
+        if (0 < flashIntensity && !dodgeFlashActive) {
             if (PbPrimitivesOverride.Instance.getUnderlying().Elets.Fire == rdfCharacter.DamagedElementalAttrs) {
                 material.SetInt("_EleDamageFlash", 1);
                 material.SetColor("_FlashColor", ELE_DAMAGED_COLOR[PbPrimitivesOverride.Instance.getUnderlying().Elets.Fire]);
@@ -200,9 +308,8 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
             //Debug.Log($"@currRdfId={rdfId}, ud={GetUd()} playing framesInNewState={framesInNewState} and newCharacterState={newCharacterState}/effNewChState={effNewChState}, def1BrokenRdfCountdown={rdfCharacter.Def1BrokenRdfCountdown}");
         }
 
-        int targetLayer = 0; // We have only 1 layer, i.e. the baseLayer, playing at any time
         int targetClipIdx = 0; // We have only 1 frame anim playing at any time
-        var curClip = animator.GetCurrentAnimatorClipInfo(targetLayer)[targetClipIdx].clip;
+        var curClip = animator.GetCurrentAnimatorClipInfo(TARGET_LAYER)[targetClipIdx].clip;
         var playingAnimName = curClip.name;
         if ((Def1Broken == effNewChState || BlownUp1 == effNewChState || LayDown1 == effNewChState || GetUp1 == effNewChState) && !lookUpTable.ContainsKey(effNewChState)) {
             effNewChState = InAirAtked1; // Fallback
@@ -215,8 +322,9 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
             effNewChState = Idle1; // Ultimate Fallback
         }
         var targetClip = lookUpTable[effNewChState];
+
         /*
-        [NEGATIVE "LoopingChStates" ENTRY] A NEGATIVE value means: cycle the FIRST (|value|) RDFs of the clip for as long as the state
+        [NEGATIVE "LoopingChStates"] A NEGATIVE value means: cycle the FIRST (|value|) RDFs of the clip for as long as the state
         keeps going, then -- once an IMPACT truncates the state -- play the REST of the clip once, so the "commit" part is not skipped.
 
         The engine stamps "frames_in_ch_state" past "MagicRdfCntInfinite" when "WallImpactMeleeCollision"/"GroundImpactMeleeCollision"
@@ -248,7 +356,7 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
             if (1.0f < normalizedTime) {
                 normalizedTime = 1.0f;
             }
-            animator.Play(targetClip.name, targetLayer, normalizedTime);
+            animator.Play(targetClip.name, TARGET_LAYER, normalizedTime);
             return true;
         }
         /*
@@ -267,10 +375,27 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
             if (1.0f < normalizedTime) {
                 normalizedTime = 1.0f;
             }
-            animator.Play(targetClip.name, targetLayer, normalizedTime);
+            animator.Play(targetClip.name, TARGET_LAYER, normalizedTime);
         } else {
-            var totRdfCnt = (PbPrimitivesOverride.Instance.getUnderlying().BattleDynamicsFps * targetClip.length);
+            var primitives = PbPrimitivesOverride.Instance.getUnderlying();
+            var totRdfCnt = (primitives.BattleDynamicsFps * targetClip.length);
             int animLoopingRdfOffset = chConfig.LoopingChStates[((int)effNewChState)];
+            if (animLoopingRdfOffset <= 0 && framesInNewState >= primitives.MagicRdfCntInfinite) {
+                /*
+                [WARNING] Held states (idle/walking/...) carry the engine's "MagicRdfCntInfinite" stamp in
+                "frames_in_ch_state" instead of an elapsed frame count, so a frame-count-derived phase is CONSTANT
+                (e.g. 65535 % 30 / 30 = 0.5) and the clip sits on one frame forever -- which reads as a frozen
+                animation. Such states are purely visual loops, so drive the phase from wall clock instead.
+                */
+                float normTime;
+                if (0f < targetClip.length) {
+                    normTime = (Time.time % targetClip.length) / targetClip.length;
+                } else {
+                    normTime = 0f;
+                }
+                animator.Play(targetClip.name, TARGET_LAYER, normTime);
+                return true;
+            }
             var frameIdxInAnim = framesInNewState;
             if (frameIdxInAnim > animLoopingRdfOffset) {
                 var frameIdxInAnimFloat = animLoopingRdfOffset + ((frameIdxInAnim - animLoopingRdfOffset) % (totRdfCnt - animLoopingRdfOffset));
@@ -278,13 +403,13 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
                 if (1.0f < normalizedTime) {
                     normalizedTime = 1.0f;
                 }
-                animator.Play(targetClip.name, targetLayer, normalizedTime);
+                animator.Play(targetClip.name, TARGET_LAYER, normalizedTime);
             } else {
                 float normalizedTime = (frameIdxInAnim / totRdfCnt); // TODO: Anyway to avoid using division here?
                 if (1.0f < normalizedTime) {
                     normalizedTime = 1.0f;
                 }
-                animator.Play(targetClip.name, targetLayer, normalizedTime);
+                animator.Play(targetClip.name, TARGET_LAYER, normalizedTime);
             }
         }
 

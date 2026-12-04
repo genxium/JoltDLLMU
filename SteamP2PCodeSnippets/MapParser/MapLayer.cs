@@ -1,4 +1,4 @@
-﻿using Google.Protobuf.Collections;
+using Google.Protobuf.Collections;
 using jtshared;
 using System;
 using System.Linq;
@@ -17,6 +17,8 @@ namespace Assets.Scripts.MapParser {
 
         GrandCameraBound,
         CameraBound,
+
+        Pickable,
     }
 
     [Serializable]

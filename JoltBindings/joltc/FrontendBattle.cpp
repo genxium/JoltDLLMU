@@ -471,7 +471,6 @@ bool FrontendBattle::ProduceUpsyncSnapshotRequest(int seqNo, int proposedBatchIf
 }
 
 bool FrontendBattle::WriteSingleStepFrameLog(int currRdfId, RenderFrame* nextRdf, int fromRdfId, int toRdfId, int delayedIfdId, InputFrameDownsync* delayedIfd, bool isChasing, bool snatched) {
-    JPH_ASSERT(currRdfId + 1 == nextRdf->id());
     FrameLog* nextFrameLog = frameLogBuffer.GetByFrameId(currRdfId + 1);
     if (!nextFrameLog) {
         nextFrameLog = frameLogBuffer.DryPut();
@@ -571,6 +570,7 @@ bool FrontendBattle::Step() {
     JPH_ASSERT(nullptr != nextRdf);
 
     if (frameLogEnabled) {
+        JPH_ASSERT(timerRdfId + 1 == nextRdf->id());
         WriteSingleStepFrameLog(timerRdfId, nextRdf, timerRdfId, timerRdfId + 1, delayedIfdId, delayedIfd, false, snatched);
     }
 
@@ -600,6 +600,7 @@ bool FrontendBattle::ChaseRolledBackRdfs(int* outChaserRdfId, bool toTimerRdfId)
         regulateCmdBeforeRender(currRdfId, delayedIfdId, delayedIfd);
         auto nextRdf = BaseBattle::CalcSingleStep(currRdfId, delayedIfdId, delayedIfd);
         if (frameLogEnabled) {
+            JPH_ASSERT(currRdfId + 1 == nextRdf->id());
             WriteSingleStepFrameLog(currRdfId, nextRdf, fromRdfId, toRdfId, delayedIfdId, delayedIfd, true);
         }
         chaserRdfId++;
@@ -737,10 +738,17 @@ bool FrontendBattle::ResetStartRdf(WsReq* initializerMapData, const uint32_t inS
     return res;
 }
 
+namespace {
+    // "aiming_ray_at_target" only telegraphs an ATTACK: a mere lock while idling/patrolling/following must not draw it.
+    inline bool isHuntingNpcGoal(const NpcGoal g) {
+        return NHuntThenIdle == g || NHuntThenPatrol == g || NHuntThenFollowAlly == g || NIdleIfGoHuntingThenPatrol == g
+            || NHuntThenPathPatrol == g || NIdleIfGoHuntingThenPathPatrol == g;
+    }
+}
 void FrontendBattle::postStepSingleChdStateCorrection(const int steppingRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult) {
     BaseBattle::postStepSingleChdStateCorrection(steppingRdfId, udt, ud, chCollider, currChd, currIsFlying, nextChd, cc, chOverride, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, stepResult);
 
-    if (nullptr != stepResult && cc->has_btn_b_charging() && globalPrimitiveConsts->btn_b_holding_rdf_cnt_threshold_2() < nextChd->btn_b_holding_rdf_cnt()) {
+    if (nullptr != stepResult && (cc->has_btn_b_charging() && globalPrimitiveConsts->btn_b_holding_rdf_cnt_threshold_2() < nextChd->btn_b_holding_rdf_cnt()) || (cc->aiming_ray_at_target() && 0 != nextChd->locking_on_ud() && transientUdToNextNpc.count(ud) && isHuntingNpcGoal(transientUdToNextNpc.at(ud)->goal_as_npc()))) {
         auto nextChState = nextChd->ch_state();
         bool nextNotDashing = BaseBattleCollisionFilter::chIsNotDashing(*nextChd);
         bool nextDashing = !nextNotDashing;
@@ -759,6 +767,12 @@ void FrontendBattle::postStepSingleChdStateCorrection(const int steppingRdfId, c
                 }
             }
         }
+
+            // [AIMING RAY] An NPC never releases "PatternB", so the "PatternReleasedB" preview below always misses his
+            // transit map (which only carries "PatternB" keys) and would skip the ray entirely. Fall back to the PatternB skill.
+            if (cc->aiming_ray_at_target() && !initSkillDict->count(potentialEncodedPattern)) {
+                potentialEncodedPattern = (int)EncodePatternForInitSkill(globalPrimitiveConsts->pattern_b(), nextEffInAir, nextCrouching, nextOnWall, nextDashing, nextWalking, false, false, false);
+            }
 
         if (initSkillDict->count(potentialEncodedPattern)) {
             auto potentialSkillId = initSkillDict->at(potentialEncodedPattern);

@@ -171,7 +171,6 @@ enum CharacterState {
 
     Parried = 23;
     Awaking = 24;
-    GroundDodged = 25;
     BackWalking = 26;
 
     InAirDashing = 27;
@@ -216,6 +215,8 @@ enum CharacterState {
     InAirAtk1_Charging = 3076;
     OnWallAtk1_Charging = 3077;
     CrouchAtk1_Charging = 3078;
+
+    AdhocBomb = 3079;
 
     // Auxiliary states only for rendering
     InAirAtked1 = 4096;
@@ -265,6 +266,72 @@ enum PickableState {
     PConsumed = 2;
 }
 
+/*
+A multipart character is ONE "JPH::Character" whose shape is a "MutableCompoundShape"; the sub-shapes
+below are its parts. "part_idx" MUST equal the sub-shape index, i.e. "parts(0)" is sub-shape 0, so the
+generated shape order and this list order must stay identical.
+
+[WARNING] A sub-shape only ever exposes its 32-bit compound user data (see
+"CompoundShape::GetCompoundUserData"), never a per-sub-shape UDT -- the body keeps "UDT_PLAYER"/"UDT_NPC".
+*/
+enum CharacterPartKind {
+    CPK_UNDETERMINED = 0;
+    CPK_HURTBOX = 1;      // takes damage, routed to the single owner "hp"
+    CPK_SHIELD = 2;       // absorbs bullets without damage, blocks characters physically
+    CPK_TERRAIN_ONLY = 3; // collides with obstacles/traps only, never with characters or bullets
+}
+
+/*
+Whether a part may act as a ground/wall surface for another character, i.e. become its "ground_ud"/"wall_ud".
+"GROUND_WALL_SERVING_KIND_DEFAULT" keeps the historical rule derived from "kind": a "CPK_SHIELD" part (the Golem's
+arms) never serves, while "CPK_HURTBOX" and "CPK_TERRAIN_ONLY" parts do.
+*/
+enum GroundWallServing {
+    GROUND_WALL_SERVING_KIND_DEFAULT = 0;
+    GROUND_WALL_SERVING_ALWAYS = 1;
+    GROUND_WALL_SERVING_NEVER = 2;
+}
+
+// Indexed by the art frame (1 art frame == "RDF_PER_POSE_FRAME" RDFs, see "CharacterPartConfig.pose_clips").
+message CharacterPartPoseClip {
+    repeated float angles = 1; // radians about +Z, relative to "base_q"; empty clip => rest pose
+    bool loops = 2;            // true: index wraps; false: clamps to the last key
+}
+
+message CharacterPartConfig {
+    uint32 part_idx = 1; // [WARNING] MUST equal the sub-shape index in the generated shape
+    CharacterPartKind kind = 2;
+    bool is_core_capsule = 3; // exactly one part must be true; its geometry comes from "capsule_radius/(half_height)"
+    uint32 parent_part_idx = 4; // 0 => attached to the character origin; used by 2-link limbs later
+
+    // Only meaningful when "false == is_core_capsule"; z half-extent is "default_half_thickness".
+    float box_half_size_x = 5;
+    float box_half_size_y = 6;
+
+    // Rest transform relative to the parent (or to the character origin when "0 == parent_part_idx").
+    float joint_offset_x = 7;
+    float joint_offset_y = 8;
+    float joint_offset_z = 9;
+
+    float shape_offset_x = 10;
+    float shape_offset_y = 11;
+    float shape_offset_z = 12;
+
+    float base_q_x = 13;
+    float base_q_y = 14;
+    float base_q_z = 15;
+    float base_q_w = 16;
+
+    int32 damage_yield_pct = 17; // 0 => not a damage conduit (shield/leg); 100 => full damage, 80 => 80%
+    optional float collider_density = 18;
+    optional float friction = 19;
+    float gait_max_x_offset = 20; // lateral shuffle amplitude of a leg, in world units
+
+    map<int32, CharacterPartPoseClip> pose_clips = 21; // keyed by the numeric "CharacterState"
+
+    GroundWallServing serves_as_ground_or_wall = 22; // "KIND_DEFAULT" derives it from "kind", see "GroundWallServing"
+}
+
 message CharacterConfig {
     uint32 species_id = 1;
     int32 hp = 2;
@@ -300,9 +367,9 @@ message CharacterConfig {
     InventorySlotConfig atk1_magazine = 26; 
     InventorySlotConfig super_atk_gauge = 27; 
 
-    int32 ground_dodged_frames_to_recover = 28;
-    int32 ground_dodged_frames_invincible = 29;
-    float ground_dodged_speed = 30; // TODO: For better flexibility, should allow "configurable list of speed keyframes", like that of "Hurtboxes"  
+    reserved 28;
+    int32 dodged_frames_invincible = 29;
+    reserved 30;
     bool  has_vision_reaction = 31;
 
     int32 walkstopping_inertia_rdf_count = 32;
@@ -330,8 +397,8 @@ message CharacterConfig {
     int32 anti_gravity_frames_lingering = 46;
 
     bool omit_gravity = 47;
-    bool omit_soft_pushback = 48;
-    bool repel_soft_pushback = 49;
+
+    reserved 48, 49; // "omit_soft_pushback"(48) and "repel_soft_pushback"(49) were never read by the engine; the Golem's compound legs serve the same purpose
 
     int32 hardness = 50;
     float vision_offset_x = 51;
@@ -392,13 +459,13 @@ message CharacterConfig {
 
     bool no_flee_as_npc = 100;
 
-    bool dashing_enabled = 101;
-    bool sliding_enabled = 102;
+    reserved 101, 102; // "dashing_enabled"(101) and "sliding_enabled"(102) are gone: the dash/slide capability is derived from "init_skill_transit" instead, so the bindings are the single source of truth
+
     bool on_wall_enabled = 103;
     bool crouching_enabled = 104; // Considering that a character might be forced to crouch, "CrouchAtked1" is a MUST if "true == crouching_enabled"
     bool crouching_atk_enabled = 105; 
-    bool ground_dodge_enabled_by_iv_slot_c_in_block_stun = 106;
-    int32 ground_dodge_enabled_by_rdf_cnt_from_beginning = 107;
+    bool dodge_enabled_by_iv_slot_c_in_block_stun = 106;
+    int32 dodge_enabled_by_rdf_cnt_from_beginning = 107;
 
     bool has_in_air_walking_anim = 110; 
 
@@ -406,7 +473,7 @@ message CharacterConfig {
 
     bool has_walk_stopping_anim = 113; 
     bool has_in_air_walk_stopping_anim = 114; 
-    bool has_dimmed_anim = 115;
+    reserved 115;
     bool has_awaking_anim = 116;
 
     float inplace_prompt_y_offset = 117;
@@ -424,6 +491,11 @@ message CharacterConfig {
     string def1_atked_vfx_anim_name = 266;
     string def1_broken_vfx_anim_name = 267;
     string btn_b_charged_vfx_anim_name = 268;
+
+    // Only used when "0 < parts_size()"; the core capsule is lifted by this amount so that "chd.y" stays the FEET anchor.
+    float core_capsule_offset_y = 264;
+    repeated CharacterPartConfig parts = 269;
+    bool aiming_ray_at_target = 270; // emit an aiming ray onto 'locking_on_ud' while set, independent of 'btn_b_charging'
 
     string walking_sfx_name = 2048;
     string air_walking_sfx_name = 2049;
@@ -577,6 +649,8 @@ message CharacterDownsync {
 
     repeated float kinematic_knobs = 75; // including both forward-kinematics and inverse-kinematics   
     uint32 kk_count = 76;
+
+    int32 frames_to_omit_soft_pushback = 77;
 }
 
 message PlayerCharacterDownsync {
@@ -834,6 +908,22 @@ message BulletConfig {
     optional float air_linear_damping = 82;
     uint32 summonee_species_id = 83;
     bool emission_induced = 84; // true = burst-spawned via the emitter's "simultaneous_multi_hit_cnt"; waives hit-index match in the melee bullet cleanup
+
+    /*
+    "hopper_missile" homing configs.
+
+    A "hopper_missile" bullet inherits "CharacterDownsync.locking_on_ud" into "Bullet.target_ud" upon firing, and then keeps its linear velocity MAGNITUDE while rotating its heading toward "target_ud" at "missile_angular_speed" (in "radians/second"), until its heading points at "target_ud" within "cAngleEps" or its active frames end. If "missile_angular_speed" is absent (or non-positive), it never turns and thus keeps its emission heading forever.
+
+    The "missile_vision_*" fields describe a tapered-cylinder vision volume in the bullet's LOCAL frame, where the local X axis is the bullet's instantaneous heading: the cone's tip sits at ("missile_vision_offset_x", "missile_vision_offset_y") and the cone extends along +X. It's evaluated by a Jolt narrow phase "CollideShape" (plus a "CastRay" line-of-sight test), i.e. the very same way "BaseNpcReaction" derives an NPC's vision -- see "BulletVisionBodyFilter".
+
+    Vision is considered configured iff all of "missile_vision_half_height", "missile_vision_top_radius" and "missile_vision_bottom_radius" are set (and all three are positive); otherwise the bullet falls back to the "no vision" behavior, i.e. it merely traces its emission-time "target_ud" until its active frames end, without ever losing or re-acquiring a target. When vision IS configured, the bullet drops "target_ud" as soon as it escapes vision, then re-searches once per "missile_search_interval_pow2Minus1 + 1" render frames (the very same "&" trick as for "CharacterConfig.vision_search_interval_pow2_minus_1", i.e. the value is "2^k - 1"), preferring the nearest opponent (different "bullet_team_id" and not "frames_invincible") along its heading.
+    */
+    optional float missile_angular_speed = 85;
+    optional float missile_vision_offset_x = 86;
+    optional float missile_vision_offset_y = 87;
+    optional float missile_vision_half_height = 88;
+    optional float missile_vision_top_radius = 89;
+    optional float missile_vision_bottom_radius = 90;
 
     BuffConfig buff_config = 1031;
 
@@ -1205,6 +1295,9 @@ message Skill {
     int32 atk1_magazine_delta = 9;
     int32 super_atk_gauge_delta = 10;
 
+    int32 cancellable_st_frames_compensation = 11;
+    int32 air_dash_quota_delta = 12; // Negative consumes the character's air-dash quota (e.g. -1 for an air-dash skill) and the skill is rejected when the quota cannot pay it
+
     repeated BulletConfig hits = 1024; // Hits within a "Skill" are automatically triggered
     BuffConfig self_non_stock_buff = 1025;
 }
@@ -1331,6 +1424,7 @@ message InventorySlot {
     int32 frames_to_recover = 3; 
     int32 gauge_charged = 4;
     uint32 adhoc_skill_id = 5; // [WARNING] An "adhoc_skill_id" here DOESN'T distinguish "air/ground/crouch/onwall" versions! Moreover an "adhoc_buff" can be carried by an "adhoc_skill" too.   
+    string badge_name = 6;
 }
 
 message BattleEquipment {
@@ -1467,6 +1561,12 @@ message PickableConfig {
     string active_anim_name = 3;
     int32 amount_1 = 4;
     int32 amount_2 = 5;
+
+    optional float hurtbox_half_size_x = 6;
+    optional float hurtbox_half_size_y = 7;
+
+    optional uint32 grants_adhoc_skill_id = 8;
+    optional string grants_inv_badge_name = 9;
 }
 
 message PickableConfigFromTiled {
@@ -1649,6 +1749,8 @@ message ChSpeciesConsts {
 
     uint32 red_ridinghood = 19;
 
+    uint32 golem = 20;
+
     uint32 none = 2048;
     uint32 blacksaber1_test_no_vision = 2049;
     uint32 blacksaber1_test_with_vision = 2050;
@@ -1694,6 +1796,7 @@ message PickableTypes {
     uint32 vehicle_sedan_1 = 5;
     uint32 coin = 6;
     uint32 dragon_crystal = 7;
+    uint32 bomb = 8;
 
     uint32 none = 2048;
 }

@@ -32,12 +32,19 @@ namespace JoltCSharp {
 
         public static uint BlackSaber2GroundSlash1Id = 1031, BlackSaber2AirSlash1Id = 1032;
 
-        public static uint BlackShooter2CannonId = 1033;
+        public static uint BlackShooter2CannonId = 1033, BlackShooter2PistolId = 9001;
         public static float BlackShooter2CannonOffsetY = 20f;
 
         public static uint Wolverine1GroundSlash1Id = 1034, Wolverine1GroundSlash2Id = 1035, Wolverine1GroundSlash3Id = 1036, Wolverine1AirSlash1Id = 1037, Wolverine1BackDashingId = 1038, Wolverine1GroundSlash1NoComboId = 1039;
 
         public static uint Wolverine1Summon1Id = 1040;
+
+        /*
+        [DEMO] The "hopper_missile" authoring sample of "PbSkills.HopperMissileDemo", see the comment there. Deliberately NOT referenced by any "CharacterConfig.init_skill_transit" nor "BulletConfig.cancel_transit", i.e. no character can fire it until someone wires it up -- "FrontendTest/TestCase48/49/50" drive it directly through a pre-populated "RenderFrame".
+        */
+        public static uint HopperMissileDemoId = 1041;
+
+        public static uint AdhocBombId = 1042;
 
         /*
         [WARNING] A "summonee_species_id" NPC is spawned at its carrier bullet's "HitboxOffsetX", thus these are ABSOLUTE world units (not capsule-radius multiples) and their x-components are mirrored by the summoner's facing direction.
@@ -78,6 +85,7 @@ namespace JoltCSharp {
         public const uint SPECIES_POLICEMAN2 = 27;
         public const uint SPECIES_POLICEWOMAN1 = 28;
         public const uint SPECIES_RED_RIDINGHOOD = 29;
+        public const uint SPECIES_GOLEM = 30;
 
         public const uint SPECIES_BLACKSABER1_TEST_NO_VISION = 2049;
         public const uint SPECIES_BLACKSABER1_TEST_WITH_VISION = 2050;
@@ -456,6 +464,7 @@ namespace JoltCSharp {
                   VehicleSedan1 = 5,
                   Coin = 6,
                   DragonCrystal = 7,
+                  Bomb = 8,
               },
 
               ChSpecies = new ChSpeciesConsts {
@@ -466,6 +475,9 @@ namespace JoltCSharp {
                   Blacksaber1 = SPECIES_BLACKSABER1,
                   Blackshooter1 = SPECIES_BLACKSHOOTER1,
                   Blackthrower1 = SPECIES_BLACKTHROWER1,
+
+                  Blacksaber2 = SPECIES_BLACKSABER2,
+                  Blackshooter2 = SPECIES_BLACKSHOOTER2,
 
                   Headquarter1 = SPECIES_HEADQUARTER1,
                   Shieldguard1 = SPECIES_SHIELDGUARD1,
@@ -481,6 +493,7 @@ namespace JoltCSharp {
                   Policeman2 = SPECIES_POLICEMAN2,
                   Policewoman1 = SPECIES_POLICEWOMAN1,
                   RedRidinghood = SPECIES_RED_RIDINGHOOD,
+                  Golem = SPECIES_GOLEM,
 
                   Blacksaber1TestNoVision = SPECIES_BLACKSABER1_TEST_NO_VISION,
                   Blacksaber1TestWithVision = SPECIES_BLACKSABER1_TEST_WITH_VISION,
