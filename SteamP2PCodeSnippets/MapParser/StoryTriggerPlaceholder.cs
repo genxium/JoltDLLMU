@@ -24,6 +24,8 @@ namespace Assets.Scripts.MapParser {
         // [NOTE] Level-exit gate. A "by movement" trigger carrying this flag ends the run with the normal
         // victory/settlement flow when the player reaches it (see "OfflineMapController.doUpdate").
         public bool completesLevel;
+
+        public string storyPointId;
     }
 
 }

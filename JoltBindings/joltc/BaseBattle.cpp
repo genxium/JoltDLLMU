@@ -1267,6 +1267,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
                     bool ivOverriddenByBattleSpecificConfigs = false; 
                     auto* ccOverride = getChOverride(ud);
                     FillInventoryFromConfig(cc, nextChd, ccOverride);
+                    fillKinematicKnobsFromConfig(cc, nextChd);
                 }
             }
         }, 0);
@@ -1460,10 +1461,12 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
                 Vec3 worldSpaceNormIntoPeer;
                 BodyID peerBodyID; 
                 SubShapeID peerSubShapeID;
+                SubShapeID selfSubShapeID;
+                bool isFirstOccurrence = false;
                 int holderCnt = holder->GetCnt_Realtime();
                 for (int j = 0; j < holderCnt; ++j) {
-                    bool fetched = holder->GetUd_NotThreadSafe(j, udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID);
-                    if (!fetched) continue;
+                    bool fetched = holder->GetUd_NotThreadSafe(j, udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID, selfSubShapeID, isFirstOccurrence);
+                    if (!fetched || !isFirstOccurrence) continue;
                     uint64_t udtRhs = getUDT(udRhs);
                     hitOnCharacter = (UDT_PLAYER == udtRhs || UDT_NPC == udtRhs);
                     hitOnDestructibleTrap = (UDT_TRAP == udtRhs);
@@ -1715,10 +1718,12 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
                             Vec3 worldSpaceNormIntoPeer;
                             BodyID peerBodyID;
                             SubShapeID peerSubShapeID;
+                            SubShapeID selfSubShapeID;
+                            bool isFirstOccurrence = false;
                             int holderCnt = holder->GetCnt_Realtime();
                             for (int j = 0; j < holderCnt; ++j) {
-                                bool fetched = holder->GetUd_NotThreadSafe(j, udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID);
-                                if (!fetched) continue;
+                                bool fetched = holder->GetUd_NotThreadSafe(j, udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID, selfSubShapeID, isFirstOccurrence);
+                                if (!fetched || !isFirstOccurrence) continue;
                                 uint64_t udtRhs = getUDT(udRhs);
                                 if (UDT_BL == udtRhs) {
                                     handleLhsTrapCollisionWithRhsBullet(currRdfId, nextRdf, ud, udt, &currTp, tpConfig, tpConfigFromTile, nextTp,
@@ -1839,10 +1844,12 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
                 Vec3 worldSpaceNormIntoPeer;
                 BodyID peerBodyID; 
                 SubShapeID peerSubShapeID;
+                SubShapeID selfSubShapeID;
+                bool isFirstOccurrence = false;
                 int holderCnt = holder->GetCnt_Realtime();
                 for (int j = 0; j < holderCnt; ++j) {
-                    bool fetched = holder->GetUd_NotThreadSafe(j, udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID);
-                    if (!fetched) continue;
+                    bool fetched = holder->GetUd_NotThreadSafe(j, udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID, selfSubShapeID, isFirstOccurrence);
+                    if (!fetched || !isFirstOccurrence) continue;
                     uint64_t udtRhs = getUDT(udRhs);
                     switch (udtRhs) {
                     case UDT_PLAYER: {
@@ -2358,6 +2365,7 @@ bool BaseBattle::ResetStartRdf(WsReq* initializerMapData) {
         mutableChd->set_mp(chConfig->mp());
         auto* ccOverride = getChOverride(ud);
         FillInventoryFromConfig(chConfig, mutableChd, ccOverride);
+        fillKinematicKnobsFromConfig(chConfig, mutableChd);
         
         if (chConfig->always_def1()) {
             mutableChd->set_remaining_def1_quota(chConfig->default_def1_quota());
@@ -2373,6 +2381,7 @@ bool BaseBattle::ResetStartRdf(WsReq* initializerMapData) {
         mutableChd->set_mp(chConfig->mp());
         auto* ccOverride = getChOverride(ud);
         FillInventoryFromConfig(chConfig, mutableChd, ccOverride);
+        fillKinematicKnobsFromConfig(chConfig, mutableChd);
 
         if (chConfig->always_def1()) {
             mutableChd->set_remaining_def1_quota(chConfig->default_def1_quota());
@@ -4060,6 +4069,7 @@ bool BaseBattle::addNewNpcToNextFrame(int currRdfId, float x, float y, float qx,
     }
 
     FillInventoryFromConfig(chConfig, nextChd, nullptr); // [TODO] There's currently no way to apply overrides to spawned NPCs. 
+    fillKinematicKnobsFromConfig(chConfig, nextChd);
     
     return true;
 }
@@ -4783,7 +4793,13 @@ void BaseBattle::batchPutIntoPhySysFromCache(const int currRdfId, const RenderFr
             float effHitboxHalfSizeX = bulletConfig->hitbox_half_size_x();
             float effHitboxHalfSizeY = bulletConfig->hitbox_half_size_y();
             if (Melee == bulletConfig->b_type()) {
-                const CharacterDownsync& currChd = immutableCurrChdFromUd(currBl.offender_ud());
+                const CharacterDownsync* meleeOffenderChd = (UDT_PLAYER == offenderUdt || UDT_NPC == offenderUdt) ? immutableCurrChdPtrFromUd(offenderUdt, offenderUd) : nullptr;
+                if (nullptr == meleeOffenderChd) {
+                    nextBl->set_bl_state(BulletState::Vanishing);
+                    nextBl->set_frames_in_bl_state(bulletConfig->vanishing_anim_rdf_cnt());
+                    continue;
+                }
+                const CharacterDownsync& currChd = *meleeOffenderChd;
                 Quat currChdQ;
                 Vec3 currChdFacing;
                 BaseBattleCollisionFilter::calcChdFacing(currChd, currChdQ, currChdFacing);
@@ -7093,13 +7109,12 @@ void BaseBattle::CopyChd(const CharacterDownsync* from, CharacterDownsync* to) {
     }
 
     // Kinematic knobs
-    to->set_kk_count(from->kk_count());
-    for (int i = 0; i < from->kinematic_knobs_size(); i++) {
-        if (i < to->kinematic_knobs_size()) {
-            to->set_kinematic_knobs(i, from->kinematic_knobs(i));
-        } else {
-            to->add_kinematic_knobs(from->kinematic_knobs(i));
-        }
+    const int fromKnobCnt = (from->kk_count() < static_cast<uint32_t>(from->kinematic_knobs_size()) ? static_cast<int>(from->kk_count()) : from->kinematic_knobs_size());
+    JPH_ASSERT(static_cast<uint32_t>(fromKnobCnt) == from->kk_count()); // Otherwise "kk_count" exceeds the buffer it describes
+    ensureKinematicKnobCapacity(to, fromKnobCnt);
+    to->set_kk_count(static_cast<uint32_t>(fromKnobCnt));
+    for (int i = 0; i < fromKnobCnt; i++) {
+        to->set_kinematic_knobs(i, from->kinematic_knobs(i));
     }
 
     to->set_x(from->x());
@@ -7214,6 +7229,16 @@ bool BaseBattle::FillInventorySlotFromConfig(const InventorySlotConfig* from, In
     }
     to->set_gauge_charged(0);
     return true;
+}
+
+void BaseBattle::fillKinematicKnobsFromConfig(const CharacterConfig* cc, CharacterDownsync* mutableChd) {
+    const int knobCnt = (nullptr == cc ? 0 : static_cast<int>(cc->parts_size()) * PART_KNOB_STRIDE);
+    JPH_ASSERT(knobCnt <= cMaxCharacterParts * PART_KNOB_STRIDE);
+    ensureKinematicKnobCapacity(mutableChd, knobCnt);
+    for (int i = 0; i < knobCnt; i++) {
+        mutableChd->set_kinematic_knobs(i, 0.0f);
+    }
+    mutableChd->set_kk_count(static_cast<uint32_t>(knobCnt));
 }
 
 bool BaseBattle::FillInventoryFromConfig(const CharacterConfig* chConfig, CharacterDownsync* mutableChd, const CharacterBattleSpecificConfig* characterOverride) {
@@ -7965,134 +7990,113 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
     const bool selfIsMultipart = (nullptr != selfChShape && EShapeType::Compound == selfChShape->GetType());
     const CompoundShape* selfCompound = (selfIsMultipart ? static_cast<const CompoundShape*>(selfChShape) : nullptr);
     constexpr int32_t cMaxBlVerdictCnt = 32;
+    /*
+    The per-peer verdict tables below are array-backed maps keyed by "peerUd" instead of
+    "std::unordered_map" or "JPH::UnorderedMap" (a SwissTable that could be pooled via "ClearAndKeepMemory"). Distinct
+    peers per character per frame are single-digit and capped at 32 -- team/invincibility/type-pair/layer filters keep
+    occupancy low -- so the contiguous linear scan costs less than a hash probe and zero heap traffic; both hash maps
+    also iterate in bucket order, while the second round must apply bullets in first-occurrence order to keep float
+    accumulation order identical across simulation passes for rollback.
+    */
     uint64_t blVerdictUds[cMaxBlVerdictCnt];
     int32_t blVerdictYields[cMaxBlVerdictCnt];
     bool blVerdictAbsorbs[cMaxBlVerdictCnt];
+    int32_t blVerdictFirstJs[cMaxBlVerdictCnt];
     int32_t blVerdictCnt = 0;
-    if (selfIsMultipart && transientUdToCollisionUdHolder.count(ud)) {
-        CollisionUdHolder_ThreadSafe* verdictHolder = transientUdToCollisionUdHolder.at(ud);
-        const int rawCnt = verdictHolder->GetRawCnt_Realtime();
-        for (int k = 0; k < rawCnt; k++) {
-            uint64_t peerUd = 0;
-            SubShapeID selfSubShapeID;
-            if (!verdictHolder->GetRawEntry_NotThreadSafe(k, peerUd, selfSubShapeID)) continue;
-            if (UDT_BL != getUDT(peerUd)) continue;
-
-            SubShapeID remainder;
-            const uint32_t subIdx = selfCompound->GetSubShapeIndexFromID(selfSubShapeID, remainder);
-            const uint32_t role = roleOfTag(selfCompound->GetCompoundUserData(subIdx));
-
-            int32_t slot = -1;
-            for (int32_t m = 0; m < blVerdictCnt; m++) {
-                if (blVerdictUds[m] == peerUd) {
-                    slot = m;
-                    break;
-                }
-            }
-            if (0 > slot) {
-                if (blVerdictCnt >= cMaxBlVerdictCnt) continue;
-                slot = blVerdictCnt++;
-                blVerdictUds[slot] = peerUd;
-                blVerdictYields[slot] = 0;
-                blVerdictAbsorbs[slot] = false;
-            }
-            if (2 == role) {
-                blVerdictAbsorbs[slot] = true;
-            } else if (1 == role) {
-                const int32_t partYield = (subIdx < (uint32_t)cc->parts_size() ? cc->parts(subIdx).damage_yield_pct() : 0);
-                if (partYield > blVerdictYields[slot]) blVerdictYields[slot] = partYield;
-            }
-        }
-    }
 
     uint64_t chGroundVerdictUds[cMaxBlVerdictCnt];
     bool chGroundVerdictLegs[cMaxBlVerdictCnt];
     int32_t chGroundVerdictCnt = 0;
-    if (selfIsMultipart && nullptr != selfCompound && transientUdToCollisionUdHolder.count(ud)) {
-        CollisionUdHolder_ThreadSafe* groundHolder = transientUdToCollisionUdHolder.at(ud);
-        const int groundRawCnt = groundHolder->GetRawCnt_Realtime();
-        for (int k = 0; k < groundRawCnt; k++) {
-            uint64_t groundPeerUd = 0;
-            SubShapeID groundSelfSubShapeID;
-            if (!groundHolder->GetRawEntry_NotThreadSafe(k, groundPeerUd, groundSelfSubShapeID)) continue;
-            const bool isLegContact = isTerrainOnlySubShape(selfCompound, groundSelfSubShapeID);
-            int32_t slot = -1;
-            for (int32_t m = 0; m < chGroundVerdictCnt; m++) {
-                if (chGroundVerdictUds[m] == groundPeerUd) {
-                    slot = m;
-                    break;
-                }
-            }
-            if (0 > slot) {
-                if (chGroundVerdictCnt >= cMaxBlVerdictCnt) continue;
-                slot = chGroundVerdictCnt++;
-                chGroundVerdictUds[slot] = groundPeerUd;
-                chGroundVerdictLegs[slot] = false;
-            }
-            if (isLegContact) chGroundVerdictLegs[slot] = true;
-        }
-    }
+
+    constexpr int32_t cMaxDeferredGroundHitCnt = 32;
+    uint64_t deferredGroundHitUds[cMaxDeferredGroundHitCnt];
+    uint64_t deferredGroundHitUdts[cMaxDeferredGroundHitCnt];
+    BodyID deferredGroundHitBodyIDs[cMaxDeferredGroundHitCnt];
+    SubShapeID deferredGroundHitPeerSubShapeIDs[cMaxDeferredGroundHitCnt];
+    Vec3 deferredGroundHitPeerPos[cMaxDeferredGroundHitCnt];
+    Vec3 deferredGroundHitNorms[cMaxDeferredGroundHitCnt];
+    int32_t deferredGroundHitCnt = 0;
+
+    CollisionUdHolder_ThreadSafe* holder = (transientUdToCollisionUdHolder.count(ud) ? transientUdToCollisionUdHolder.at(ud) : nullptr);
 
     bool shouldGrantDodgeFrames = false;
     // Resolved by the predicate from "currChd" (whose skill fields are the ones it validated), reused for the velocity below instead of
     // looking the skill up again from "nextChd", whose "active_skill_id/hit" may already be cleared at this point.
     const BulletConfig* dodgeBulletConfig = nullptr;
-    if (transientUdToCollisionUdHolder.count(ud)) {
-        CollisionUdHolder_ThreadSafe* holder = transientUdToCollisionUdHolder.at(ud);
+    if (nullptr != holder) {
         uint64_t udRhs;
         ContactPoints contactPointsLhs;
         Vec3 worldSpaceNormIntoPeer;
         BodyID peerBodyID;
         SubShapeID peerSubShapeID;
+        SubShapeID selfSubShapeID;
+        bool isFirstOccurrence = false;
         int holderCnt = holder->GetCnt_Realtime();
         for (int j = 0; j < holderCnt; ++j) {
-            bool fetched = holder->GetUd_NotThreadSafe(j, udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID);
-            if (!fetched) continue;
+            if (!holder->GetUd_NotThreadSafe(j, udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID, selfSubShapeID, isFirstOccurrence)) continue;
             uint64_t udtRhs = getUDT(udRhs);
+
             if (UDT_BL == udtRhs) {
                 /*
-                [WARNING] 
+                [WARNING]
 
                 Bullets whose "JPH::Body" instances with "EMotionType::Dynamic" might've already been deflected during "phySys->Update(...)" and thus could escape "per-character-NarrowPhase-collision-detection", i.e. we MUST capture damage dealing hits in BroadPhase!
                 */
-                if (shouldGrantDodgeFrames) {
-                    continue;
+                if (isFirstOccurrence && !shouldGrantDodgeFrames) {
+                    const Bullet* peerCurrBl = (transientUdToCurrBl.count(udRhs) ? transientUdToCurrBl.at(udRhs) : nullptr);
+                    shouldGrantDodgeFrames = (nullptr != peerCurrBl && shouldGrantDodgeByBulletHit(currChd, udt, *peerCurrBl, cc, &dodgeBulletConfig));
                 }
-                bool shouldSkipGroundServing = true;
-                bool shouldSkipWallServing = true;
-                int32_t hitYieldPct = 100;
-                bool hitAbsorb = false;
-                const Bullet* peerCurrBl = (transientUdToCurrBl.count(udRhs) ? transientUdToCurrBl.at(udRhs) : nullptr);
-                shouldGrantDodgeFrames |= (nullptr != peerCurrBl && shouldGrantDodgeByBulletHit(currChd, udt, *peerCurrBl, cc, &dodgeBulletConfig));
-                if (shouldGrantDodgeFrames) {
-                    continue;
-                }
-                if (selfIsMultipart) {
-                    for (int32_t m = 0; m < blVerdictCnt; m++) {
-                        if (blVerdictUds[m] != udRhs) continue;
-                        hitYieldPct = blVerdictYields[m];
-                        hitAbsorb = blVerdictAbsorbs[m];
+
+                int32_t slot = -1;
+                for (int32_t m = 0; m < blVerdictCnt; m++) {
+                    if (blVerdictUds[m] == udRhs) {
+                        slot = m;
                         break;
                     }
                 }
-                handleLhsCharacterCollisionWithRhsBullet(currRdfId, nextRdf, ud, udt, &currChd, currIsFlying, nextChd, nextChdFacing,
-                    udRhs, udtRhs, contactPointsLhs,
-                    hitYieldPct, hitAbsorb,
-                    newEffDebuffSpeciesId, newEffDamage, newEffAtked, newEffBlownUp, newEffFramesToRecover, newEffDef1QuotaReduction, newEffPushbackVelX, newEffPushbackVelY, outClosestOffenderUd, outClosestOffenderBulletTeamId, outClosestOffenderScore, outClosestOffenderPosDiff, shouldSkipGroundServing, shouldSkipWallServing);
-                if (!shouldSkipGroundServing || !shouldSkipWallServing) {
-                    Vec3 peerPos(newPos);
-                    if (0 < contactPointsLhs.size()) {
-                        Vec3 peerPosAdds(0, 0, 0);
-                        int peerAddsCnt = 0;
-                        for (int k = 0; k < contactPointsLhs.size(); ++k) {
-                            peerPosAdds += contactPointsLhs.at(k);
-                            peerAddsCnt += 1;
-                        }
-                        peerPos += peerPosAdds / peerAddsCnt;
-                    }
-                    collector.AddHit(udRhs, udtRhs, peerBodyID, peerSubShapeID, peerPos, worldSpaceNormIntoPeer, shouldSkipGroundServing, shouldSkipWallServing);
+                if (0 > slot) {
+                    if (blVerdictCnt >= cMaxBlVerdictCnt) continue;
+                    slot = blVerdictCnt++;
+                    blVerdictUds[slot] = udRhs;
+                    blVerdictYields[slot] = (selfIsMultipart ? 0 : 100);
+                    blVerdictAbsorbs[slot] = false;
+                    blVerdictFirstJs[slot] = j;
                 }
-            } else if (UDT_TRIGGER == udtRhs) {
+
+                if (selfIsMultipart && nullptr != selfCompound) {
+                    uint32_t subIdx = 0, role = 0;
+                    decodePartTag(selfCompound, selfSubShapeID, subIdx, role);
+                    if (2 == role) {
+                        blVerdictAbsorbs[slot] = true;
+                    } else if (1 == role) {
+                        const int32_t partYield = (subIdx < (uint32_t)cc->parts_size() ? cc->parts(subIdx).damage_yield_pct() : 0);
+                        if (partYield > blVerdictYields[slot]) blVerdictYields[slot] = partYield;
+                    }
+                }
+                continue;
+            }
+
+            if (selfIsMultipart && nullptr != selfCompound) {
+                uint32_t subIdx = 0, role = 0;
+                decodePartTag(selfCompound, selfSubShapeID, subIdx, role);
+                int32_t groundSlot = -1;
+                for (int32_t m = 0; m < chGroundVerdictCnt; m++) {
+                    if (chGroundVerdictUds[m] == udRhs) {
+                        groundSlot = m;
+                        break;
+                    }
+                }
+                if (0 > groundSlot && chGroundVerdictCnt < cMaxBlVerdictCnt) {
+                    groundSlot = chGroundVerdictCnt++;
+                    chGroundVerdictUds[groundSlot] = udRhs;
+                    chGroundVerdictLegs[groundSlot] = false;
+                }
+                if (0 <= groundSlot && 3 == role) chGroundVerdictLegs[groundSlot] = true;
+            }
+
+            if (!isFirstOccurrence) continue;
+
+            if (UDT_TRIGGER == udtRhs) {
                 if (UDT_PLAYER == udt) {
                     const Trigger* currTrigger = transientUdToCurrTrigger.at(udRhs);
                     Trigger* nextTrigger = transientUdToNextTrigger.at(udRhs);
@@ -8186,7 +8190,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
                         }
                         peerPos += peerPosAdds / peerAddsCnt;
                     }
-#ifndef NDEBUG 
+#ifndef NDEBUG
                     /*
                     if (InAirIdle1BySlipJump == nextChd->ch_state()) {
                         std::ostringstream oss;
@@ -8200,20 +8204,65 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
                     }
                     */
 #endif
-                    bool multipartSkipGroundServing = false;
                     if (selfIsMultipart) {
-                        bool canServeAsGround = false;
-                        for (int32_t m = 0; m < chGroundVerdictCnt; m++) {
-                            if (chGroundVerdictUds[m] == udRhs) {
-                                canServeAsGround = chGroundVerdictLegs[m];
-                                break;
-                            }
+                        if (deferredGroundHitCnt < cMaxDeferredGroundHitCnt) {
+                            const int32_t dSlot = deferredGroundHitCnt++;
+                            deferredGroundHitUds[dSlot] = udRhs;
+                            deferredGroundHitUdts[dSlot] = udtRhs;
+                            deferredGroundHitBodyIDs[dSlot] = peerBodyID;
+                            deferredGroundHitPeerSubShapeIDs[dSlot] = peerSubShapeID;
+                            deferredGroundHitPeerPos[dSlot] = peerPos;
+                            deferredGroundHitNorms[dSlot] = worldSpaceNormIntoPeer;
                         }
-                        multipartSkipGroundServing = !canServeAsGround;
+                    } else {
+                        collector.AddHit(udRhs, udtRhs, peerBodyID, peerSubShapeID, peerPos, worldSpaceNormIntoPeer, false, false);
                     }
-                    collector.AddHit(udRhs, udtRhs, peerBodyID, peerSubShapeID, peerPos, worldSpaceNormIntoPeer, multipartSkipGroundServing, false);
                 }
             }
+        }
+    }
+
+    if (nullptr != holder && !shouldGrantDodgeFrames) {
+        for (int32_t m = 0; m < blVerdictCnt; m++) {
+            uint64_t udRhs = 0;
+            ContactPoints contactPointsLhs;
+            Vec3 worldSpaceNormIntoPeer;
+            BodyID peerBodyID;
+            SubShapeID peerSubShapeID;
+            SubShapeID selfSubShapeID;
+            bool isFirstOccurrence = false;
+            holder->GetUd_NotThreadSafe(blVerdictFirstJs[m], udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID, selfSubShapeID, isFirstOccurrence);
+            bool shouldSkipGroundServing = true;
+            bool shouldSkipWallServing = true;
+            handleLhsCharacterCollisionWithRhsBullet(currRdfId, nextRdf, ud, udt, &currChd, currIsFlying, nextChd, nextChdFacing,
+                blVerdictUds[m], UDT_BL, contactPointsLhs, blVerdictYields[m], blVerdictAbsorbs[m],
+                newEffDebuffSpeciesId, newEffDamage, newEffAtked, newEffBlownUp, newEffFramesToRecover, newEffDef1QuotaReduction, newEffPushbackVelX, newEffPushbackVelY, outClosestOffenderUd, outClosestOffenderBulletTeamId, outClosestOffenderScore, outClosestOffenderPosDiff, shouldSkipGroundServing, shouldSkipWallServing);
+            if (!shouldSkipGroundServing || !shouldSkipWallServing) {
+                Vec3 peerPos(newPos);
+                if (0 < contactPointsLhs.size()) {
+                    Vec3 peerPosAdds(0, 0, 0);
+                    int peerAddsCnt = 0;
+                    for (int k = 0; k < contactPointsLhs.size(); ++k) {
+                        peerPosAdds += contactPointsLhs.at(k);
+                        peerAddsCnt += 1;
+                    }
+                    peerPos += peerPosAdds / peerAddsCnt;
+                }
+                collector.AddHit(blVerdictUds[m], UDT_BL, peerBodyID, peerSubShapeID, peerPos, worldSpaceNormIntoPeer, shouldSkipGroundServing, shouldSkipWallServing);
+            }
+        }
+    }
+
+    if (selfIsMultipart) {
+        for (int32_t m = 0; m < deferredGroundHitCnt; m++) {
+            bool canServeAsGround = false;
+            for (int32_t n = 0; n < chGroundVerdictCnt; n++) {
+                if (chGroundVerdictUds[n] == deferredGroundHitUds[m]) {
+                    canServeAsGround = chGroundVerdictLegs[n];
+                    break;
+                }
+            }
+            collector.AddHit(deferredGroundHitUds[m], deferredGroundHitUdts[m], deferredGroundHitBodyIDs[m], deferredGroundHitPeerSubShapeIDs[m], deferredGroundHitPeerPos[m], deferredGroundHitNorms[m], !canServeAsGround, false);
         }
     }
 
@@ -8479,6 +8528,18 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
     }
 
     if (shouldGrantDodgeFrames) {
+        newEffDebuffSpeciesId = globalPrimitiveConsts->terminating_debuff_species_id();
+        newEffDamage = 0;
+        newEffAtked = false;
+        newEffBlownUp = false;
+        newEffFramesToRecover = oldEffFramesToRecover;
+        newEffDef1QuotaReduction = 0;
+        newEffPushbackVelX = globalPrimitiveConsts->no_lock_vel();
+        newEffPushbackVelY = globalPrimitiveConsts->no_lock_vel();
+        outClosestOffenderUd = 0;
+        outClosestOffenderBulletTeamId = 0;
+        outClosestOffenderScore = FLT_MAX;
+        outClosestOffenderPosDiff = Vec3::sZero();
         int effDodgeRdfCount = 0; 
         grantDodgeFrames(cc, nextChd, effDodgeRdfCount);
         newEffFramesToRecover = std::max(newEffFramesToRecover, effDodgeRdfCount);

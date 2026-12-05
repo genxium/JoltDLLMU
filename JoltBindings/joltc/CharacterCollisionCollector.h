@@ -255,30 +255,17 @@ public:
         return cnt;
     }
 
-    bool GetUd_NotThreadSafe(const int idx, uint64_t& outUd, ContactPoints& outContactPoints, Vec3& outWorldSpaceNorm, BodyID& outBodyID, SubShapeID& outSubShapeID) {
+    bool GetUd_NotThreadSafe(const int idx, uint64_t& outUd, ContactPoints& outContactPoints, Vec3& outWorldSpaceNorm, BodyID& outBodyID, SubShapeID& outSubShapeID, SubShapeID& outSelfSubShapeID, bool& outIsFirstOccurrence) {
+        if (0 > idx || idx >= size) return false;
         uint64_t cand = uds[idx];
-        if (seenUdsDuringReading_NotThreadSafe.count(cand)) return false;
         outUd = cand;
         outContactPoints = contactPointsPerUd[idx];
         outWorldSpaceNorm = worldSpaceNorms[idx];
         outBodyID = bodyIDs[idx];
         outSubShapeID = subShapeIDs[idx];
-        seenUdsDuringReading_NotThreadSafe.insert(cand);
-        return true;
-    }
-
-    /*
-    [REMINDER] Raw (non-deduping) access, used by multipart characters to aggregate ALL contacts of the same
-    bullet across sub-shapes before deciding "shield absorbed" vs "hurtbox damaged" (see "stepSingleChdState").
-    */
-    int GetRawCnt_Realtime() const {
-        return cnt;
-    }
-
-    bool GetRawEntry_NotThreadSafe(const int idx, uint64_t& outUd, SubShapeID& outSelfSubShapeID) {
-        if (0 > idx || idx >= size) return false;
-        outUd = uds[idx];
         outSelfSubShapeID = selfSubShapeIDs[idx];
+        outIsFirstOccurrence = (0 == seenUdsDuringReading_NotThreadSafe.count(cand));
+        seenUdsDuringReading_NotThreadSafe.insert(cand);
         return true;
     }
 
