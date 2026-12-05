@@ -584,6 +584,10 @@ public:
         JPH_ASSERT(lhs.debuff_count() == rhs.debuff_count());
         JPH_ASSERT(lhs.ivs_count() == rhs.ivs_count());
         JPH_ASSERT(lhs.kk_count() == rhs.kk_count());
+        const int knobCntToCompare = (lhs.kk_count() < static_cast<uint32_t>(lhs.kinematic_knobs_size()) ? static_cast<int>(lhs.kk_count()) : lhs.kinematic_knobs_size());
+        for (int i = 0; i < knobCntToCompare && i < rhs.kinematic_knobs_size(); i++) {
+            JPH_ASSERT(lhs.kinematic_knobs(i) == rhs.kinematic_knobs(i));
+        }
     }
 
     inline static void AssertNearlySame(const Bullet& lhs, const Bullet& rhs) {
@@ -845,17 +849,19 @@ protected:
 
     virtual inline const CharacterDownsync* immutableCurrChdPtrFromUd(uint64_t udt, uint64_t ud) const {
         if (UDT_PLAYER == udt) {
-            if (!transientUdToCurrPlayer.count(ud)) {
+            auto it = transientUdToCurrPlayer.find(ud);
+            if (it == transientUdToCurrPlayer.end()) {
                 return nullptr;
             }
-            return &(transientUdToCurrPlayer.at(ud)->chd());
+            return &(it->second->chd());
         }
 
-        if (!transientUdToCurrNpc.count(ud)) {
+        auto it = transientUdToCurrNpc.find(ud);
+        if (it == transientUdToCurrNpc.end()) {
             return nullptr;
         }
 
-        return &(transientUdToCurrNpc.at(ud)->chd());
+        return &(it->second->chd());
     }
 
     inline CharacterDownsync* mutableNextChdFromUd(uint64_t udt, uint64_t ud) const {
@@ -944,18 +950,42 @@ protected:
         }
     }
 
+    static inline void decodePartTag(const CompoundShape* compound, const SubShapeID& subShapeID, uint32_t& outPartIdx, uint32_t& outRole) {
+        SubShapeID remainder;
+        outPartIdx = compound->GetSubShapeIndexFromID(subShapeID, remainder);
+        outRole = roleOfTag(compound->GetCompoundUserData(outPartIdx));
+    }
+
+    static inline uint32_t roleOfSubShapeInCompound(const CompoundShape* compound, const SubShapeID& subShapeID) {
+        uint32_t partIdx = 0;
+        uint32_t role = 0;
+        decodePartTag(compound, subShapeID, partIdx, role);
+        return role;
+    }
+
     static inline uint32_t roleOfSubShape(const Shape* shape, const SubShapeID& subShapeID) {
         if (nullptr == shape || EShapeType::Compound != shape->GetType()) {
             return 0;
         }
-        const CompoundShape* compound = static_cast<const CompoundShape*>(shape);
-        SubShapeID remainder;
-        const uint32_t idx = compound->GetSubShapeIndexFromID(subShapeID, remainder);
-        return roleOfTag(compound->GetCompoundUserData(idx));
+        return roleOfSubShapeInCompound(static_cast<const CompoundShape*>(shape), subShapeID);
+    }
+
+    static inline uint32_t decodePartTagOfShape(const Shape* shape, const SubShapeID& subShapeID, uint32_t& outPartIdx) {
+        outPartIdx = 0;
+        if (nullptr == shape || EShapeType::Compound != shape->GetType()) {
+            return 0;
+        }
+        uint32_t role = 0;
+        decodePartTag(static_cast<const CompoundShape*>(shape), subShapeID, outPartIdx, role);
+        return role;
     }
 
     static inline bool isTerrainOnlySubShape(const Shape* shape, const SubShapeID& subShapeID) {
         return (3 == roleOfSubShape(shape, subShapeID));
+    }
+
+    static inline bool isTerrainOnlySubShape(const CompoundShape* compound, const SubShapeID& subShapeID) {
+        return (3 == roleOfSubShapeInCompound(compound, subShapeID));
     }
 
     static inline const CharacterPartConfig* partConfigOfSubShape(const CharacterConfig* cc, const Shape* shape, const SubShapeID& subShapeID) {
@@ -1245,6 +1275,14 @@ protected:
 
     bool FillInventorySlotFromConfig(const InventorySlotConfig* from, InventorySlot* to);
     bool FillInventoryFromConfig(const CharacterConfig* chConfig, CharacterDownsync* mutableChd, const CharacterBattleSpecificConfig* ccOverride);
+
+    void fillKinematicKnobsFromConfig(const CharacterConfig* cc, CharacterDownsync* mutableChd);
+
+    static inline void ensureKinematicKnobCapacity(CharacterDownsync* chd, const int requiredCnt) {
+        while (chd->kinematic_knobs_size() < requiredCnt) {
+            chd->add_kinematic_knobs(0.0f);
+        }
+    }
 
     /// The "init_skill_transit" table that actually decides whether a pattern yields a skill: a per-ud override wins over the species config.
     const google::protobuf::Map<int32_t, uint32_t>* effectiveInitSkillTransit(const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride) const;
@@ -1857,6 +1895,28 @@ public:
         }
     }
 
+    JPH::ValidateResult validateLhsCharacterContactWithCurrChd(const uint64_t udLhs, const uint64_t udtLhs,
+        const JPH::Body& lhs, // the "Character"
+        const CharacterDownsync* lhsCurrChd,
+        const uint64_t udRhs, const uint64_t udtRhs, const JPH::Body& rhs, const JPH::CollideShapeResult* inCollisionResult) const {
+        switch (udtLhs) {
+            case UDT_PLAYER: {
+                const AABox& lhsAABB = lhs.GetWorldSpaceBounds();
+                auto lhsNextPlayer = transientUdToNextPlayer.at(udLhs);
+                auto& lhsNextChd = lhsNextPlayer->chd();
+                return validateLhsCharacterContact(udLhs, udtLhs, &lhsAABB, lhsCurrChd, &lhsNextChd, udRhs, udtRhs, rhs, inCollisionResult);
+            }
+            case UDT_NPC: {
+                const AABox& lhsAABB = lhs.GetWorldSpaceBounds();
+                auto lhsNextNpc = transientUdToNextNpc.at(udLhs);
+                auto& lhsNextChd = lhsNextNpc->chd();
+                return validateLhsCharacterContact(udLhs, udtLhs, &lhsAABB, lhsCurrChd, &lhsNextChd, udRhs, udtRhs, rhs, inCollisionResult);
+            }
+            default:
+                return JPH::ValidateResult::AcceptContact;
+        }
+    }
+
     virtual JPH::ValidateResult validateLhsCharacterAimingRayContact(const uint64_t udtLhs, const CharacterDownsync* lhsCurrChd, const CharacterDownsync* lhsNextChd, const uint64_t udRhs, const uint64_t udtRhs, const Body& rhs) const {
         if (transientSlipJumpableUds.count(udRhs)) {
             // [REMINDER] Intentionally NOT including "transientUdToStairsP" or "transientUdToStairsN" here, because they usually look impenetrable.
@@ -2241,13 +2301,15 @@ public:
         OnContactCommon(inBody1, inBody2, inManifold, ioSettings);
     }
 
-    bool partNeverBlocksCharacters(uint64_t udt, uint64_t ud, const Shape* shape, const SubShapeID& subShapeID) const {
-        const CharacterDownsync* chd = immutableCurrChdPtrFromUd(udt, ud);
-        if (nullptr == chd) {
+    bool partNeverBlocksCharacters(const CharacterDownsync* chd, const Shape* shape, const uint32_t partIdx) const {
+        if (nullptr == chd || nullptr == shape || EShapeType::Compound != shape->GetType()) {
             return false;
         }
-        const CharacterPartConfig* part = partConfigOfSubShape(getCc(chd->species_id()), shape, subShapeID);
-        return (nullptr != part && !partServesAsGroundOrWall(*part));
+        const CharacterConfig* cc = getCc(chd->species_id());
+        if (nullptr == cc || partIdx >= static_cast<uint32_t>(cc->parts_size())) {
+            return false;
+        }
+        return !partServesAsGroundOrWall(cc->parts(partIdx));
     }
 
     // Called to validate if a contact should be allowed.
@@ -2354,16 +2416,23 @@ public:
 
         const JPH::CollideShapeResult effCollisionResult = (needCharacterSwap ? inCollisionResult.Reversed() : inCollisionResult);
 
+        const CharacterDownsync* lhsCurrChd = (UDT_PLAYER == udt1 || UDT_NPC == udt1 ? immutableCurrChdPtrFromUd(udt1, ud1) : nullptr);
+        const CharacterDownsync* rhsCurrChd = (UDT_PLAYER == udt2 || UDT_NPC == udt2 ? immutableCurrChdPtrFromUd(udt2, ud2) : nullptr);
+
+        uint32_t lhsPartIdx = 0, rhsPartIdx = 0;
+        const uint32_t lhsPartRole = decodePartTagOfShape(lhs->GetShape(), effCollisionResult.mSubShapeID1, lhsPartIdx);
+        const uint32_t rhsPartRole = decodePartTagOfShape(rhs->GetShape(), effCollisionResult.mSubShapeID2, rhsPartIdx);
+
         /*
         [REMINDER] Multipart veto: a "CPK_TERRAIN_ONLY" sub-shape (leg) only exists for obstacles/traps, i.e. it
         never blocks characters or bullets but still supports the body and stops it at walls. Because the two
         sub-shape IDs belong to "lhs"/"rhs" respectively (and "effCollisionResult" already accounts for the swap),
         both sides must be tested.
         */
-        if (isTerrainOnlySubShape(lhs->GetShape(), effCollisionResult.mSubShapeID1) && !acceptsTerrainOnlyPeer(udt2)) {
+        if (3 == lhsPartRole && !acceptsTerrainOnlyPeer(udt2)) {
             return JPH::ValidateResult::RejectContact;
         }
-        if (isTerrainOnlySubShape(rhs->GetShape(), effCollisionResult.mSubShapeID2) && !acceptsTerrainOnlyPeer(udt1)) {
+        if (3 == rhsPartRole && !acceptsTerrainOnlyPeer(udt1)) {
             return JPH::ValidateResult::RejectContact;
         }
 
@@ -2372,10 +2441,10 @@ public:
         here, otherwise the contact constraint would still push the character even though it can no longer become its
         "ground_ud"/"wall_ud". Arms keep colliding with obstacles/traps and still absorb bullets (a separate path).
         */
-        if ((UDT_PLAYER == udt1 || UDT_NPC == udt1) && partNeverBlocksCharacters(udt2, ud2, rhs->GetShape(), effCollisionResult.mSubShapeID2)) {
+        if ((UDT_PLAYER == udt1 || UDT_NPC == udt1) && partNeverBlocksCharacters(rhsCurrChd, rhs->GetShape(), rhsPartIdx)) {
             return JPH::ValidateResult::RejectContact;
         }
-        if ((UDT_PLAYER == udt2 || UDT_NPC == udt2) && partNeverBlocksCharacters(udt1, ud1, lhs->GetShape(), effCollisionResult.mSubShapeID1)) {
+        if ((UDT_PLAYER == udt2 || UDT_NPC == udt2) && partNeverBlocksCharacters(lhsCurrChd, lhs->GetShape(), lhsPartIdx)) {
             return JPH::ValidateResult::RejectContact;
         }
 
@@ -2383,7 +2452,10 @@ public:
         {
         case UDT_PLAYER:
         case UDT_NPC:
-            return validateLhsCharacterContact(ud1, udt1, *lhs, ud2, udt2, *rhs, &effCollisionResult);
+            if (nullptr == lhsCurrChd) {
+                return validateLhsCharacterContact(ud1, udt1, *lhs, ud2, udt2, *rhs, &effCollisionResult);
+            }
+            return validateLhsCharacterContactWithCurrChd(ud1, udt1, *lhs, lhsCurrChd, ud2, udt2, *rhs, &effCollisionResult);
         case UDT_BL:
             return validateLhsBulletContact(ud1, *lhs, ud2, udt2, *rhs);
         default:

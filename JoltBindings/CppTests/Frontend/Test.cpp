@@ -13560,6 +13560,10 @@ bool runTestCase59(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     return true;
 }
 
+bool runTestCase60(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
+bool runTestCase61(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
+bool runTestCase62(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
+
 int main(int argc, char** argv)
 {
 #ifndef NDEBUG
@@ -14070,6 +14074,9 @@ int main(int argc, char** argv)
     runTestCase57(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase58(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase59(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase60(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase61(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase62(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
 
     // clean up
     // [REMINDER] "startRdf" and "startRdf" will be automatically deallocated by the destructor of "wsReq"
@@ -14094,3 +14101,365 @@ int APIENTRY WinMain(HINSTANCE hInstance,
     return main(__argc, __argv);
 }
 #endif
+
+uint32_t findMeleeBladeSkillId() {
+    for (auto& [candSkillId, candSkill] : globalConfigConsts->skill_configs()) {
+        if (1 <= candSkill.hits_size() && BulletType::Melee == candSkill.hits(0).b_type() && candSkill.hits(0).remains_upon_hit() && 10 == candSkill.hits(0).damage() && 12 == (int)candSkill.hits(0).hitbox_half_size_x()) {
+            return candSkillId;
+        }
+    }
+    std::cerr << "Couldn't find a 12x17 RemainsUponHit melee blade skill (Damage=10), is 'PbSkills.BasicBladeHit1' missing?" << std::endl;
+    exit(1);
+}
+
+enum GolemVerdictScenario {
+    GVS_ShieldArmOnly = 0,    // bullet box fully inside the SHIELD arm (x in [68,96], y in [201,249])
+    GVS_CapsuleOnly = 1,      // bullet box fully inside the core capsule, clear of arm/head/legs
+    GVS_CapsulePlusHead = 2,  // bullet box overlapping BOTH the capsule (hurtbox 80) and the head (hurtbox 100)
+};
+
+RenderFrame* mockGolemVerdictStartRdf(const GolemVerdictScenario scenario, google::protobuf::Arena* theAllocator) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    const int roomCapacity = 1;
+    auto* startRdf = TestHelper::NewPreallocatedRdf(roomCapacity, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    uint32_t pickableIdCounter = 1;
+    uint32_t npcIdCounter = 1;
+    uint32_t bulletIdCounter = 1;
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+
+    auto player1 = startRdf->mutable_players(0);
+    auto playerCh1 = player1->mutable_chd();
+    auto playerCh1Species = chSpecies.bountyhunter();
+    auto cc1 = characterConfigs[playerCh1Species];
+    playerCh1->set_x(+0);
+    playerCh1->set_y(100);
+    playerCh1->set_speed(cc1.speed());
+    playerCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    playerCh1->set_frames_to_recover(0);
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_hp(cc1.hp());
+    playerCh1->set_species_id(playerCh1Species);
+    playerCh1->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_w(1);
+
+    auto npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(npcIdCounter++);
+    npc1->set_goal_as_npc(NpcGoal::NIdle);
+    auto npcCh1 = npc1->mutable_chd();
+    auto golemSpecies = chSpecies.golem();
+    auto golemCc = characterConfigs[golemSpecies];
+    npcCh1->set_x(+0);
+    npcCh1->set_y(100);
+    npcCh1->set_speed(golemCc.speed());
+    npcCh1->set_ch_state(CharacterState::Idle1);
+    npcCh1->set_frames_to_recover(0);
+    npcCh1->set_q_w(1); // facing +x so the shield arm sits at "joint_offset_x=82"
+    npcCh1->set_aiming_q_w(1);
+    npcCh1->set_hp(golemCc.hp());
+    npcCh1->set_species_id(golemSpecies);
+    // Same team as the player: no hunting (see "runTestCase51"). The bullets are team 2, hence hostile to the Golem.
+    npcCh1->set_bullet_team_id(1);
+
+    float bulletX = 0, bulletY = 0;
+    switch (scenario) {
+    case GVS_ShieldArmOnly:   bulletX = 82.0f; bulletY = 225.0f; break;
+    case GVS_CapsuleOnly:     bulletX = 0.0f;  bulletY = 250.0f; break;
+    case GVS_CapsulePlusHead: bulletX = 0.0f;  bulletY = 318.0f; break;
+    default: JPH_ASSERT(false);
+    }
+
+    auto bl1 = startRdf->mutable_bullets(0);
+    bl1->set_id(bulletIdCounter++);
+    bl1->set_skill_id(findHopperMissileDemoSkillId());
+    bl1->set_active_skill_hit(2); // the lock-only variant without vision
+    bl1->set_bl_state(BulletState::Active);
+    bl1->set_frames_in_bl_state(0);
+    bl1->set_x(bulletX);
+    bl1->set_y(bulletY);
+    bl1->set_q_w(1);
+    bl1->set_team_id(2);
+    bl1->set_offender_ud(0);
+    bl1->set_originated_render_frame_id(startRdf->id());
+
+    startRdf->set_npc_id_counter(npcIdCounter);
+    startRdf->set_npc_count(npcIdCounter - 1);
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+    startRdf->set_bullet_count(bulletIdCounter - 1);
+    startRdf->set_pickable_id_counter(pickableIdCounter);
+    return startRdf;
+}
+
+bool runGolemVerdictScenario(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const GolemVerdictScenario scenario, const char* label, const int expectedHpDelta, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockGolemVerdictStartRdf(scenario, theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const auto chSpecies = globalPrimitiveConsts->ch_species();
+    const auto golemSpecies = chSpecies.golem();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const auto golemCc = characterConfigs[golemSpecies];
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + 16;
+    int newChaserRdfId = 0;
+    int minGolemHp = golemCc.hp();
+    bool scenarioOk = true;
+    while (outerTimerRdfId < loopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+        auto outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        JPH_ASSERT(nullptr != outerTimerRdf);
+        auto& golemChd = outerTimerRdf->npcs(0).chd();
+        minGolemHp = std::min<int>(minGolemHp, golemChd.hp());
+        outerTimerRdfId++;
+    }
+    const int expectedHp = golemCc.hp() + expectedHpDelta;
+    if (minGolemHp != expectedHp) {
+        std::cerr << "GolemVerdictScenario(" << label << ")/expected hp=" << expectedHp << ", got " << minGolemHp << std::endl;
+        scenarioOk = false;
+    }
+    std::cout << "GolemVerdictScenario(" << label << ")/hpAtStart=" << golemCc.hp() << ", hpAtEnd=" << minGolemHp << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return scenarioOk;
+}
+
+bool runTestCase60(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = runGolemVerdictScenario(reusedBattle, hulls, GVS_ShieldArmOnly, "shieldArmOnly", 0, inSingleJoinIndex, theAllocator);
+    ok &= runGolemVerdictScenario(reusedBattle, hulls, GVS_CapsuleOnly, "capsuleOnly", -8, inSingleJoinIndex, theAllocator);
+    ok &= runGolemVerdictScenario(reusedBattle, hulls, GVS_CapsulePlusHead, "capsulePlusHead", -10, inSingleJoinIndex, theAllocator);
+    if (!ok) {
+        std::cerr << "Failed TestCase60: multipart shield-absorb & hurtbox-yield verdicts" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase60: shield arm absorbs, capsule yields 80%, capsule+head yields max 100%" << std::endl << std::endl;
+    return true;
+}
+
+RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::protobuf::Arena* theAllocator) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    const int roomCapacity = 1;
+    auto* startRdf = TestHelper::NewPreallocatedRdf(roomCapacity, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    uint32_t pickableIdCounter = 1;
+    uint32_t npcIdCounter = 1;
+    uint32_t bulletIdCounter = 1;
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+
+    auto player1 = startRdf->mutable_players(0);
+    auto playerCh1 = player1->mutable_chd();
+    auto playerCh1Species = chSpecies.bountyhunter();
+    auto cc1 = characterConfigs[playerCh1Species];
+    playerCh1->set_x(+0);
+    playerCh1->set_y(100);
+    playerCh1->set_speed(cc1.speed());
+    playerCh1->set_ch_state(inDodgingState ? CharacterState::Sliding : CharacterState::Idle1);
+    playerCh1->set_frames_in_ch_state(7); // ">= startup_frames(6)" as required by "shouldGrantDodgeByBulletHit" (startup must have ELAPSED)
+    playerCh1->set_frames_to_recover(0);
+    playerCh1->set_ground_ud(1); // dodge requires "0 != ground_ud"; recomputed from the floor contact on the next step anyway
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_hp(cc1.hp());
+    playerCh1->set_species_id(playerCh1Species);
+    playerCh1->set_bullet_team_id(1);
+    playerCh1->set_active_skill_id(findHopperMissileDemoSkillId());
+    playerCh1->set_active_skill_hit(2);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_w(1);
+
+    // Two hostile (team 2) bullets overlapping the player's capsule at spawn; each deals Damage=10 unless annihilated.
+    auto bl1 = startRdf->mutable_bullets(0);
+    bl1->set_id(bulletIdCounter++);
+    bl1->set_skill_id(findHopperMissileDemoSkillId());
+    bl1->set_active_skill_hit(2);
+    bl1->set_bl_state(BulletState::Active);
+    bl1->set_frames_in_bl_state(0);
+    bl1->set_x(+0);
+    bl1->set_y(120);
+    bl1->set_q_w(1);
+    bl1->set_team_id(2);
+    bl1->set_offender_ud(0);
+    bl1->set_originated_render_frame_id(startRdf->id());
+
+    auto bl2 = startRdf->mutable_bullets(1);
+    bl2->set_id(bulletIdCounter++);
+    bl2->set_skill_id(findHopperMissileDemoSkillId());
+    bl2->set_active_skill_hit(2);
+    bl2->set_bl_state(BulletState::Active);
+    bl2->set_frames_in_bl_state(0);
+    bl2->set_x(+1);
+    bl2->set_y(121);
+    bl2->set_q_w(1);
+    bl2->set_team_id(2);
+    bl2->set_offender_ud(0);
+    bl2->set_originated_render_frame_id(startRdf->id());
+
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+    startRdf->set_bullet_count(bulletIdCounter - 1);
+    startRdf->set_pickable_id_counter(pickableIdCounter);
+    return startRdf;
+}
+
+bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const bool inDodgingState, const char* label, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockDodgeAnnihilateStartRdf(inDodgingState, theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    auto cc1 = characterConfigs[chSpecies.bountyhunter()];
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + 12;
+    int newChaserRdfId = 0;
+    int minP1Hp = cc1.hp();
+    bool sawDodgeFrames = false;
+    bool scenarioOk = true;
+    while (outerTimerRdfId < loopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+        auto outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        JPH_ASSERT(nullptr != outerTimerRdf);
+        auto& p1Chd = outerTimerRdf->players(0).chd();
+        if (0 < p1Chd.frames_invincible()) sawDodgeFrames = true;
+        if (inDodgingState) {
+            if (cc1.hp() != p1Chd.hp()) {
+                std::cerr << "DodgeAnnihilate(" << label << ")/dodge must annihilate ALL bullet damage, but hp=" << p1Chd.hp() << " at rdf=" << outerTimerRdfId << std::endl;
+                scenarioOk = false;
+            }
+            if (CharacterState::Atked1 == p1Chd.ch_state()) {
+                std::cerr << "DodgeAnnihilate(" << label << ")/dodge must annihilate stun frames, but ch_state=Atked1 at rdf=" << outerTimerRdfId << std::endl;
+                scenarioOk = false;
+            }
+        }
+        minP1Hp = std::min<int>(minP1Hp, p1Chd.hp());
+        outerTimerRdfId++;
+    }
+    if (inDodgingState && !sawDodgeFrames) {
+        std::cerr << "DodgeAnnihilate(" << label << ")/dodge frames were never granted" << std::endl;
+        scenarioOk = false;
+    }
+    if (!inDodgingState && minP1Hp >= cc1.hp()) {
+        std::cerr << "DodgeAnnihilate(" << label << ")/contrast case: bullets never dealt damage, so the dodge case proves nothing" << std::endl;
+        scenarioOk = false;
+    }
+    std::cout << "DodgeAnnihilate(" << label << ")/hpAtStart=" << cc1.hp() << ", hpAtEnd=" << minP1Hp << ", sawDodgeFrames=" << sawDodgeFrames << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return scenarioOk;
+}
+
+bool runTestCase61(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = runDodgeAnnihilateScenario(reusedBattle, hulls, true, "dodging", inSingleJoinIndex, theAllocator);
+    ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, false, "contrastNoDodge", inSingleJoinIndex, theAllocator);
+    if (!ok) {
+        std::cerr << "Failed TestCase61: dodge annihilate-all" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase61: dodge annihilates ALL bullet damage/stun/pushback; contrast bullets deal damage without dodge" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase62(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    auto characterConfigs = globalConfigConsts->character_configs();
+
+    auto player1 = startRdf->mutable_players(0);
+    auto playerCh1 = player1->mutable_chd();
+    auto playerCh1Species = chSpecies.bountyhunter();
+    auto cc1 = characterConfigs[playerCh1Species];
+    playerCh1->set_x(-50);
+    playerCh1->set_y(100);
+    playerCh1->set_speed(cc1.speed());
+    playerCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_hp(cc1.hp());
+    playerCh1->set_species_id(playerCh1Species);
+    playerCh1->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_w(1);
+
+    uint32_t bulletIdCounter = 1;
+    auto bl1 = startRdf->mutable_bullets(0);
+    bl1->set_id(bulletIdCounter++);
+    bl1->set_skill_id(findMeleeBladeSkillId());
+    bl1->set_active_skill_hit(1);
+    bl1->set_bl_state(BulletState::Active);
+    bl1->set_frames_in_bl_state(0);
+    bl1->set_x(+0);
+    bl1->set_y(120);
+    bl1->set_q_w(1);
+    bl1->set_team_id(2);
+    bl1->set_offender_ud(0);
+    bl1->set_originated_render_frame_id(startRdf->id());
+
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+    startRdf->set_bullet_count(bulletIdCounter - 1);
+    startRdf->set_pickable_id_counter(1);
+
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + 5;
+    int newChaserRdfId = 0;
+    int finalBulletCount = -1;
+    int firstSteppedRdfBulletCount = -1;
+    bool scenarioOk = true;
+    while (outerTimerRdfId < loopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+        auto outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        JPH_ASSERT(nullptr != outerTimerRdf);
+        finalBulletCount = outerTimerRdf->bullet_count();
+        if (globalPrimitiveConsts->starting_render_frame_id() + 1 == outerTimerRdfId) firstSteppedRdfBulletCount = finalBulletCount;
+        if (cc1.hp() != outerTimerRdf->players(0).chd().hp()) {
+            std::cerr << "MeleeNoOffender/expected no damage, but hp=" << outerTimerRdf->players(0).chd().hp() << " at rdf=" << outerTimerRdfId << std::endl;
+            scenarioOk = false;
+        }
+        outerTimerRdfId++;
+    }
+    if (0 != finalBulletCount) {
+        std::cerr << "MeleeNoOffender/expected the offender-less melee bullet to be retired, but bullet_count=" << finalBulletCount << std::endl;
+        scenarioOk = false;
+    }
+    if (0 != firstSteppedRdfBulletCount) {
+        std::cerr << "MeleeNoOffender/expected the bullet to be retired on the first stepped rdf, but bullet_count=" << firstSteppedRdfBulletCount << std::endl;
+        scenarioOk = false;
+    }
+    std::cout << "MeleeNoOffender/firstSteppedRdfBulletCount=" << firstSteppedRdfBulletCount << ", finalBulletCount=" << finalBulletCount << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!scenarioOk) {
+        std::cerr << "Failed TestCase62: melee bullet without a live character offender must retire as a no-op" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase62: melee bullet with offender_ud=0 retires as a no-op without terminating the process" << std::endl << std::endl;
+    return true;
+}

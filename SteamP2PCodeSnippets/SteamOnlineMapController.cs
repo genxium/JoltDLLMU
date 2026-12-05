@@ -64,6 +64,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected const int RESYNC_RETRANSMIT_WINDOW_IFD = 320; // ~21s of battle (1 ifd == 4 rdf), i.e. wider than RESYNC_BRAKE_MAX_RDF
     protected const int RESYNC_RETRANSMIT_BATCH_IFD = 320;
     protected const int RESYNC_WAIT_LOG_INTERVAL_RDF = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // ~1s between "[RESYNC-WAIT]" heartbeat lines
+    protected const float RESYNC_NO_ACK_TIMEOUT_MILLIS = 3000.0f;
+    protected int resyncLastObservedUdpLcacIfdId = -2;
+    protected float resyncLastUdpLcacAdvanceAtRealtime = 0.0f;
+    protected bool resyncBrakeGaveUp = false;
     protected bool resyncTimerGapBrake = false;
     protected int resyncBrakeRdfCnt = 0;
     protected int resyncLastRetransmitRdfId = -1;
@@ -267,6 +271,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
     public void OnSessionWithPeerFailed(in ulong peerUlSteamID, in uint peerJoinIndex) {
         Debug.Log($"OnSessionWithPeerFailed with peerUlSteamID={peerUlSteamID}, peerJoinIndex={peerJoinIndex}, battleState={battleState}, currentLobbyId={p2pSessionManager.GetCurrentLobbyId()}, thread ud={Thread.CurrentThread.ManagedThreadId}.");
+        p2pSessionManager.AddDisconnectedRecord(peerJoinIndex, $"OnSessionWithPeerFailed/peerUlSteamID={peerUlSteamID}");
     }
 
     public bool AddInactiveJoinIndexMask(in uint joinIndex) {
@@ -936,6 +941,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 }
 
                 SteamNetworkDoctor.Instance.LogLocalRequiredIfdId(localRequiredIfdId);
+                if (resyncLastObservedUdpLcacIfdId != newUdpLcacIfdId) {
+                    resyncLastObservedUdpLcacIfdId = newUdpLcacIfdId;
+                    resyncLastUdpLcacAdvanceAtRealtime = Time.realtimeSinceStartup;
+                }
                 int chaserRdfIdValueNow = newChaserRdfId;
                 if (useFreezingLockStep && !acLagShouldLockStep && !ifdFrontShouldLockStep) {
                     var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: freezeIfdLagThresHold, p2pSessionManager.GetDisconnectedPeerJoinIndices());
@@ -960,7 +969,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                                 Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] stopped waiting without the host catching up, because (selfIsOwner={resyncSelfIsOwner}, peerConnected={resyncPeerConnected}); ifdLag={ifdLag}, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
                             }
                             resyncTimerGapBrake = false;
-                        } else if (resyncLogEnabled && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
+                        } else if (resyncLogEnabled && resyncPeerConnected && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
                             // [RESYNC] We can't be the one waiting here (we're the owner, or the peer is gone), but the
                             // same large "ifdLag" means OUR front is stuck for lack of the other side's confirmations.
                             if (0 >= resyncWaitLogRdfCnt) {
@@ -970,11 +979,12 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                                 --resyncWaitLogRdfCnt;
                             }
                         }
-                    } else if (!resyncTimerGapBrake && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
+                    } else if (!resyncTimerGapBrake && !resyncBrakeGaveUp && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
                         resyncTimerGapBrake = true;
                         resyncBrakeRdfCnt = 0;
                         resyncWaitLogRdfCnt = 0;
                         resyncLastRetransmitRdfId = -1;
+                        resyncLastUdpLcacAdvanceAtRealtime = Time.realtimeSinceStartup;
                         resyncRetransmitSentCnt = 0;
                         resyncRetransmitEmptyCnt = 0;
                         resyncRetransmitLastBytes = 0;
@@ -993,6 +1003,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     if (resyncTimerGapBrake && RESYNC_BRAKE_MAX_RDF <= resyncBrakeRdfCnt) {
                         Debug.LogError($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] GIVING UP after resyncBrakeRdfCnt={resyncBrakeRdfCnt} >= RESYNC_BRAKE_MAX_RDF={RESYNC_BRAKE_MAX_RDF}: proceeding with a divergent clock rather than freezing forever, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}, retransmit(sent={resyncRetransmitSentCnt}, empty={resyncRetransmitEmptyCnt}, lastBytes={resyncRetransmitLastBytes}, lastIfd=[{resyncRetransmitLastStIfdId}, {resyncRetransmitLastEdIfdId}])");
                         resyncTimerGapBrake = false;
+                        resyncBrakeGaveUp = true;
                         ifdFrontShouldFreeze = false;
                     }
 
@@ -1028,6 +1039,18 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     OnBattleStopped($"@csharpTimerRdfId={csharpTimerRdfId} localTimerEnded");
                     StartCoroutine(delayToShowSettlementPanel());
                 }
+                return;
+            }
+
+            if (resyncTimerGapBrake && 0 < resyncRetransmitSentCnt && RESYNC_NO_ACK_TIMEOUT_MILLIS <= (Time.realtimeSinceStartup - resyncLastUdpLcacAdvanceAtRealtime) * 1000.0f) {
+                uint hostJoinIndex = p2pSessionManager.GetJoinIndexInLobby(p2pSessionManager.GetCurrentLobbyOwnerId().m_SteamID);
+                bool hostDisconnected = (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != hostJoinIndex) && p2pSessionManager.AddDisconnectedRecord(hostJoinIndex, "resyncNoAckDeadManSwitch");
+                Debug.LogError($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] ABORTING the timer-gap brake after {((Time.realtimeSinceStartup - resyncLastUdpLcacAdvanceAtRealtime) * 1000.0f):F0}ms without an acknowledgement (hostJoinIndex={hostJoinIndex}, hostDisconnected={hostDisconnected}): our replays are not being consumed, so waiting can only freeze the match, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
+                resyncTimerGapBrake = false;
+                resyncBrakeGaveUp = true;
+                ifdFrontShouldFreeze = false;
+                ifdFrontShouldLockStep = false;
+                acLagShouldLockStep = false;
                 return;
             }
 
@@ -1313,6 +1336,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         resyncTimerGapBrake = false;
         resyncBrakeRdfCnt = 0;
         resyncLastRetransmitRdfId = -1;
+        resyncBrakeGaveUp = false;
+        resyncLastObservedUdpLcacIfdId = -2;
+        resyncLastUdpLcacAdvanceAtRealtime = Time.realtimeSinceStartup;
         frozenRdfCount = 0;
         frozenGracingRdfCnt = 0;
         localTimerEnded = false;

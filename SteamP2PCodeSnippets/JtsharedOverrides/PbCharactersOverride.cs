@@ -229,7 +229,7 @@ namespace JoltCSharp {
             GOLEM.DyingCapsuleHalfHeight = (15.0f);
             GOLEM.DimmedCapsuleRadius = (20.0f);
             GOLEM.DimmedCapsuleHalfHeight = (15.0f);
-            GOLEM.CoreCapsuleOffsetY = (113.0f);
+            GOLEM.CoreCapsuleOffsetY = (96.0f);
 
             GOLEM.Parts[2].JointOffsetX = (50.0f);
             GOLEM.Parts[2].JointOffsetY = (68.0f);
