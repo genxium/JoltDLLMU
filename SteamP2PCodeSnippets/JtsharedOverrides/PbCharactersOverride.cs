@@ -236,10 +236,10 @@ namespace JoltCSharp {
             GOLEM.Parts[2].BoxHalfSizeX = (14.0f);
             GOLEM.Parts[2].BoxHalfSizeY = (21.0f);
 
-            GOLEM.Parts[1].JointOffsetX = (32.0f);
-            GOLEM.Parts[1].JointOffsetY = (141.0f);
-            GOLEM.Parts[1].BoxHalfSizeX = (12.0f);
-            GOLEM.Parts[1].BoxHalfSizeY = (9.0f);
+            GOLEM.Parts[1].JointOffsetX = (28.0f);
+            GOLEM.Parts[1].JointOffsetY = (145.0f);
+            GOLEM.Parts[1].BoxHalfSizeX = (11.0f);
+            GOLEM.Parts[1].BoxHalfSizeY = (7.0f);
 
             rectifyByPPU();
 

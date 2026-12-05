@@ -184,6 +184,7 @@ public class SteamP2PSessionManager {
         localDownsyncSnapshotBytesBuffer.Clear();
         localUpsyncSnapshotBytesBuffer.Clear();
         disconnectedPeerJoinIndices.Clear();
+        suspectedDisconnectingSinceTick.Clear();
 
         setPassiveCallbacks();
 
@@ -234,17 +235,74 @@ public class SteamP2PSessionManager {
     protected SteamBinding[] lockedLobbyMemberBindings;
     protected SteamNetworkingIdentity[] lockedMemberIdentities;
     protected Dictionary<ulong, uint> lockedLobbyMemberUlSteamIdToJoinIndex;
-    protected HashSet<uint> disconnectedPeerJoinIndices = new HashSet<uint>();
-    public HashSet<uint> GetDisconnectedPeerJoinIndices() {
-        return disconnectedPeerJoinIndices;
+    // Concurrent because "send"/"ownerSignalSend" read it on their own tasks while the main thread adds entries and the
+    // recv loops remove them.
+    protected readonly ConcurrentDictionary<uint, byte> disconnectedPeerJoinIndices = new ConcurrentDictionary<uint, byte>();
+    public int GetDisconnectedPeerJoinIndicesCount() {
+        return disconnectedPeerJoinIndices.Count;
+    }
+
+    // A session failure is not a peer leave. "disconnectedPeerJoinIndices" also silences sends (see the
+    // "disconnectedPeerJoinIndices.ContainsKey" guard in "send"), which would silence the "AutoRestartBrokenSession"
+    // retry that is supposed to re-run ICE. A failed session therefore lands here first: still transmitted to, and
+    // without an inactive mask, until it either answers or times out in "SteamOnlineMapController". Concurrent because
+    // the background recv loops clear it on inbound traffic while the main thread sweeps for expiry.
+    protected ConcurrentDictionary<uint, long> suspectedDisconnectingSinceTick = new ConcurrentDictionary<uint, long>();
+
+    // Monotonic millisecond clock for the suspicion window. "Environment.TickCount64" does not exist in Unity's
+    // netstandard profile, and "System.Diagnostics" is spelled out because importing it would make "Debug" ambiguous.
+    public static long NowMonotonicMillis() {
+        return (long)(System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+    }
+
+    public bool MarkPeerSuspectedDisconnecting(in uint peerJoinIndex, in string motivation) {
+        if (suspectedDisconnectingSinceTick.TryAdd(peerJoinIndex, NowMonotonicMillis())) {
+            Debug.Log($"[SUSPECT] peerJoinIndex={peerJoinIndex} suspectedDisconnecting since={NowMonotonicMillis()}ms: {motivation}");
+            return true;
+        }
+        return false;
+    }
+
+    public bool ClearSuspectedDisconnecting(in uint peerJoinIndex, in string motivation) {
+        if (suspectedDisconnectingSinceTick.TryRemove(peerJoinIndex, out long sinceTick)) {
+            long elapsedMillis = NowMonotonicMillis() - sinceTick;
+            Debug.Log($"[SUSPECT] peerJoinIndex={peerJoinIndex} suspectedDisconnecting cleared after {elapsedMillis}ms (since={sinceTick}ms): {motivation}");
+            return true;
+        }
+        return false;
+    }
+
+    // Atomic "take": the sweeper claims an entry before acting on it, so a background "ClearSuspectedDisconnecting"
+    // (inbound traffic) either wins the race outright or is left with nothing to clear -- it can never be overwritten by
+    // a forfeit that was decided from a stale snapshot.
+    public bool TryClaimSuspectedDisconnecting(in uint peerJoinIndex, out long sinceTick) {
+        return suspectedDisconnectingSinceTick.TryRemove(peerJoinIndex, out sinceTick);
+    }
+
+    public void RestoreSuspectedDisconnecting(in uint peerJoinIndex, in long sinceTick) {
+        suspectedDisconnectingSinceTick.TryAdd(peerJoinIndex, sinceTick);
+    }
+
+    public uint[] GetSuspectedDisconnectingPeerJoinIndices() {
+        if (suspectedDisconnectingSinceTick.IsEmpty) {
+            return Array.Empty<uint>();
+        }
+        var keys = new uint[suspectedDisconnectingSinceTick.Count];
+        int i = 0;
+        foreach (var kv in suspectedDisconnectingSinceTick) {
+            keys[i++] = kv.Key;
+        }
+        return keys;
     }
 
     public bool AddDisconnectedRecord(in uint peerJoinIndex, in string motivation) {
-        if (!disconnectedPeerJoinIndices.Contains(peerJoinIndex)) {
-            disconnectedPeerJoinIndices.Add(peerJoinIndex);
-            var single = lockedMemberIdentities[peerJoinIndex - 1];
-            SteamNetworkingMessages.CloseSessionWithUser(ref single);
-            Debug.Log($"Closed SteamNetworkingMessages session with {single.GetSteamID()}, peerJoinIndex={peerJoinIndex}: AddDisconnectedRecord/{motivation}");
+        if (disconnectedPeerJoinIndices.TryAdd(peerJoinIndex, 0)) {
+            // Also reached from the "suspectedDisconnecting" timeout, where the member arrays can already be released.
+            if (null != lockedMemberIdentities && 1 <= peerJoinIndex && peerJoinIndex <= lockedMemberIdentities.Length) {
+                var single = lockedMemberIdentities[peerJoinIndex - 1];
+                SteamNetworkingMessages.CloseSessionWithUser(ref single);
+                Debug.Log($"Closed SteamNetworkingMessages session with {single.GetSteamID()}, peerJoinIndex={peerJoinIndex}: AddDisconnectedRecord/{motivation}");
+            }
             if (null != map) {
                 map.AddInactiveJoinIndexMask(peerJoinIndex);
             }
@@ -255,8 +313,10 @@ public class SteamP2PSessionManager {
     }
 
     public bool RemoveDisconnectedRecord(in uint joinIndex, in string motivation) {
-        if (disconnectedPeerJoinIndices.Contains(joinIndex)) {
-            disconnectedPeerJoinIndices.Remove(joinIndex);
+        // Any inbound traffic proves the link is back, so a suspicion left by an earlier session failure ends
+        // here too. Called from the background recv loops, hence the concurrent container.
+        ClearSuspectedDisconnecting(joinIndex, motivation);
+        if (disconnectedPeerJoinIndices.TryRemove(joinIndex, out _)) {
             if (null != map) {
                 map.RemoveInactiveJoinIndexMask(joinIndex);
             }
@@ -361,6 +421,7 @@ public class SteamP2PSessionManager {
 
             SteamMatchmaking.SetLobbyMemberData(m_currentLobbyId, GDK_CH_SPECIES, JoltWsSessionManager.Instance.GetSpeciesId().ToString());
             disconnectedPeerJoinIndices.Clear();
+            suspectedDisconnectingSinceTick.Clear();
             map.OnLobbyEntered();
         } else if (EChatRoomEnterResponse.k_EChatRoomEnterResponseFull == resp) {
             if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING == battleState) {
@@ -880,7 +941,7 @@ public class SteamP2PSessionManager {
                                     localDownsyncSnapshotBytesBuffer.Enqueue(toSendBuffer);
                                 } else {
                                     uint joinIndex = (uint)i + 1;
-                                    if (disconnectedPeerJoinIndices.Contains(joinIndex)) {
+                                    if (disconnectedPeerJoinIndices.ContainsKey(joinIndex)) {
                                         continue;
                                     }
                                     //Debug.Log($"Sending DOWNSYNC_SNAPSHOT_IO_CHANNEL message from steamId={SteamUser.GetSteamID()}, to memberSteamId={memberSteamId.GetSteamID()}...");
@@ -923,7 +984,7 @@ public class SteamP2PSessionManager {
                                     localUpsyncSnapshotBytesBuffer.Enqueue(toSendBuffer);
                                 } else {
                                     uint joinIndex = (uint)i + 1;
-                                    if (disconnectedPeerJoinIndices.Contains(joinIndex)) {
+                                    if (disconnectedPeerJoinIndices.ContainsKey(joinIndex)) {
                                         continue;
                                     }
                                     SteamNetworkingMessages.SendMessageToUser(

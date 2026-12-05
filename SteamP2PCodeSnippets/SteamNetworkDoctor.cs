@@ -212,7 +212,7 @@ public class SteamNetworkDoctor {
         return (sendingFps, srvDownsyncFps, peerUpsyncFps);
     }
 
-    public (bool, int, float, float, int, int) IsTooFast(int roomCapacity, int selfJoinIndex, int maxPlayerInputFrontId, int minPlayerInputFrontId, int ifdLagTolerance, in HashSet<uint> disconnectedPeerJoinIndices) {
+    public (bool, int, float, float, int, int) IsTooFast(int roomCapacity, int selfJoinIndex, int maxPlayerInputFrontId, int minPlayerInputFrontId, int ifdLagTolerance, in int disconnectedPeerJoinIndicesCount) {
         var (sendingFps, _, peerUpsyncFps) = Stats();
         chasedToPlayerRdfIdIndicatorCountdown -= 1.0f;
         if (0 > chasedToPlayerRdfIdIndicatorCountdown) {
@@ -234,7 +234,7 @@ public class SteamNetworkDoctor {
 
         bool sendingFpsNormal = (sendingFps > inputRateThreshold);
         bool ifdLagSignificant = ifdIdLag > ifdLagTolerance;
-        bool allOthersDisconnected = (disconnectedPeerJoinIndices.Count + 1 >= roomCapacity);
+        bool allOthersDisconnected = (disconnectedPeerJoinIndicesCount + 1 >= roomCapacity);
 
         if (ifdLagSignificant && !allOthersDisconnected) {
             return (true, ifdIdLag, sendingFps, peerUpsyncFps, immediateRollbackFrames, ifdFrontLockedStepsCnt);

@@ -28,8 +28,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected int autoRejoinQuota = DEFAULT_AUTO_REJOIN_QUOTA;
 
     protected const float freezeIfdLagMilliseconds = 300.0f;
-    protected const int freezeRdfLagThresHold = (int)(PbPrimitivesOverride.BATTLE_DYNAMICS_FPS * freezeIfdLagMilliseconds / 1000.0f);
-    protected const int freezeIfdLagThresHold = (freezeRdfLagThresHold >> PbPrimitivesOverride.INPUT_SCALE_FRAMES);
+    protected const int freezeRdfLagThreshold = (int)(PbPrimitivesOverride.BATTLE_DYNAMICS_FPS * freezeIfdLagMilliseconds / 1000.0f);
+    protected const int freezeIfdLagThreshold = (freezeRdfLagThreshold >> PbPrimitivesOverride.INPUT_SCALE_FRAMES);
 
     protected const float slowDownIfdLagMilliseconds = 130.0f;
     protected const int slowDownRdfLagThreshold = (int)(PbPrimitivesOverride.BATTLE_DYNAMICS_FPS * slowDownIfdLagMilliseconds / 1000.0f);
@@ -39,23 +39,36 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected int frozenGracingRdfCnt = 0;
     protected const int frozenRdfCountLimit = (PbPrimitivesOverride.BATTLE_DYNAMICS_FPS) + (PbPrimitivesOverride.BATTLE_DYNAMICS_FPS >> 1);
     protected const int frozenRdfCountDaRegularBroadcastingThreshold = (frozenRdfCountLimit * 1 / 2);
-    protected const int frozenGracePeriodRdfCountMax = (int)(1.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS);
-    protected const int frozenGracePeriodRdfCountMin = (int)(0.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS);
+    // Fixed release window for the legacy ifd-lag freeze. After "frozenRdfCountLimit" frozen rdf a peer is
+    // let through for this long, so two mutually-stalled peers cannot deadlock, and a stall that keeps recurring gets
+    // the same relief every cycle.
+    protected const int frozenGracePeriodRdfCount = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
 
     /*
+    This brake covers the case where the peer that stalled and burst ahead is no longer the lobby owner,
+    so nothing else holds its clock back while the new host catches up.
     [RESYNC] "timer-gap brake" for a non-owner peer whose battle clock has run ahead of the host's.
 
     Scenario: a peer is the lobby owner, its process stalls (e.g. Wi-Fi switch) and then Unity's fixed-timestep
     catch-up loop steps a burst of rdf, so its "csharpTimerRdfId" (and thus the on-screen countdown) ends up e.g.
     180 rdf == 3s ahead of the host's. The lobby owner migrates to the other player, so the ahead peer is no longer
-    the frame authority. From then on the existing "ifd lag" brake is useless: it is keyed on a 300ms tolerance,
-    it is time-boxed by "frozenRdfCountLimit" + "startFrozenGracePeriod" (450... 90 rdf max), and it is symmetric,
-    hence it produces a mutual-freeze "avalanche" that preserves the offset instead of closing it.
+    the frame authority. From then on the existing "ifd lag" brake is useless:
 
-    This brake instead uses a 2s deadband (release at "freezeRdfLagThresHold", i.e. the same 300ms tolerance the
-    fast path uses) and NEVER enters a frozen grace period while engaged, so the ahead peer really stays put for
-    the ~3s the host needs to catch up. It only ever applies to a non-owner: the lobby owner is the frame
-    authority and must keep making progress (its own force-confirm machinery already unbrakes it).
+    - it is keyed on a 300ms tolerance ("freezeIfdLagThreshold"), not on the timer difference;
+    - it hands the ahead peer control back almost immediately, so it can never close the offset. A too-fast peer is
+      frozen for "frozenRdfCountLimit" = 90 rdf (1.5s), then "startFrozenGracePeriod" lets it through for the fixed
+      "frozenGracePeriodRdfCount" = 60 rdf (1s), and that cycle repeats forever -- the peer is frozen about 60% of
+      the time and steps the rest, which at best holds the 180 rdf skew constant and at worst widens it. It never
+      closes it;
+    - it is symmetric: a braked peer emits nothing, so the other peer stalls and brakes too, hence a mutual-freeze
+      "avalanche" that preserves the offset instead of closing it.
+
+    This brake instead engages only once the peer is 2s ahead ("RESYNC_ENGAGE_RDF" = 120 rdf, wide enough to ignore
+    ordinary prediction jitter) and lets go only once it is back within "freezeRdfLagThreshold" = 18 rdf (300ms, the
+    same tolerance the fast path uses); because the enter and exit thresholds differ, it cannot toggle every tick.
+    It NEVER enters a frozen grace period while engaged, so the ahead peer really stays put for the ~3s the host
+    needs to catch up. It only ever applies to a non-owner: the lobby owner is the frame authority and must keep
+    making progress (its own force-confirm machinery already unbrakes it).
     */
     protected const int RESYNC_ENGAGE_RDF = 2 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
     protected const int RESYNC_BRAKE_MAX_RDF = 20 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // [WARNING] Safety valve, a stuck resync must never freeze the match forever
@@ -64,10 +77,19 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected const int RESYNC_RETRANSMIT_WINDOW_IFD = 320; // ~21s of battle (1 ifd == 4 rdf), i.e. wider than RESYNC_BRAKE_MAX_RDF
     protected const int RESYNC_RETRANSMIT_BATCH_IFD = 320;
     protected const int RESYNC_WAIT_LOG_INTERVAL_RDF = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // ~1s between "[RESYNC-WAIT]" heartbeat lines
-    protected const float RESYNC_NO_ACK_TIMEOUT_MILLIS = 3000.0f;
+    // How long the braked peer tolerates an unacknowledged replay before it treats the host as "suspectedDisconnecting"
+    // (still punching, not yet forfeited). Kept well below "SUSPECTED_DISCONNECTING_TIMEOUT_MILLIS" so the whole outage
+    // budget stays near a few seconds: 2s + 5s.
+    protected const float RESYNC_NO_ACK_TIMEOUT_MILLIS = 2000.0f;
     protected int resyncLastObservedUdpLcacIfdId = -2;
     protected float resyncLastUdpLcacAdvanceAtRealtime = 0.0f;
     protected bool resyncBrakeGaveUp = false;
+    // How long a failed session stays "suspectedDisconnecting" (still transmitted to, not forfeited) before the peer is
+    // recorded as disconnected -- long enough to ride out a Wi-Fi switch, short enough not to stall the match. The peer
+    // is re-punched on the interval below while it is suspected.
+    protected const float SUSPECTED_DISCONNECTING_TIMEOUT_MILLIS = 5000.0f;
+    protected const long SUSPECTED_DISCONNECTING_REPUNCH_INTERVAL_MILLIS = 1000;
+    protected long lastSuspectedDisconnectingPunchTick = 0;
     protected bool resyncTimerGapBrake = false;
     protected int resyncBrakeRdfCnt = 0;
     protected int resyncLastRetransmitRdfId = -1;
@@ -80,10 +102,12 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected int resyncRetransmitLastStIfdId = -1;
     protected int resyncRetransmitLastEdIfdId = -1;
 
-    protected int frozenGracePeriodRdfCount = frozenGracePeriodRdfCountMax;
-
-    protected const int acIfdLagThresHold = (PbPrimitivesOverride.FRONTEND_WS_RECV_BYTE_LENGTH / 5);
+    protected const int acIfdLagThreshold = (PbPrimitivesOverride.FRONTEND_WS_RECV_BYTE_LENGTH / 5);
     protected bool acLagShouldLockStep = false;
+
+    // Dev-only: forcing a punch lets ICE re-formation be exercised without physically dropping the adapter. Ignored
+    // outside the editor and development builds, and only honoured while a lobby exists.
+    public UnityEngine.InputSystem.Key punchPeersHotkey = UnityEngine.InputSystem.Key.F9;
 
     public bool useFreezingLockStep = true; // [WARNING] If set to "false", expect more teleports due to "FRONTEND_ChaseRolledBackRdfs" but less frozen graphics when your device has above average network among all peers in the same battle -- yet "useFreezingLockStep" could NOT completely rule out teleports as long as potential floating point mismatch between devices exists (especially between backend .NET 7.0 and frontend .NET 2.1).
     public SteamNetworkDoctorInfo networkInfoPanel;
@@ -251,7 +275,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 }
             }
             if (csharpTimerRdfId < chaserRdfIdLowerBound) {
-                // [REMINDER] It's usually the case that by the time "SteamMatchMaking SDK“ calls "OnLobbyMemberLeft", P2P packet transmission still works via "SteamNetworkingMessages SDK" -- in this case we shouldn't rejoin or it'll cause lagging noise.
+                // [REMINDER] By the time "LobbyChatUpdate_t" reaches "onLobbyChatUpdated" -> "OnLobbySelfLeft", P2P packet transmission usually still works via "SteamNetworkingMessages SDK" -- in that case we shouldn't rejoin, or it causes lagging noise.
                 Debug.Log($"OnLobbySelfLeft with selfJoinIndex={selfJoinIndex}, battleState={battleState}, autoRejoinQuota={autoRejoinQuota} but no need to rejoin either automatically or manually because (csharpTimerRdfId={csharpTimerRdfId} < chaserRdfIdLowerBound={chaserRdfIdLowerBound}), (toGenIfdId={toGenIfdId}, lcacIfdId={lcacIfdId}): {motivation}");
             } else {
                 if (0 < autoRejoinQuota && AttemptToRejoinBattle()) {
@@ -271,27 +295,66 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
     public void OnSessionWithPeerFailed(in ulong peerUlSteamID, in uint peerJoinIndex) {
         Debug.Log($"OnSessionWithPeerFailed with peerUlSteamID={peerUlSteamID}, peerJoinIndex={peerJoinIndex}, battleState={battleState}, currentLobbyId={p2pSessionManager.GetCurrentLobbyId()}, thread ud={Thread.CurrentThread.ManagedThreadId}.");
-        p2pSessionManager.AddDisconnectedRecord(peerJoinIndex, $"OnSessionWithPeerFailed/peerUlSteamID={peerUlSteamID}");
+        // A session failure is not a leave: "AddDisconnectedRecord" would also silence sends to this peer (see the
+        // "disconnectedPeerJoinIndices" guard in "send"), and that silence is what stops "AutoRestartBrokenSession" from
+        // re-running ICE. The peer is only recorded as disconnected once "sweepSuspectedDisconnectingPeers" times out.
+        if (p2pSessionManager.MarkPeerSuspectedDisconnecting(peerJoinIndex, $"OnSessionWithPeerFailed/peerUlSteamID={peerUlSteamID}")) {
+            p2pSessionManager.PunchPeers();
+        }
     }
 
+    // Dev-only manual hole punch, also callable from the editor/MCP so it doubles as a console command during playtests.
+    public void PunchPeersForDebug(string motivation) {
+        if (CSteamID.Nil == p2pSessionManager.GetCurrentLobbyId()) {
+            Debug.LogWarning($"[PUNCH] ignored ({motivation}): no lobby, battleState={battleState}");
+            return;
+        }
+        int suspectedCnt = p2pSessionManager.GetSuspectedDisconnectingPeerJoinIndices().Length;
+        Debug.Log($"[PUNCH] manual hole punch ({motivation}), battleState={battleState}, csharpTimerRdfId={csharpTimerRdfId}, disconnectedPeerCnt={p2pSessionManager.GetDisconnectedPeerJoinIndicesCount()}, suspectedDisconnectingCnt={suspectedCnt}");
+        p2pSessionManager.PunchPeers();
+    }
+
+    // Promotes a "suspectedDisconnecting" peer once the link has been silent for the whole window, and keeps re-punching
+    // meanwhile so ICE gets another chance -- the in-battle analogue of the prepare phase's "PunchPeers". Main thread.
+    protected void sweepSuspectedDisconnectingPeers() {
+        var suspected = p2pSessionManager.GetSuspectedDisconnectingPeerJoinIndices();
+        if (0 == suspected.Length) {
+            return;
+        }
+        long nowTick = SteamP2PSessionManager.NowMonotonicMillis();
+        if (nowTick - lastSuspectedDisconnectingPunchTick >= SUSPECTED_DISCONNECTING_REPUNCH_INTERVAL_MILLIS) {
+            lastSuspectedDisconnectingPunchTick = nowTick;
+            p2pSessionManager.PunchPeers();
+        }
+        foreach (var peerJoinIndex in suspected) {
+            // Claim before deciding: the recv loops may clear the entry at any moment, and a forfeit decided from a stale
+            // read would overwrite that recovery.
+            if (!p2pSessionManager.TryClaimSuspectedDisconnecting(peerJoinIndex, out long sinceTick)) {
+                continue;
+            }
+            long elapsedMillis = nowTick - sinceTick;
+            if (elapsedMillis < SUSPECTED_DISCONNECTING_TIMEOUT_MILLIS) {
+                p2pSessionManager.RestoreSuspectedDisconnecting(peerJoinIndex, sinceTick);
+                continue;
+            }
+            bool promoted = p2pSessionManager.AddDisconnectedRecord(peerJoinIndex, "suspectedDisconnecting timeout");
+            Debug.LogError($"[SUSPECT] peerJoinIndex={peerJoinIndex} did not come back within {elapsedMillis}ms, recording it as disconnected (promoted={promoted}), battleState={battleState}, csharpTimerRdfId={csharpTimerRdfId}");
+        }
+    }
+
+    // "APP_SetPlayerInactive"/"APP_SetPlayerActive" are "fetch_or"/"fetch_and" on the C++ side, so they are safe to call
+    // from the background recv loops while the main thread flips other bits; the pre-read below only decides whether
+    // anything changed, it no longer participates in the update (a get-then-"APP_SetInactiveJoinMask" pair could lose one
+    // of two concurrent updates).
     public bool AddInactiveJoinIndexMask(in uint joinIndex) {
         if (PbPrimitivesOverride.ROOM_STATE_IN_BATTLE == battleState) {
             if (joinIndex == selfJoinIndex) {
                 return false;
             }
-            int joinIndexArrIdx = ((int)joinIndex) - 1;
-            ulong joinIndexMask = (1UL << joinIndexArrIdx);
-            {
-                ulong existingInactiveJoinIndexMask = APP_GetInactiveJoinMask(battle);
-                if (0 == (existingInactiveJoinIndexMask & joinIndexMask)) {
-                    APP_SetInactiveJoinMask(battle, (existingInactiveJoinIndexMask | joinIndexMask));
-                }
-            }
-            {
-                ulong existingInactiveJoinIndexMask = APP_GetInactiveJoinMask(shadowBattle);
-                if (0 == (existingInactiveJoinIndexMask & joinIndexMask)) {
-                    APP_SetInactiveJoinMask(shadowBattle, (existingInactiveJoinIndexMask | joinIndexMask));
-                }
+            ulong joinIndexMask = (1UL << (((int)joinIndex) - 1));
+            if (0 == (APP_GetInactiveJoinMask(battle) & joinIndexMask)) {
+                APP_SetPlayerInactive(battle, joinIndex);
+                APP_SetPlayerInactive(shadowBattle, joinIndex);
             }
             return true;
         } else {
@@ -301,19 +364,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
     public bool RemoveInactiveJoinIndexMask(in uint joinIndex) {
         if (PbPrimitivesOverride.ROOM_STATE_IN_BATTLE == battleState) {
-            int joinIndexArrIdx = ((int)joinIndex) - 1;
-            ulong joinIndexMask = (1UL << joinIndexArrIdx);
-            {
-                ulong existingInactiveJoinIndexMask = APP_GetInactiveJoinMask(battle);
-                if (0 < (existingInactiveJoinIndexMask & joinIndexMask)) {
-                    APP_SetInactiveJoinMask(battle, (existingInactiveJoinIndexMask ^ joinIndexMask));
-                }
-            }
-            {
-                ulong existingInactiveJoinIndexMask = APP_GetInactiveJoinMask(shadowBattle);
-                if (0 < (existingInactiveJoinIndexMask & joinIndexMask)) {
-                    APP_SetInactiveJoinMask(shadowBattle, (existingInactiveJoinIndexMask ^ joinIndexMask));
-                }
+            ulong joinIndexMask = (1UL << (((int)joinIndex) - 1));
+            if (0 < (APP_GetInactiveJoinMask(battle) & joinIndexMask)) {
+                APP_SetPlayerActive(battle, joinIndex);
+                APP_SetPlayerActive(shadowBattle, joinIndex);
             }
             return true;
         } else {
@@ -396,7 +450,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                             skipInterpolation = true;
                             forceCameraTeleport = true;
                             csharpTimerRdfId = downsyncSnapshotHolder.RefRdfId;
-                            frozenGracePeriodRdfCount = frozenGracePeriodRdfCountMax;
                             startFrozenGracePeriod($"[REJOIN SNATCH] @csharpTimerRdfId={prevCsharpTimerRdfId}->{csharpTimerRdfId}, chaserRdfIdLowerBound={downsyncSnapshotHolder.RefRdfId}, lcacIfdId={newLcacIfdId}, lastSentIfdId={lastSentIfdId}, udpLcacIfdId={newUdpLcacIfdId}");
                         }
                     }
@@ -560,7 +613,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     public void onCharacterSelectGoAction(uint speciesId) {
         Debug.Log($"Executing {GetType()}.onCharacterSelectGoAction with selectedSpeciesId={speciesId}, battleState={battleState}");
 
-        // [WARNING] Deliberately NOT declaring this method as "async" to make tests related to `<proj-root>/GOROUTINE_TO_ASYNC_TASK.md` more meaningful.
         battleState = PbPrimitivesOverride.ROOM_STATE_IDLE;
 
         JoltWsSessionManager.Instance.SetSpeciesId(speciesId);
@@ -854,6 +906,17 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             return;
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        if (null != UnityEngine.InputSystem.Keyboard.current) {
+            var punchKey = UnityEngine.InputSystem.Keyboard.current[punchPeersHotkey];
+            if (null != punchKey && punchKey.wasPressedThisFrame) {
+                PunchPeersForDebug("hotkey");
+            }
+        }
+#endif
+
+        sweepSuspectedDisconnectingPeers();
+
         int timerRdfId = -1, chaserRdfIdLowerBound = -1, oldLcacIfdId = -1, oldUdpLcacIfdId = -1, toGenIfdId = -1, localRequiredIfdId = -1;
         bool inFrozenGracePeriod = (frozenRdfCount >= frozenRdfCountLimit);
         ifdFrontShouldFreeze = false;
@@ -947,7 +1010,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 }
                 int chaserRdfIdValueNow = newChaserRdfId;
                 if (useFreezingLockStep && !acLagShouldLockStep && !ifdFrontShouldLockStep) {
-                    var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: freezeIfdLagThresHold, p2pSessionManager.GetDisconnectedPeerJoinIndices());
+                    var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: freezeIfdLagThreshold, p2pSessionManager.GetDisconnectedPeerJoinIndicesCount());
                     int acIfdLag = (localRequiredIfdId - newLcacIfdId);
                     if (0 > acIfdLag) {
                         acIfdLag = 0;
@@ -958,9 +1021,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     ifdFrontShouldFreeze = (!inFrozenGracePeriod && tooFastOrNot);
 
                     // [RESYNC] See the comment block above "RESYNC_ENGAGE_RDF". "ifdLag" is measured in ifd ids
-                    // (1 ifd == 4 rdf == 66.7ms), so it is the host's battle-clock distance in disguise; using a 2s
-                    // deadband avoids mistaking normal prediction latency for a clock skew.
-                    bool resyncPeerConnected = (p2pSessionManager.GetDisconnectedPeerJoinIndices().Count + 1 < roomCapacity);
+                    // (1 ifd == 4 rdf == 66.7ms), so it is the host's battle-clock distance in disguise; an engage
+                    // threshold of 2s keeps ordinary prediction latency from being mistaken for a clock skew.
+                    bool resyncPeerConnected = (p2pSessionManager.GetDisconnectedPeerJoinIndicesCount() + 1 < roomCapacity);
                     bool resyncSelfIsOwner = p2pSessionManager.GetIsCurrentLobbyOwner();
                     int ifdLagInRdf = (ifdLag << PbPrimitivesOverride.INPUT_SCALE_FRAMES);
                     if (resyncSelfIsOwner || !resyncPeerConnected) {
@@ -970,8 +1033,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                             }
                             resyncTimerGapBrake = false;
                         } else if (resyncLogEnabled && resyncPeerConnected && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
-                            // [RESYNC] We can't be the one waiting here (we're the owner, or the peer is gone), but the
-                            // same large "ifdLag" means OUR front is stuck for lack of the other side's confirmations.
+                            // [RESYNC] We can't be the one waiting here (we're the owner, or the peer is gone), but a large
+                            // "ifdLag" still means OUR front is stuck for lack of the other side's confirmations. Logged
+                            // only while the peer is still recorded as present -- once it is detached its ifdLag can never
+                            // close again.
                             if (0 >= resyncWaitLogRdfCnt) {
                                 resyncWaitLogRdfCnt = RESYNC_WAIT_LOG_INTERVAL_RDF;
                                 Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT-OWNER] cannot wait (selfIsOwner={resyncSelfIsOwner}, peerConnected={resyncPeerConnected}) but own front is stuck: ifdLag={ifdLag}ifd == {ifdLagInRdf}rdf >= RESYNC_ENGAGE_RDF={RESYNC_ENGAGE_RDF}rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
@@ -993,9 +1058,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                         if (resyncLogEnabled) {
                             Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] DETECTED that this non-owner peer is AHEAD OF THE HOST and must wait: ifdLag={ifdLag}ifd == {ifdLagInRdf}rdf >= RESYNC_ENGAGE_RDF={RESYNC_ENGAGE_RDF}rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
                         }
-                    } else if (resyncTimerGapBrake && ifdLagInRdf <= freezeRdfLagThresHold) {
+                    } else if (resyncTimerGapBrake && ifdLagInRdf <= freezeRdfLagThreshold) {
                         if (resyncLogEnabled) {
-                            Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] RESUMED, host caught up after waitedRdf={resyncBrakeRdfCnt}: ifdLag={ifdLag}ifd == {ifdLagInRdf}rdf <= freezeRdfLagThresHold={freezeRdfLagThresHold}rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}, retransmit(sent={resyncRetransmitSentCnt}, empty={resyncRetransmitEmptyCnt}, lastBytes={resyncRetransmitLastBytes}, lastIfd=[{resyncRetransmitLastStIfdId}, {resyncRetransmitLastEdIfdId}])");
+                            Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] RESUMED, host caught up after waitedRdf={resyncBrakeRdfCnt}: ifdLag={ifdLag}ifd == {ifdLagInRdf}rdf <= freezeRdfLagThreshold={freezeRdfLagThreshold}rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}, retransmit(sent={resyncRetransmitSentCnt}, empty={resyncRetransmitEmptyCnt}, lastBytes={resyncRetransmitLastBytes}, lastIfd=[{resyncRetransmitLastStIfdId}, {resyncRetransmitLastEdIfdId}])");
                         }
                         resyncTimerGapBrake = false;
                     }
@@ -1042,22 +1107,23 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 return;
             }
 
+            // No acknowledgement means the host stopped consuming our replays, which on a Wi-Fi switch is temporary: keep
+            // the brake and re-punch, and let "sweepSuspectedDisconnectingPeers" decide when the peer is really gone.
             if (resyncTimerGapBrake && 0 < resyncRetransmitSentCnt && RESYNC_NO_ACK_TIMEOUT_MILLIS <= (Time.realtimeSinceStartup - resyncLastUdpLcacAdvanceAtRealtime) * 1000.0f) {
                 uint hostJoinIndex = p2pSessionManager.GetJoinIndexInLobby(p2pSessionManager.GetCurrentLobbyOwnerId().m_SteamID);
-                bool hostDisconnected = (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != hostJoinIndex) && p2pSessionManager.AddDisconnectedRecord(hostJoinIndex, "resyncNoAckDeadManSwitch");
-                Debug.LogError($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] ABORTING the timer-gap brake after {((Time.realtimeSinceStartup - resyncLastUdpLcacAdvanceAtRealtime) * 1000.0f):F0}ms without an acknowledgement (hostJoinIndex={hostJoinIndex}, hostDisconnected={hostDisconnected}): our replays are not being consumed, so waiting can only freeze the match, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
-                resyncTimerGapBrake = false;
-                resyncBrakeGaveUp = true;
-                ifdFrontShouldFreeze = false;
-                ifdFrontShouldLockStep = false;
-                acLagShouldLockStep = false;
+                bool newlySuspected = (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != hostJoinIndex) && p2pSessionManager.MarkPeerSuspectedDisconnecting(hostJoinIndex, "resyncNoAckDeadManSwitch");
+                if (newlySuspected) {
+                    p2pSessionManager.PunchPeers();
+                }
+                Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] no acknowledgement for {((Time.realtimeSinceStartup - resyncLastUdpLcacAdvanceAtRealtime) * 1000.0f):F0}ms, hostJoinIndex={hostJoinIndex} is suspectedDisconnecting (newlySuspected={newlySuspected}): re-punching and holding the brake up to {SUSPECTED_DISCONNECTING_TIMEOUT_MILLIS:F0}ms until it answers or times out, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
+                resyncLastUdpLcacAdvanceAtRealtime = Time.realtimeSinceStartup;
                 return;
             }
 
             if (acLagShouldLockStep || ifdFrontShouldFreeze || ifdFrontShouldLockStep) {
                 if (resyncTimerGapBrake) {
-                    // [RESYNC] Hard brake: deliberately NOT touching "frozenRdfCount"/"frozenGracingRdfCnt" such that
-                    // "inFrozenGracePeriod" can never release it, and NO periodic DaRegular is broadcast from here
+                    // [RESYNC] Hard brake: zero "frozenRdfCount"/"frozenGracingRdfCnt" so "inFrozenGracePeriod" stays
+                    // false and no grace period can release this brake, and broadcast no periodic DaRegular from here
                     // (a non-owner can't do that anyway). Instead keep replaying our own already-produced input frames
                     // to the host, which is the only thing that can unblock the host's "udpLcacIfdId" while we stand still.
                     ++resyncBrakeRdfCnt;
@@ -1117,10 +1183,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 if (frozenGracingRdfCnt >= frozenGracePeriodRdfCount) {
                     frozenRdfCount = 0;
                     frozenGracingRdfCnt = 0;
-                    frozenGracePeriodRdfCount = (frozenGracePeriodRdfCount >> 1); // [REMINDER] Consecutive frozen without [UPDATE SNATCH] or [REJOIN SNATCH] is a strong sign of "csharpTimerRdfId desync" among players, e.g. "player-1" has progressed to "csharpTimerRdfId=1200" while "player-2" was still at "csharpTimerRdfId=600".
-                    if (frozenGracePeriodRdfCount < frozenGracePeriodRdfCountMin) {
-                        frozenGracePeriodRdfCount = frozenGracePeriodRdfCountMin;
-                    }
                     //Debug.LogWarning($"Ended frozen grace period at csharpTimerRdfId={csharpTimerRdfId}, battleState={battleState}");
                 } else {
                     ++frozenGracingRdfCnt;
@@ -1201,7 +1263,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                         var prevCsharpTimerRdfId = csharpTimerRdfId;
                         csharpTimerRdfId = chaserRdfIdLowerBound;
                         toGenIfdSelfConfirmed = true;
-                        frozenGracePeriodRdfCount = frozenGracePeriodRdfCountMax;
                         startFrozenGracePeriod($"[UPDATE SNATCH]@csharpTimerRdfId:{prevCsharpTimerRdfId}->{csharpTimerRdfId}, toGenIfdId:{toGenIfdId} <= lcacIfdId={newLcacIfdId}, localRequiredIfdId:{localRequiredIfdId}, lastSentIfdId:{lastSentIfdId}, udpLcacIfdId:{newUdpLcacIfdId}");
                     }
                 }
@@ -1267,12 +1328,11 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             }
 
             {
-                var disconnectedPeerJoinIndices = p2pSessionManager.GetDisconnectedPeerJoinIndices();
-                var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: slowDownIfdLagThreshold, disconnectedPeerJoinIndices);
+                var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: slowDownIfdLagThreshold, p2pSessionManager.GetDisconnectedPeerJoinIndicesCount());
 
                 ifdFrontShouldLockStep = tooFastOrNot;
                 if (inFrozenGracePeriod && ifdFrontShouldLockStep) {
-                    if (!p2pSessionManager.GetIsCurrentLobbyOwner() && (csharpTimerRdfId > chaserRdfIdLowerBound + (freezeRdfLagThresHold << 1))) {
+                    if (!p2pSessionManager.GetIsCurrentLobbyOwner() && (csharpTimerRdfId > chaserRdfIdLowerBound + (freezeRdfLagThreshold << 1))) {
                         // [REMINDER] This is the "P2P analogy" of "acLagShouldLockStep".
                         //Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId}, chaserRdfIdLowerBound={chaserRdfIdLowerBound} inFrozenGracePeriod but too advanced as Lobby non-owner, will disable frozenGracePeriod: localRequiredIfdId={localRequiredIfdId}, lcacIfdId={newLcacIfdId}, newUdpLcacIfdId={newUdpLcacIfdId}");
                     } else {
@@ -1330,7 +1390,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
         battleResultIsSet = false;
 
-        // Reset lockstep
+        // Reset lockstep and the per-match resync state
         ifdFrontShouldLockStep = false;
         ifdFrontShouldFreeze = false;
         resyncTimerGapBrake = false;
@@ -1351,7 +1411,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         lastSentRefRdfAtTimerRdfIdAsOwner = -1;
         timerEndedRdfDerivedFromAllConfirmedInputFrameDownsync = false;
         timeoutMillisAwaitingLastAllConfirmedInputFrameDownsync = DEFAULT_TIMEOUT_FOR_LAST_ALL_CONFIRMED_IFD;
-        frozenGracePeriodRdfCount = frozenGracePeriodRdfCountMax;
 
         SteamNetworkDoctor.Instance.Reset();
     }
@@ -1381,20 +1440,28 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
         if (null != p2pSessionTask) {
             if (TaskStatus.Canceled != p2pSessionTask.Status && TaskStatus.Faulted != p2pSessionTask.Status) {
+                bool joined = false;
                 try {
                     //Debug.Log($"{GetType()}.cleanupNetworkSessions, about to wait for p2pSessionTask with status={p2pSessionTask.Status}");
-                    var waitingSuccess = p2pSessionTask.Wait(3000);
-                    //Debug.Log($"{GetType()}.cleanupNetworkSessions, p2pSessionTask returns with waitingSuccess={waitingSuccess}, status={p2pSessionTask.Status}");
+                    joined = p2pSessionTask.Wait(3000);
                 } catch (Exception ex) {
                     //Debug.LogWarning($"{GetType()}.cleanupNetworkSessions, p2pSessionTask is already cancelled: {0}", ex);
-                } finally {
+                }
+                if (joined) {
                     try {
                         p2pSessionTask.Dispose(); // frontend of this project targets ".NET Standard 2.1", thus calling "Task.Dispose()" explicitly, reference, reference https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.task.dispose?view=net-7.0
                     } catch (ObjectDisposedException ex) {
                         //Debug.LogWarning($"{GetType()}.cleanupNetworkSessions, p2pSessionTask is already disposed: {0}", ex);
+                    } catch (InvalidOperationException ex) {
+                        //Debug.LogWarning($"{GetType()}.cleanupNetworkSessions, p2pSessionTask is still running: {0}", ex);
                     } finally {
                         Debug.Log($"{GetType()}.cleanupNetworkSessionsReentrantSafe, p2pSessionTask disposed");
                     }
+                } else {
+                    // "Task.Dispose()" on a still-running Task throws "InvalidOperationException", so it is skipped here;
+                    // calling it anyway would abort teardown mid-way. The wait itself is best-effort (the loops normally
+                    // exit within the 512ms "senderBuffer.TryTake" timeout), hence the loud log rather than silence.
+                    Debug.LogError($"{GetType()}.cleanupNetworkSessionsReentrantSafe, p2pSessionTask still running after 3000ms (status={p2pSessionTask.Status}), Task.Dispose() skipped: a recv loop may still be touching the battle handle");
                 }
             }
             p2pSessionTask = null;
@@ -1467,6 +1534,12 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected void OnApplicationQuit() {
         Debug.LogWarning($"{GetType()}.OnApplicationQuit#1");
 
+        // Cancel and join the p2p loops before the battle handles die: Unity calls "OnApplicationQuit" before
+        // "OnDestroy", and "OnDestroy" then skips its own destroy, so this is the only ordering that waits for the recv
+        // loops here -- a recv loop still inside "RemoveInactiveJoinIndexMask" after "APP_DestroyBattle" is a
+        // use-after-free.
+        cleanupNetworkSessionsReentrantSafe();
+
         if (UIntPtr.Zero != battle) {
             APP_DestroyBattle(battle);
             battle = UIntPtr.Zero;
@@ -1479,7 +1552,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         bool shutdownRes = JPH_Shutdown();
         Debug.Log($"{GetType()}.OnApplicationQuit#2, Jolt infra shutdown result = {shutdownRes}");
 
-        cleanupNetworkSessionsReentrantSafe();
         Debug.LogWarning($"{GetType()}.OnApplicationQuit#3");
     }
 
