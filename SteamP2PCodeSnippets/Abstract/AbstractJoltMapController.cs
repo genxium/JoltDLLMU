@@ -96,6 +96,14 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected KeyChLightSourceAnimPool keyChLightSourceAnimPool = null;
     protected SFXSourceAnimPool sfxSourceAnimPool = null;
 
+    // Pickup feedback state: one shared one-shot source, clip loaded once from "SFX/Pickup1", plus
+    // the per-battle dedup set for consumed pickables (see the pickable render loop).
+    protected readonly HashSet<uint> locallyConsumedPickableIds = new HashSet<uint>();
+    protected AudioSource pickupSfxSource = null;
+    protected AudioClip pickupSfxClip = null;
+    protected bool pickupSfxClipLoading = false;
+    protected bool pickupSfxPendingPlay = false;
+
     protected bool allowSelfEmittingLight = true;
     protected bool shouldDetectRealtimeRenderHistoryCorrection = false; // Not recommended to enable in production, it might have some memory performance impact.
     protected bool frameLogEnabled = false;
@@ -153,6 +161,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected StepResult stepResultHolder = new StepResult();
 
     protected int roomCapacity = 0;
+
     protected int preallocNpcCapacity = 32;
     protected int preallocBulletCapacity = 128;
     protected int battleDurationSeconds = 0, battleDurationFrames = 0;
@@ -314,6 +323,8 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         gameplayBtnsHintAnimPool.ResetUponBattlePreparation(-1);
         keyChLightSourceAnimPool.ResetUponBattlePreparation(-1);
         sfxSourceAnimPool.ResetUponBattlePreparation(-1);
+        locallyConsumedPickableIds.Clear();
+        JoltCharacterAnimController.clearRetiredDeadNpcs();
 
         if (debugDrawingEnabled && null != debugColliderPrefab) {
             lazyInitDebugColliderAnimPool(-1);
@@ -372,10 +383,12 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         try {
             prefab = Addressables.LoadAssetAsync<GameObject>(path).WaitForCompletion();
         } catch (System.Exception ex) {
-            Debug.LogWarning($"[loadPickablePrefab] failed to load \"{path}\": {ex.Message}");
+            Debug.LogError($"[loadPickablePrefab] failed to load \"{path}\" (pickupType={pickableConfig.PickupType}, ActiveAnimName=\"{pkConfig.ActiveAnimName}\"): {ex.Message}");
         }
         if (null == prefab) {
-            Debug.LogWarning($"[loadPickablePrefab] no prefab at \"{path}\", falling back to \"JoltPkPrefabs/HpSmall\".");
+            // Reporting this as an error, not a warning: the fallback below keeps the battle running
+            // but shows the HP bottle, so a mis-wired pickable otherwise reads as an art bug.
+            Debug.LogError($"[loadPickablePrefab] no prefab at \"{path}\" (pickupType={pickableConfig.PickupType}); rendering \"JoltPkPrefabs/HpSmall\" instead. Register the asset in Addressables -- \"Avalon/Validate Pickable Prefabs\" lists every miss.");
             try {
                 prefab = Addressables.LoadAssetAsync<GameObject>("JoltPkPrefabs/HpSmall").WaitForCompletion();
             } catch (System.Exception ex) {
@@ -383,6 +396,41 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             }
         }
         return prefab;
+    }
+
+    /// <summary>
+    /// One-shot pickup jingle shared by every pickable type. The clip resolves asynchronously on first
+    /// use; a pickup that lands before resolution sets "pickupSfxPendingPlay" so the load callback can
+    /// fire it immediately instead of dropping the first coin of a session.
+    /// </summary>
+    protected void playPickupSfx() {
+        if (null == pickupSfxSource) {
+            pickupSfxSource = gameObject.AddComponent<AudioSource>();
+            pickupSfxSource.playOnAwake = false;
+            pickupSfxSource.spatialBlend = 0f;
+        }
+        if (null == pickupSfxClip) {
+            if (!pickupSfxClipLoading) {
+                pickupSfxClipLoading = true;
+                Addressables.LoadAssetAsync<AudioClip>("SFX/Pickup1").Completed += (handle) => {
+                    pickupSfxClipLoading = false;
+                    if (null == handle.Result) {
+                        Debug.LogWarning("[playPickupSfx] \"SFX/Pickup1\" failed to load; pickup jingle disabled.");
+                        return;
+                    }
+                    pickupSfxClip = handle.Result;
+                    if (pickupSfxPendingPlay) {
+                        pickupSfxPendingPlay = false;
+                        pickupSfxSource.volume = PlayerSettingsManager.Instance.GetSfxVolume();
+                        pickupSfxSource.PlayOneShot(pickupSfxClip);
+                    }
+                };
+            }
+            pickupSfxPendingPlay = true;
+            return;
+        }
+        pickupSfxSource.volume = PlayerSettingsManager.Instance.GetSfxVolume();
+        pickupSfxSource.PlayOneShot(pickupSfxClip);
     }
 
     public GameObject loadInplaceHpBarPrefab(CharacterConfig chConfig) {
@@ -627,12 +675,31 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                             Debug.LogWarning($"[createSelfParsedStartRdf] child \"{pkChild.name}\" of the Pickable layer has no PickablePlaceholder, skipped.");
                             continue;
                         }
-                        startRdf.Pickables.Add(pickablePlaceholder.BuildPickable(pickableIdCounter++));
+                        /*
+                        [REMINDER] "NewPreallocatedRdf" preallocates "DefaultPreallocPickableCapacity" pickable slots
+                        (each carrying the terminating id), so a map-placed pickable MUST overwrite its slot instead
+                        of appending with "Add" -- otherwise the array grows past the prealloc'd region while
+                        "PickableCount" still counts from index 0, and index 0..N-1 would stay "terminating".
+                        Overflowing the prealloc'd capacity falls back to appending, exactly like the engine's own
+                        spawn path does when "default_prealloc_pickable_capacity()" is exceeded.
+                        */
+                        int pickableArrIdx = (int)(pickableIdCounter - 1);
+                        var builtPickable = pickablePlaceholder.BuildPickable(pickableIdCounter++);
+                        if (pickableArrIdx < startRdf.Pickables.Count) {
+                            startRdf.Pickables[pickableArrIdx] = builtPickable;
+                        } else {
+                            startRdf.Pickables.Add(builtPickable);
+                        }
                     }
                     Destroy(child.gameObject); // Delete the whole "ObjectLayer"
                     break;
                 case MapLayerType.Trigger:
-                    foreach (Transform triggerChild in child) {
+                    // [NOTE] Triggers may be filed under intermediate containers ("CamTriggers", "StoryTriggers", ...)
+                    // purely for readability in the hierarchy, so this walks the layer recursively rather than only its
+                    // direct children. The selector is the "TriggerPlaceholder" component, not the depth, which is what
+                    // lets a plain container sit in between without being mistaken for a trigger itself.
+                    foreach (var triggerPlaceholder in child.GetComponentsInChildren<TriggerPlaceholder>(true)) {
+                        var triggerChild = triggerPlaceholder.transform;
                         if (!triggerChild.gameObject.activeSelf) {
                             continue;
                         }
@@ -802,8 +869,8 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         chd.X = ts.position.x;
         chd.Y = ts.position.y;
         chd.Speed = chConfig.Speed;
-        chd.RemainingAirJumpQuota = chConfig.DefaultAirJumpQuota;
-        chd.RemainingAirDashQuota = chConfig.DefaultAirDashQuota;
+        chd.RemainingAirJumpQuota = PbBuilders.AirJumpQuotaCap(chConfig, chd.SkillTreeState);
+        chd.RemainingAirDashQuota = PbBuilders.AirDashQuotaCap(chConfig, chd.SkillTreeState);
         chd.ChState = CharacterState.InAirIdle1NoJump;
         chd.FramesToRecover = 0;
         chd.QX = ts.rotation.x;
@@ -1160,8 +1227,27 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         return distanceAttenuation;
     }
 
+    /*
+    The self player's slot configs are invariant between claim changes, so they are resolved once and cached instead of
+    being asked of the engine every render frame ("applyRdf" runs per frame; the claim only moves on a level-up or a
+    gear swap). Species and claim state are both part of the key because a new level can change either.
+    */
+    private uint cachedSlotSpeciesId = PbPrimitivesOverride.SPECIES_NONE_CH;
+    private ulong cachedSlotSkillTreeState = ulong.MaxValue;
+    private InventorySlotConfig cachedAtk1Magazine;
+    private InventorySlotConfig cachedSuperAtkGauge;
+
+    private void resolveSelfSlotConfigs(in CharacterConfig chConfig, ulong skillTreeState) {
+        if (cachedSlotSpeciesId == chConfig.SpeciesId && cachedSlotSkillTreeState == skillTreeState) return;
+        cachedSlotSpeciesId = chConfig.SpeciesId;
+        cachedSlotSkillTreeState = skillTreeState;
+        cachedAtk1Magazine = PbBuilders.ResolveAtk1Magazine(chConfig, skillTreeState);
+        cachedSuperAtkGauge = PbBuilders.ResolveSuperAtkGauge(chConfig, skillTreeState);
+    }
+
     protected virtual void applyRdf(RenderFrame rdf, StepResult? stepResult, float dtSeconds) {
         int rdfId = rdf.Id;
+        AimTrace.OnRdf(rdfId, rdf, stepResultHolder);
         float selfPlayerWx = 0f, selfPlayerWy = 0f;
         activeChdDictionary.Clear();
         activeTriggerDictionary.Clear();
@@ -1181,11 +1267,13 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 selfPlayerWx = wx;
                 selfPlayerWy = wy;
                 selfBattleHeading.SetCharacter(player, currCharacterDownsync);
-                if (null != chConfig.Atk1Magazine) {
+                resolveSelfSlotConfigs(chConfig, currCharacterDownsync.SkillTreeState);
+                var resolvedAtk1Magazine = cachedAtk1Magazine;
+                if (null != resolvedAtk1Magazine) {
                     var slotData = currCharacterDownsync.Atk1Magazine;
                     if (null != slotData && InventorySlotStockType.NoneIv != slotData.StockType) {
                         var ivSlotGui = iptmgr.btnB.GetComponent<InventorySlotBadge>();
-                        ivSlotGui.updateData(slotData, chConfig.Atk1Magazine);
+                        ivSlotGui.updateData(slotData, resolvedAtk1Magazine);
                         iptmgr.btnB.gameObject.SetActive(true);
                     } else {
                         iptmgr.btnB.gameObject.SetActive(false);
@@ -1195,12 +1283,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 var battleSpecificConfig = cachedWsReqForStartRdf.BattleSpecificConfig;
                 var characterOverrides = (null == battleSpecificConfig ? null : battleSpecificConfig.CharacterOverrides);
                 var chOverride = ((null == characterOverrides || !characterOverrides.ContainsKey(playerUd)) ? null : characterOverrides[playerUd]);
-                if (null != chOverride && null != chOverride.Atk1Magazine) {
-                    var slotData = currCharacterDownsync.Atk1Magazine;
-                    var ivSlotGui = iptmgr.btnB.GetComponent<InventorySlotBadge>();
-                    ivSlotGui.updateData(slotData, chOverride.Atk1Magazine);
-                    iptmgr.btnB.gameObject.SetActive(true);
-                }
 
                 /*
                 [BladeGirl] The super attack gauge owns "BtnC" -- that is the button bound to "pattern_inventory_slot_c", i.e. the one that
@@ -1213,7 +1295,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 hidden until it gets a badge icon. "GaugeRequired == 0" must be rejected too, it is the divisor of the ring fill.
                 ("RED_RIDINGHOOD" had the same dead config but it is cleared in "PbCharactersOverride", hence "superAtkGaugeData" is null.)
                 */
-                var superAtkGaugeConfig = ((null != chOverride && null != chOverride.SuperAtkGauge) ? chOverride.SuperAtkGauge : chConfig.SuperAtkGauge);
+                var superAtkGaugeConfig = cachedSuperAtkGauge;
                 var superAtkGaugeData = currCharacterDownsync.SuperAtkGauge;
                 bool hasSuperAtkGauge = (null != superAtkGaugeConfig
                     && null != superAtkGaugeData
@@ -1344,6 +1426,9 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             var currCharacterDownsync = npc.Chd;
             var chConfig = characters[currCharacterDownsync.SpeciesId];
             activeChdDictionary.Add(npcUd, currCharacterDownsync);
+            if (JoltCharacterAnimController.isDeadOrDying(currCharacterDownsync)) {
+                JoltCharacterAnimController.markNpcDead(npcUd);
+            }
 
             var (wx, wy) = (currCharacterDownsync.X, currCharacterDownsync.Y);
 
@@ -1381,6 +1466,15 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 newPosHolder.Set(newPosHolder.x, newPosHolder.y + animCtrl.GetCapsuleHalfHeight(), newPosHolder.z - 1);
                 animCtrl.transform.position = newPosHolder;
                 newPosHolder = cachedNewPosHolder;
+            }
+
+            // Add character sfx; same placement/z rules as the player loop above. This is the ONLY character SFX the
+            // NPC path emits today (NPC "CharacterConfig"s carry no movement SFX), i.e. the per-species dying one-shot.
+            string npcSfxName = sfxSourceAnimPool.CalcSfxName(currCharacterDownsync, chConfig);
+            if (!String.IsNullOrEmpty(npcSfxName)) {
+                var (npcSfxHolder, oldNpcSfxUd) = sfxSourceAnimPool.GetOrCreateAnimNode(npcUd, npcSfxName, chConfig, underlyingMap.transform);
+                npcSfxHolder.gameObject.transform.position = new Vector3(wx, wy, defaultGameplayCamZ);
+                npcSfxHolder.updateAnim(rdfId, npcUd, currCharacterDownsync, currCharacterDownsync.ChState, chConfig, currCharacterDownsync.FramesInChState);
             }
 
             // Add character vfx
@@ -1440,10 +1534,22 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             }
 
             if (!String.IsNullOrEmpty(bulletConfig.AnimName)) {
-                var (bulletAnimHolder, oldUd) = bulletAnimPool.GetOrCreateAnimNode(bulletUd, bulletConfig.AnimName, bulletConfig, underlyingMap.transform);
+                /*
+                [Hit VFX] A Hit-STATE bullet is the engine-spawned hit copy ("BaseBattle::addBlHitToNextFrame"), not the
+                live bullet itself. When its config names a "HitVfxAnimName", the copy renders THAT prefab's "Hit" clip
+                instead of the hitting bullet's own prefab -- this is how different skills get different hit sparks while
+                sharing one slash-arc prefab (e.g. all melee slashes use "MeleeSlash2"). The shallow clone only swaps
+                "AnimName", so "HitAnimRdfCnt" and friends stay intact; the clone's cache group is the effective name, so
+                hit copies pool their own nodes.
+                */
+                var effBulletConfig = bulletConfig;
+                if (BulletState.Hit == bullet.BlState && !String.IsNullOrEmpty(bulletConfig.HitVfxAnimName)) {
+                    effBulletConfig = new BulletConfig(bulletConfig) { AnimName = bulletConfig.HitVfxAnimName };
+                }
+                var (bulletAnimHolder, oldUd) = bulletAnimPool.GetOrCreateAnimNode(bulletUd, effBulletConfig.AnimName, effBulletConfig, underlyingMap.transform);
                 bulletAnimHolder.damageDealedIndicatorPrefab = damageIndicatorPrefab;
                 bulletAnimHolder.gameObject.transform.position = newPosHolder;
-                bulletAnimHolder.updateAnim(rdfId, bulletUd, bullet, bullet.BlState, bulletConfig, bullet.FramesInBlState);
+                bulletAnimHolder.updateAnim(rdfId, bulletUd, bullet, bullet.BlState, effBulletConfig, bullet.FramesInBlState);
             }
 
             if (debugDrawingEnabled && null != debugColliderPrefab) {
@@ -1529,11 +1635,31 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             animCtrl.gameObject.transform.position = newPosHolder;
 
             animCtrl.updateAnim(rdfId, ud, pickable, pickable.PkState, pickableConfig, pickable.FramesInPkState);
+
+            // "PickableConfig" carries no SFX field, so the pickup jingle is a frontend concern: fire a
+            // one-shot on the first render frame that sees this pickable consumed by SELF. The consumed
+            // record lives for about one frame before "leftShiftDeadPickables" culls it, and rollback can
+            // replay that frame â€” the id set dedups both cases.
+            if (PickableState.Pconsumed == pickable.PkState && GetSelfUd() == pickable.PickerUd && locallyConsumedPickableIds.Add(pickable.Id)) {
+                playPickupSfx();
+            }
         }
 
         if (null != stepResultHolder) {
             for (int k = 0; k < stepResultHolder.AimingRayCount; k++) {
                 var aimingRay = stepResultHolder.AimingRays[k];
+
+                // A dead or dying character has no telegraph to show. Skipping its update also lets "HideInactiveAnimNodes"
+                // park (and recycle) the ray's node instead of leaving its last segment on screen.
+                CharacterDownsync rayOffenderChd = null;
+                bool rayOffenderPresent = activeChdDictionary.TryGetValue(aimingRay.OffenderUd, out rayOffenderChd);
+                if (!rayOffenderPresent || JoltCharacterAnimController.isDeadOrDying(rayOffenderChd)
+                    || JoltCharacterAnimController.isRetiredDeadNpc(aimingRay.OffenderUd)) {
+                    // No live body to attach it to (already retired from the frame) or a body already known dead:
+                    // nothing to telegraph. The retirement set also covers a frame that still carries the corpse alive.
+                    AimTrace.noteSuppressedRay(rdfId, aimingRay.OffenderUd, rayOffenderChd);
+                    continue;
+                }
 
                 var (animCtrl, oldUd) = aimingRayAnimPool.GetOrCreateAnimNode(aimingRay.OffenderUd, cacheGroupId: 0, insConfig: 0, underlyingMap.transform);
         animCtrl.applyAimRayColor(resolveBulletTeamIdOfUd(aimingRay.OffenderUd));

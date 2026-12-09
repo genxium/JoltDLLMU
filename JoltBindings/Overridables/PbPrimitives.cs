@@ -29,6 +29,7 @@ namespace JoltCSharp {
         public static uint ShieldGuard1GroundSlashId = 1028, ShieldGuard1AirSlashId = 1029;
 
         public static uint Bat1BiteId = 1030;
+        public static uint FireBat1BiteId = 1044;
 
         public static uint BlackSaber2GroundSlash1Id = 1031, BlackSaber2AirSlash1Id = 1032;
 
@@ -66,7 +67,7 @@ namespace JoltCSharp {
         public const uint SPECIES_BLACKSABER1 = 12;
         public const uint SPECIES_BLACKSHOOTER1 = 13;
         public const uint SPECIES_BLACKTHROWER1 = 14;
-        public const uint SPECIES_MAINTOWER1 = 15;
+        public const uint SPECIES_DEFENSE_TOWER_1 = 15;
 
         public const uint SPECIES_BLACKSABER2 = 16;
         public const uint SPECIES_BLACKSHOOTER2 = 17;
@@ -77,6 +78,9 @@ namespace JoltCSharp {
         public const uint SPECIES_RIDERGUARD1 = 21;
 
         public const uint SPECIES_BAT1 = 22;
+        // FireBat1: Bat1's sibling. Same skills and behaviour, but never goes anti-gravity, is 1.5x Bat1's body in
+        // every length, and is unpushable (PseudoKinematicFactor 1.0).
+        public const uint SPECIES_FIRE_BAT1 = 31;
         public const uint SPECIES_WOLF1 = 23;
         public const uint SPECIES_WOLVERINE1 = 24;
 
@@ -227,6 +231,13 @@ namespace JoltCSharp {
 
               MaxBtnHoldingRdfCnt = MAGIC_RDF_CNT_INFINITE,
               MaxFlyingRdfCnt = MAGIC_RDF_CNT_INFINITE,
+
+              /*
+              The claim bits that grant air mobility: the two highest bits of "skill_tree_state", so the persistent
+              skill-ladder bits can grow from bit 0 without colliding with them.
+              */
+              AirJumpQuotaClaimMask = 1UL << 62,
+              AirDashQuotaClaimMask = 1UL << 63,
               DefaultSlipJumpGracePeriodRdfCnt = 15,
               DefaultMinSpeedForRestitution = 1.0f * BATTLE_DYNAMICS_FPS, // i.e. "1 pixel per RenderFrame" 
               MaxReversePushbackFramesToRecover = 30,
@@ -256,7 +267,7 @@ namespace JoltCSharp {
               DefaultPickableRisingVelY = 8f,
               DefaultPickableStartupFrames = 45,
               DefaultPickableLifetimeRdfCnt = 60 * BATTLE_DYNAMICS_FPS,
-            
+
               DefaultPhySysSubstepCnt = 1,
               DefaultPhySysNumVelSteps = 10u, // If not set, the JoltPhysics default is 10
               DefaultPhySysNumPosSteps = 2u, // If not set, the JoltPhysics default is 2
@@ -312,6 +323,7 @@ namespace JoltCSharp {
               PatternDownB = 3,
               PatternHoldB = 4,
               PatternDownA = 5,
+              PatternA = 19,
               PatternReleasedB = 6,
 
               PatternE = 7,
@@ -485,6 +497,7 @@ namespace JoltCSharp {
                   Riderguard1 = SPECIES_RIDERGUARD1,
 
                   Bat1 = SPECIES_BAT1,
+                  Firebat1 = SPECIES_FIRE_BAT1,
                   Wolf1 = SPECIES_WOLF1,
                   Wolverine1 = SPECIES_WOLVERINE1,
 
@@ -494,6 +507,7 @@ namespace JoltCSharp {
                   Policewoman1 = SPECIES_POLICEWOMAN1,
                   RedRidinghood = SPECIES_RED_RIDINGHOOD,
                   Golem = SPECIES_GOLEM,
+                  DefenseTower1 = SPECIES_DEFENSE_TOWER_1,
 
                   Blacksaber1TestNoVision = SPECIES_BLACKSABER1_TEST_NO_VISION,
                   Blacksaber1TestWithVision = SPECIES_BLACKSABER1_TEST_WITH_VISION,

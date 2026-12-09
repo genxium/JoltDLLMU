@@ -1,9 +1,54 @@
 using System.Collections.Generic;
 using Google.Protobuf.Collections;
+using JoltCSharp;
 
 namespace jtshared {
     public class PbBuilders {
+        /*
+        Both encoders delegate to the engine ("BaseBattleCollisionFilter::EncodePatternFor*", exposed as
+        "APP_EncodePatternFor*"), because the keys they produce are looked up verbatim inside the battle: keeping a second
+        copy of the bit layout here would let a new state bit engine-side silently orphan every authored cell (a lookup that
+        never matches falls back to the baseline, so nothing crashes and nothing is logged).
+
+        The managed fallbacks below exist for one consumer only: "PbConstsWriter" builds the checked-in "@*.pb" payloads and
+        runs before (and without) any engine binary, so it cannot P/Invoke. It falls into the fallback automatically once the
+        probe in "NativeEncodersAvailable" proves the native library is unloadable.
+        */
         public static int EncodePatternForCancelTransit(int patternId, bool currEffInAir, bool currCrouching, bool currOnWall, bool currDashing, bool currWalking) {
+            if (NativeEncodersAvailable) {
+                return Bindings.APP_EncodePatternForCancelTransit(patternId, currEffInAir, currCrouching, currOnWall, currDashing, currWalking);
+            }
+            return EncodePatternForCancelTransitManaged(patternId, currEffInAir, currCrouching, currOnWall, currDashing, currWalking);
+        }
+
+        public static int EncodePatternForInitSkill(int patternId, bool currEffInAir, bool currCrouching, bool currOnWall, bool currDashing, bool currWalking, bool currInBlockStun, bool currAtked, bool currParalyzed) {
+            if (NativeEncodersAvailable) {
+                return Bindings.APP_EncodePatternForInitSkill(patternId, currEffInAir, currCrouching, currOnWall, currDashing, currWalking, currInBlockStun, currAtked, currParalyzed);
+            }
+            return EncodePatternForInitSkillManaged(patternId, currEffInAir, currCrouching, currOnWall, currDashing, currWalking, currInBlockStun, currAtked, currParalyzed);
+        }
+
+        private static bool? s_nativeEncodersAvailable = null;
+        private static bool NativeEncodersAvailable {
+            get {
+                if (s_nativeEncodersAvailable.HasValue) {
+                    return s_nativeEncodersAvailable.Value;
+                }
+                try {
+                    Bindings.APP_EncodePatternForCancelTransit(0, false, false, false, false, false);
+                    s_nativeEncodersAvailable = true;
+                } catch (System.DllNotFoundException) {
+                    s_nativeEncodersAvailable = false;
+                } catch (System.EntryPointNotFoundException) {
+                    s_nativeEncodersAvailable = false;
+                } catch (System.BadImageFormatException) {
+                    s_nativeEncodersAvailable = false;
+                }
+                return s_nativeEncodersAvailable.Value;
+            }
+        }
+
+        private static int EncodePatternForCancelTransitManaged(int patternId, bool currEffInAir, bool currCrouching, bool currOnWall, bool currDashing, bool currWalking) {
             /*
             For simplicity,
             - "currSliding" = "currCrouching" + "currDashing"
@@ -27,8 +72,8 @@ namespace jtshared {
             return encodedPatternId;
         }
 
-        public static int EncodePatternForInitSkill(int patternId, bool currEffInAir, bool currCrouching, bool currOnWall, bool currDashing, bool currWalking, bool currInBlockStun, bool currAtked, bool currParalyzed) {
-            int encodedPatternId = EncodePatternForCancelTransit(patternId, currEffInAir, currCrouching, currOnWall, currDashing, currWalking);
+        private static int EncodePatternForInitSkillManaged(int patternId, bool currEffInAir, bool currCrouching, bool currOnWall, bool currDashing, bool currWalking, bool currInBlockStun, bool currAtked, bool currParalyzed) {
+            int encodedPatternId = EncodePatternForCancelTransitManaged(patternId, currEffInAir, currCrouching, currOnWall, currDashing, currWalking);
             if (currInBlockStun) {
                 encodedPatternId += (1 << 21);
             }
@@ -39,6 +84,52 @@ namespace jtshared {
                 encodedPatternId += (1 << 23);
             }
             return encodedPatternId;
+        }
+
+        /*
+        Thin adapters over the engine's own resolution. The rules -- which cell claims what, how the claim key is
+        derived, what the slot shape is -- exist only in C++ now ("APP_ResolveInventorySlotShape" /
+        "APP_CalcChdDerivedConfig"), so the badge name and the gauge divisor cannot drift from what the battle used.
+        */
+        public const int cSlotBadgeNameCapacity = 64;
+
+        public static InventorySlotConfig? ResolveAtk1Magazine(CharacterConfig cc, ulong skillTreeState) {
+            return ResolveInventorySlotConfig(cc.SpeciesId, skillTreeState, false);
+        }
+
+        public static InventorySlotConfig? ResolveSuperAtkGauge(CharacterConfig cc, ulong skillTreeState) {
+            return ResolveInventorySlotConfig(cc.SpeciesId, skillTreeState, true);
+        }
+
+        /// The air-jump quota keyed off the airborne plain-A cell ("pattern_a"); it replaced "default_air_jump_quota".
+        public static uint AirJumpQuotaCap(CharacterConfig cc, ulong skillTreeState) {
+            Bindings.APP_CalcChdDerivedConfig(cc.SpeciesId, 0, 0UL, skillTreeState, out _, out _, out uint jumpQuotaCap, out _);
+            return jumpQuotaCap;
+        }
+
+        public static uint AirDashQuotaCap(CharacterConfig cc, ulong skillTreeState) {
+            Bindings.APP_CalcChdDerivedConfig(cc.SpeciesId, 0, 0UL, skillTreeState, out _, out _, out _, out uint dashQuotaCap);
+            return dashQuotaCap;
+        }
+
+        private static InventorySlotConfig? ResolveInventorySlotConfig(uint speciesId, ulong skillTreeState, bool forSuperAtkGauge) {
+            byte[] badgeNameBytes = new byte[cSlotBadgeNameCapacity];
+            Bindings.APP_ResolveInventorySlotShape(speciesId, skillTreeState, forSuperAtkGauge ? 1 : 0,
+                out int found, out int stockType, out uint quota, out int framesToRecover, out int gaugeRequired,
+                badgeNameBytes, badgeNameBytes.Length, out int badgeNameLen);
+            if (0 == found) return null;
+            var ret = new InventorySlotConfig {
+                StockType = (InventorySlotStockType)stockType,
+                Quota = quota,
+                FramesToRecover = framesToRecover,
+                GaugeRequired = gaugeRequired,
+            };
+            if (0 < badgeNameLen) {
+                // "badgeNameLen" is the full UTF-8 length; the engine truncates to the buffer and always terminates it.
+                int copyLen = (badgeNameLen < badgeNameBytes.Length) ? badgeNameLen : badgeNameBytes.Length - 1;
+                ret.BadgeName = System.Text.Encoding.UTF8.GetString(badgeNameBytes, 0, copyLen);
+            }
+            return ret;
         }
     }
 
@@ -116,6 +207,11 @@ namespace jtshared {
 
         public BulletConfig SetSpeedIfNotHit(int val) {
             this.SpeedIfNotHit = val;
+            return this;
+        }
+
+        public BulletConfig SetStartupCarriesHitboxOffset(bool val) {
+            this.StartupCarriesHitboxOffset = val;
             return this;
         }
 

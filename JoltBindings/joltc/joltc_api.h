@@ -99,4 +99,21 @@ JPH_CAPI bool FRONTEND_ChaseRolledBackRdfs(void* inBattle, int* outNewChaserRdfI
 JPH_CAPI bool FRONTEND_GetRdfAndIfdIds(void* inBattle, int* outTimerRdfId, int* outChaserRdfId, int* outChaserRdfIdLowerBound, int* outLcacIfdId, int* outUdpLcacIfdId, int* outTimerRdfIdGenIfdId, int* outTimerRdfIdToUseIfdId);
 JPH_CAPI bool FRONTEND_DirectSnatch(void* inBattle);
 
+/*
+Derived per-character config, answered by the engine so callers never re-implement the rules. Nothing is passed in
+except scalars: the character configs live in the engine's own tables ("ConfigConsts_Init"), so no protobuf crosses the
+boundary and no battle instance is required -- these work before "FRONTEND_CreateBattle" too.
+
+"groundUd" only matters for the "Atked1" shape branch, which distinguishes in-air from grounded.
+*/
+JPH_CAPI void APP_CalcChdDerivedConfig(uint32_t inSpeciesId, int32_t inChState, uint64_t inGroundUd, uint64_t inSkillTreeState, float* outCapsuleRadius, float* outCapsuleHalfHeight, uint32_t* outAirJumpQuotaCap, uint32_t* outAirDashQuotaCap);
+
+/*
+The resolved inventory-slot shape for the character's current claim ("forSuperAtkGauge" picks the super gauge cell).
+"*outFound" is 0 when the character has no config for that cell. The badge name is copied as UTF-8 into the caller's
+buffer, at most "inBadgeNameCapacity - 1" bytes, and the buffer is always NUL-terminated; "*outBadgeNameLen" reports the
+FULL length in bytes, so a value greater than or equal to the capacity means the name was truncated.
+*/
+JPH_CAPI void APP_ResolveInventorySlotShape(uint32_t inSpeciesId, uint64_t inSkillTreeState, int32_t inForSuperAtkGauge, int32_t* outFound, int32_t* outStockType, uint32_t* outQuota, int32_t* outFramesToRecover, int32_t* outGaugeRequired, char* outBadgeNameUtf8, int32_t inBadgeNameCapacity, int32_t* outBadgeNameLen);
+
 #endif /* JOLT_C_H_ */

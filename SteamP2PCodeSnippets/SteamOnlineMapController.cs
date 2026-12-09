@@ -621,6 +621,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
     protected override void Start() {
         base.Start();
+        uploadFilteredConfigConsts();
         bindP2PSessionManager();
         roomCapacity = 2; // [TODO] Don't hardcode!
         allConfirmedMask = ((1UL << roomCapacity) - 1);
@@ -648,6 +649,68 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         battleState = PbPrimitivesOverride.ROOM_STATE_IMPOSSIBLE;
     }
 
+    // Replaces base.Start()'s config upload before any battle is created; clones keep offline tables intact.
+    private unsafe void uploadFilteredConfigConsts() {
+        var pkts = PbPrimitivesOverride.Instance.getUnderlying().Pkts;
+        var configConsts = new ConfigConsts();
+        foreach (var pair in PbCharactersOverride.Instance.getUnderlying()) {
+            var cc = new CharacterConfig(pair.Value);
+            if (null != cc.DropOptions) {
+                for (int i = cc.DropOptions.Entries.Count - 1; i >= 0; i--) {
+                    uint pickupType = cc.DropOptions.Entries[i].PickupType;
+                    if (pkts.Coin == pickupType || pkts.DragonCrystal == pickupType) {
+                        cc.DropOptions.Entries.RemoveAt(i);
+                    }
+                }
+            }
+            configConsts.CharacterConfigs.Add(pair.Key, cc);
+        }
+        configConsts.SkillConfigs.Add(PbSkillsOverride.Instance.getUnderlying());
+        configConsts.TriggerConfigs.Add(PbTriggersOverride.Instance.getUnderlying());
+        configConsts.TrapConfigs.Add(PbTrapsOverride.Instance.getUnderlying());
+        configConsts.PickableConfigs.Add(PbPickablesOverride.Instance.getUnderlying());
+
+        byte[] configsBytes = configConsts.ToByteArray();
+        fixed (byte* configsBytesPtr = configsBytes) {
+            ConfigConsts_Init((char*)configsBytesPtr, configsBytes.Length);
+        }
+    }
+
+        /*
+        The arena's air-mobility ruleset, expressed as claim bits on "skill_tree_state" -- the same bits the species tables
+        key their quota maps by. All three characters leave "isolated_air_jump_and_dash_quota" at its false default, so one
+        maneuver spends both quotas even where both are granted.
+        */
+        private static ulong arenaSkillTreeStateFor(uint speciesId) {
+            var primitives = PbPrimitivesOverride.Instance.getUnderlying();
+            var chSpecies = primitives.ChSpecies;
+            if (chSpecies.Bladegirl == speciesId) return (primitives.AirJumpQuotaClaimMask | primitives.AirDashQuotaClaimMask);
+            if (chSpecies.Bountyhunter == speciesId) return primitives.AirJumpQuotaClaimMask;
+            if (chSpecies.RedRidinghood == speciesId) return primitives.AirJumpQuotaClaimMask;
+            return 0UL;
+        }
+
+        /*
+        "uploadFilteredConfigConsts" only ships "ConfigConsts" (character configs, skills, drops), which carries no
+        per-character state, so the claim bits are seeded on the start-rdf request instead -- the one both the frontend
+        battle and its shadow backend are reset with, which is what keeps the two in lockstep.
+        */
+        private void seedArenaSkillTreeStates(WsReq req) {
+            if (null == req || null == req.SelfParsedRdf || 0 == req.SelfParsedRdf.Players.Count) return;
+            foreach (var player in req.SelfParsedRdf.Players) {
+                ulong claimBits = arenaSkillTreeStateFor(player.Chd.SpeciesId);
+                if (0UL == claimBits) continue;
+                if (null == req.BattleSpecificConfig) {
+                    req.BattleSpecificConfig = new BattleSpecificConfig();
+                }
+                ulong playerUd = APP_CalcPlayerUserData(player.JoinIndex);
+                req.BattleSpecificConfig.CharacterOverrides[playerUd] = new CharacterBattleSpecificConfig {
+                    SkillTreeState = claimBits,
+                };
+                Debug.Log($"[seedArenaSkillTreeStates] playerUd={playerUd}, speciesId={player.Chd.SpeciesId}, skillTreeState={claimBits}");
+            }
+        }
+
     protected unsafe void prepareForBattle(DownsyncSnapshot prepareSignal) {
         if (PbPrimitivesOverride.ROOM_STATE_WAITING != battleState) {
             return;
@@ -667,6 +730,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         preallocateFrontendOnlyHolders();
         calcCameraCaps();
         cachedWsReqForStartRdf = createSelfParsedStartRdf(speciesIdList);
+        seedArenaSkillTreeStates(cachedWsReqForStartRdf);
 
         int colorSwapRuleOrder = 1;
         foreach (var player in cachedWsReqForStartRdf.SelfParsedRdf.Players) {

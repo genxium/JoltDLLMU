@@ -7,9 +7,6 @@ public class NpcPlaceholder : MonoBehaviour {
     public NpcGoal initGoal = NpcGoal.Nidle;
     public uint publishingToTriggerIdUponExhausted;
     public uint subscribesToTriggerId;
-    public uint exhaustedToDropConsumableSpeciesId;
-    public uint exhaustedToDropBuffSpeciesId;
-    public uint exhaustedToDropPickupSkillId;
     public bool isMainTowerOfTeam;
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created

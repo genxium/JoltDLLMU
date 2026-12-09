@@ -272,7 +272,7 @@ namespace JoltCSharp {
                               HitboxHalfSizeY = 17f,
                               CancellableStFrame = 10,
                               CancellableEdFrame = 21,
-                              AnimName = "MeleeSlash2",
+                              AnimName = "MeleeSlash1",
                               HitAnimRdfCnt = 45,
                               VanishingAnimRdfCnt = 25,
                               BType = BulletType.Melee,
@@ -303,7 +303,7 @@ namespace JoltCSharp {
                               HitboxHalfSizeY = 18f,
                               CancellableStFrame = 11,
                               CancellableEdFrame = 24,
-                              AnimName = "MeleeSlash2",
+                              AnimName = "MeleeSlash1",
                               HitAnimRdfCnt = 45,
                               VanishingAnimRdfCnt = 25,
                               BType = BulletType.Melee,
@@ -332,7 +332,7 @@ namespace JoltCSharp {
                               HitboxOffsetY = 17f,
                               HitboxHalfSizeX = 23f,
                               HitboxHalfSizeY = 18f,
-                              AnimName = "MeleeSlash2",
+                              AnimName = "MeleeSlash1",
                               HitAnimRdfCnt = 45,
                               VanishingAnimRdfCnt = 25,
                               BType = BulletType.Melee,
@@ -363,7 +363,7 @@ namespace JoltCSharp {
                               HitboxHalfSizeY = 6f,
                               CancellableStFrame = 10,
                               CancellableEdFrame = 24,
-                              AnimName = "MeleeSlash2",
+                              AnimName = "MeleeSlash1",
                               HitAnimRdfCnt = 45,
                               VanishingAnimRdfCnt = 25,
                               BType = BulletType.Melee,
@@ -562,7 +562,7 @@ namespace JoltCSharp {
                               VanishingAnimRdfCnt = 25,
                               BType = BulletType.Melee,
                               Hardness = 5,
-                              AnimName = "MeleeSlash2",
+                              AnimName = "MeleeSlash1",
                               GuardBreakerExtraHitCnt = 2,
                               CharacterEmitSfxName = "SlashEmitSpd1",
                               HitSfxName="Melee_Hit2",
@@ -813,6 +813,19 @@ namespace JoltCSharp {
                    BoundChState = CharacterState.Atk1
             }.AddHit(new BulletConfig(SlowBladeAirHit1).SetDamage(6));
 
+             // FireBat1's bite: Bat1Bite under a new skill id, over its own bullet config so the two can diverge later
+             // without touching Bat1. Same template ("SlowBladeAirHit1") and damage, i.e. today they behave identically.
+             BulletConfig FireBat1BiteHit1 = new BulletConfig(SlowBladeAirHit1);
+
+             Skill FireBat1Bite = new Skill {
+                Id = FireBat1BiteId,
+                   RecoveryFrames = FireBat1BiteHit1.StartupFrames+FireBat1BiteHit1.ActiveFrames+FireBat1BiteHit1.CooldownFrames,
+                   RecoveryFramesOnBlock = FireBat1BiteHit1.StartupFrames+FireBat1BiteHit1.ActiveFrames+FireBat1BiteHit1.CooldownFrames,
+                   RecoveryFramesOnHit = FireBat1BiteHit1.StartupFrames+FireBat1BiteHit1.ActiveFrames+FireBat1BiteHit1.CooldownFrames,
+                   InvocationType = SkillInvocation.RisingEdge,
+                   BoundChState = CharacterState.Atk1
+            }.AddHit(new BulletConfig(FireBat1BiteHit1).SetDamage(6));
+
              Skill BlackShooter2Cannon = new Skill {
                 Id = BlackShooter2CannonId,
                    RecoveryFrames = BasicChargedPistolBulletAir.StartupFrames+BasicChargedPistolBulletAir.CooldownFrames,
@@ -845,7 +858,7 @@ namespace JoltCSharp {
                     .SetPushbacks(2.0f * BATTLE_DYNAMICS_FPS, primitiveConsts.NoLockVel)
                     .SetAllowsWalking(false)
                     .SetAirLinearDamping(0.2f)
-                    .SetCancellableFrames(40, 60)
+                    .SetStartupCarriesHitboxOffset(true)
             );
              BlackShooter2Pistol.Hits[0].FireballEmitSfxName = "gen_00_compensated";
 
@@ -884,7 +897,7 @@ namespace JoltCSharp {
                               HitboxOffsetY = 17f,
                               HitboxHalfSizeX = 32f,
                               HitboxHalfSizeY = 20f,
-                              AnimName = "MeleeSlash2",
+                              AnimName = "MeleeSlash1",
                               HitAnimRdfCnt = 45,
                               VanishingAnimRdfCnt = 25,
                               BType = BulletType.Melee,
@@ -922,7 +935,7 @@ namespace JoltCSharp {
                               HitboxOffsetY = 17f,
                               HitboxHalfSizeX = 32f,
                               HitboxHalfSizeY = 20f,
-                              AnimName = "MeleeSlash2",
+                              AnimName = "MeleeSlash1",
                               HitAnimRdfCnt = 45,
                               VanishingAnimRdfCnt = 25,
                               BType = BulletType.Melee,
@@ -952,7 +965,7 @@ namespace JoltCSharp {
                               HitboxOffsetY = 17f,
                               HitboxHalfSizeX = 32f,
                               HitboxHalfSizeY = 20f,
-                              AnimName = "MeleeSlash2",
+                              AnimName = "MeleeSlash1",
                               HitAnimRdfCnt = 45,
                               VanishingAnimRdfCnt = 25,
                               BType = BulletType.Melee,
@@ -1217,7 +1230,7 @@ namespace JoltCSharp {
                   Damage = 8,
                   PushbackVelX = primitiveConsts.NoLockVel,
                   PushbackVelY = primitiveConsts.NoLockVel,
-                  AnimName = "MeleeSlash2",
+                  AnimName = "MeleeSlash1",
                   HitAnimRdfCnt = 45,
                   VanishingAnimRdfCnt = 25,
                   BType = BulletType.TerrainMelee,
@@ -1334,8 +1347,9 @@ namespace JoltCSharp {
                 { ShieldGuard1AirSlashId, ShieldGuard1AirSlash },
                 { ShieldGuard1GroundSlashId, ShieldGuard1GroundSlash },
                 { Bat1BiteId, Bat1Bite },
+                { FireBat1BiteId, FireBat1Bite },
                 { BlackShooter2CannonId, BlackShooter2Cannon },
-        { BlackShooter2PistolId, BlackShooter2Pistol },
+                { BlackShooter2PistolId, BlackShooter2Pistol },
                 { BlackSaber2GroundSlash1Id, BlackSaber2GroundSlash1 },
                 { BlackSaber2AirSlash1Id, BlackSaber2AirSlash1 },
 

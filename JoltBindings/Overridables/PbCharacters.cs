@@ -17,6 +17,14 @@ namespace JoltCSharp {
             if (null != underlying) return true;
             underlying = new MapField<uint, CharacterConfig>() { };
 
+            /*
+            Skill-tree growth is authored on the "CharacterConfig" itself rather than in a separate table: each
+            species' "InitSkillTransit" below is the starter kit, and "EncodedPatternSkillTreeClaimMask" paired with
+            "TreeMaskSkillTransit" holds the ladders that rewrite one of those cells once a mask bit is earned. See
+            the field comment in "serializable_data.proto" for the keying rule and for the clone recipe used to add
+            a cancel route, which belongs to a cloned "Skill" rather than to "BulletConfig.CancelTransit".
+            */
+
             /**
          [WARNING] 
 
@@ -66,9 +74,6 @@ namespace JoltCSharp {
                 DyingCapsuleHalfHeight = (8.0f),
                 Hardness = 5,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
-                DefaultAirDashQuota = 1,
-                DefaultAirJumpQuota = 1,
-                DodgeEnabledByRdfCntFromBeginning = 12,
                 DodgedFramesInvincible = 12,
                 GaugeIncWhenExhausted = 80,
                 Ifc = IfaceCat.Flesh,
@@ -110,9 +115,6 @@ namespace JoltCSharp {
                 DyingCapsuleHalfHeight = (8.0f),
                 Hardness = 5,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
-                DefaultAirDashQuota = 1,
-                DefaultAirJumpQuota = 1,
-                DodgeEnabledByRdfCntFromBeginning = 12,
                 DodgedFramesInvincible = 12,
                 Atk1UsesMagazine = true,
                 Atk1Magazine = new InventorySlotConfig {
@@ -490,6 +492,59 @@ namespace JoltCSharp {
                 InplacePromptYOffset = (8.0f),
             };
 
+            // Bat1's stronger sibling. Identical stats except for the three deliberate differences: it never goes
+            // anti-gravity (so it must keep moving under its own power instead of hovering when idle), its body is
+            // 1.5x Bat1's in every length, and it is unpushable -- "PseudoKinematicFactor" 1.0 makes the physics system
+            // treat it as kinematic, so bullets and other characters cannot shove it around.
+            // Vision is left at Bat1's values: it is a detection range, not part of the body.
+            CharacterConfig FIRE_BAT1 = new CharacterConfig {
+                SpeciesId = SPECIES_FIRE_BAT1,
+                SpeciesName = "FireBat1",
+                Hp = 9,
+                Mp = 0,
+                MpRegenPerInterval = 0,
+                MpRegenInterval = 0,
+                LayDownFramesToRecover = 0,
+                GetUpInvincibleFrames = 0,
+                GetUpFramesToRecover = 0,
+                Speed = 1.0f * BATTLE_DYNAMICS_FPS,
+                JumpAccMagY = 0,
+                JumpStartupFrames = 0,
+                AccMagX = 0.1f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
+                AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
+                OmitGravity = true,
+                VisionOffsetX = (8.0f),
+                VisionOffsetY = (3.0f),
+                VisionHalfHeight = (64.0f),
+                VisionTopRadius = (32.0f),
+                VisionBottomRadius = (48.0f),
+                HasVisionReaction = true,
+                VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
+                VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
+                // 1.5x BAT1's 4.0 / 3.0 in every length, all four capsule variants.
+                CapsuleRadius = (6.0f),
+                CapsuleHalfHeight = (4.5f),
+                ShrinkedCapsuleRadius = (6.0f),
+                ShrinkedCapsuleHalfHeight = (4.5f),
+                LayDownCapsuleRadius = (6.0f),
+                LayDownCapsuleHalfHeight = (4.5f),
+                DyingCapsuleRadius = (6.0f),
+                DyingCapsuleHalfHeight = (4.5f),
+                Hardness = 1,
+                ColliderDensity = 12.0f,
+                MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                MaxAscendingVelY = -DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                // Never anti-gravity: no hovering idle, and no lingering window either.
+                AntiGravityWhenIdle = false,
+                AntiGravityFramesLingering = 0,
+                PseudoKinematicFactor = 1.0f,
+                GaugeIncWhenExhausted = 10,
+                Ifc = IfaceCat.Flesh,
+                TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
+
+                InplacePromptYOffset = (8.0f),
+            };
+
             CharacterConfig BAT1_TEST_WITH_VISION = new CharacterConfig {
                 IsTestCh = true,
                 SpeciesId = SPECIES_BAT1_TEST_WITH_VISION,
@@ -759,6 +814,56 @@ namespace JoltCSharp {
                 InplacePromptYOffset = (12.0f),
             };
 
+            /*
+            [DefenseTower1] A stationary emitter, cloned field-for-field from "BLACKSHOOTER2" so the vision pass,
+            the +/-45-degree aim clamp and the homing beam start from proven numbers.
+
+            "AimingRayAtTarget" is deliberately left at its default "false": the tower's attack covers a cone
+            (a damaging centre line plus weaker side lobes), so a single aiming ray would misrepresent its reach.
+            The aim is telegraphed by the tilted emitter sprite instead, which is driven by "aiming_q" alone --
+            see "BlackShooter2NpcReaction" and "JoltCharacterAnimController.syncAimingArm".
+            */
+            CharacterConfig DEFENSE_TOWER1 = new CharacterConfig {
+                SpeciesId = SPECIES_DEFENSE_TOWER_1,
+                SpeciesName = "DefenseTower1",
+                Hp = 30,
+                Mp = 300,
+                MpRegenPerInterval = 60,
+                MpRegenInterval = 70,
+                LayDownFramesToRecover = 12,
+                GetUpInvincibleFrames = 19,
+                GetUpFramesToRecover = 14,
+                Speed = 0.6f * BATTLE_DYNAMICS_FPS,
+                JumpAccMagY = 4.6f * GRAVITY_Y_MAGNITUDE,
+                JumpStartupFrames = 2,
+                AccMagX = 0.05f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
+                AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
+                VisionOffsetX = (64.0f),
+                VisionOffsetY = (10.0f),
+                VisionHalfHeight = (144.0f),
+                VisionTopRadius = (32.0f),
+                VisionBottomRadius = (48.0f),
+                HasVisionReaction = true,
+                VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
+                VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
+                CapsuleRadius = (6.0f), 
+                CapsuleHalfHeight = (8.0f),
+                ShrinkedCapsuleRadius = (6.0f),
+                ShrinkedCapsuleHalfHeight = (8.0f),
+                LayDownCapsuleRadius = (6.0f),
+                LayDownCapsuleHalfHeight = (4.0f),
+                DyingCapsuleRadius = (6.0f),
+                DyingCapsuleHalfHeight = (4.0f),
+                Hardness = 6,
+                ColliderDensity = 10.0f,
+                MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                GaugeIncWhenExhausted = 90,
+                Ifc = IfaceCat.Metal,
+                TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
+
+                InplacePromptYOffset = (12.0f),
+            };
+
             CharacterConfig PARIS_POLICE_CHIEF = new CharacterConfig {
                 SpeciesId = SPECIES_PARIS_POLICE_CHIEF,
                 SpeciesName = "ParisPoliceChief",
@@ -954,8 +1059,6 @@ namespace JoltCSharp {
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 GaugeIncWhenExhausted = 80,
                 PseudoKinematicFactor = 1.0f,
-                DefaultAirJumpQuota = 0,
-                DefaultAirDashQuota = 0,
                 InplacePromptYOffset = (80.0f),
 
                 Parts = {
@@ -1027,8 +1130,6 @@ namespace JoltCSharp {
                 DyingCapsuleHalfHeight = (8.0f),
                 Hardness = 5,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
-                DefaultAirDashQuota = 0,
-                DefaultAirJumpQuota = 1,
                 Atk1UsesMagazine = true,
                 Atk1Magazine = new InventorySlotConfig {
                     StockType = InventorySlotStockType.TimedMagazineIv,
@@ -1055,6 +1156,10 @@ namespace JoltCSharp {
             };
 
             // BLADEGIRL
+            BLADEGIRL.EncodedPatternSkillTreeClaimMask.Add(EncodePatternForInitSkill(primitiveConsts.PatternA, true, false, false, false, false, false, false, false), primitiveConsts.AirJumpQuotaClaimMask);
+            BLADEGIRL.AirJumpQuotaByClaim.Add(primitiveConsts.AirJumpQuotaClaimMask, 1);
+            BLADEGIRL.EncodedPatternSkillTreeClaimMask.Add(EncodePatternForInitSkill(primitiveConsts.PatternE, true, false, false, false, false, false, false, false), primitiveConsts.AirDashQuotaClaimMask);
+            BLADEGIRL.AirDashQuotaByClaim.Add(primitiveConsts.AirDashQuotaClaimMask, 1);
             BLADEGIRL.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), BladeGirlGroundSlash1Id);
             BLADEGIRL.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), BladeGirlGroundSlash1Id);
 
@@ -1089,6 +1194,10 @@ namespace JoltCSharp {
             underlying.Add(BLADEGIRL.SpeciesId, BLADEGIRL);
 
             // BOUNTY_HUNTER
+            BOUNTY_HUNTER.EncodedPatternSkillTreeClaimMask.Add(EncodePatternForInitSkill(primitiveConsts.PatternA, true, false, false, false, false, false, false, false), primitiveConsts.AirJumpQuotaClaimMask);
+            BOUNTY_HUNTER.AirJumpQuotaByClaim.Add(primitiveConsts.AirJumpQuotaClaimMask, 1);
+            BOUNTY_HUNTER.EncodedPatternSkillTreeClaimMask.Add(EncodePatternForInitSkill(primitiveConsts.PatternE, true, false, false, false, false, false, false, false), primitiveConsts.AirDashQuotaClaimMask);
+            BOUNTY_HUNTER.AirDashQuotaByClaim.Add(primitiveConsts.AirDashQuotaClaimMask, 1);
             BOUNTY_HUNTER.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), HunterPistolId);
             BOUNTY_HUNTER.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), HunterPistolWalkingId);
 
@@ -1161,6 +1270,11 @@ namespace JoltCSharp {
             BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter2PistolId);
             underlying.Add(BLACKSHOOTER2.SpeciesId, BLACKSHOOTER2);
 
+            // DEFENSE_TOWER1
+            // No "InitSkillTransit" here: the beam is bound in "PbCharactersOverride", next to the skill id it
+            // references, the same way as "WOLF1" below.
+            underlying.Add(DEFENSE_TOWER1.SpeciesId, DEFENSE_TOWER1);
+
             // BLACKTHROWER1
             BLACKTHROWER1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), BlackThrower1TimedBombId);
             BLACKTHROWER1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), BlackThrower1TimedBombId);
@@ -1187,6 +1301,12 @@ namespace JoltCSharp {
             BAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), Bat1BiteId);
             BAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), Bat1BiteId);
             underlying.Add(BAT1.SpeciesId, BAT1);
+
+            // Same opening moves as BAT1, aimed at FireBat1Bite (which is Bat1Bite under a new id and bullet config).
+            FIRE_BAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), FireBat1BiteId);
+            FIRE_BAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), FireBat1BiteId);
+            FIRE_BAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), FireBat1BiteId);
+            underlying.Add(FIRE_BAT1.SpeciesId, FIRE_BAT1);
 
             BAT1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), Bat1BiteId);
             BAT1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), Bat1BiteId);
@@ -1217,7 +1337,10 @@ namespace JoltCSharp {
             underlying.Add(WOLVERINE1_TEST_WITH_VISION.SpeciesId, WOLVERINE1_TEST_WITH_VISION);
 
             // RED_RIDINGHOOD
+            RED_RIDINGHOOD.EncodedPatternSkillTreeClaimMask.Add(EncodePatternForInitSkill(primitiveConsts.PatternA, true, false, false, false, false, false, false, false), primitiveConsts.AirJumpQuotaClaimMask);
+            RED_RIDINGHOOD.AirJumpQuotaByClaim.Add(primitiveConsts.AirJumpQuotaClaimMask, 1);
             RED_RIDINGHOOD.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), RedRidinghoodGroundPistol1Id);
+
             underlying.Add(RED_RIDINGHOOD.SpeciesId, RED_RIDINGHOOD);
             underlying.Add(GOLEM.SpeciesId, GOLEM);
 

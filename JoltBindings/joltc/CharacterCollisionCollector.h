@@ -215,7 +215,7 @@ private:
     atomic<int> cnt;
     int size;
 
-    std::unordered_set<uint64_t> seenUdsDuringReading_NotThreadSafe;
+
 
 public:
     CollisionUdHolder_ThreadSafe(const int inSize) {
@@ -255,7 +255,7 @@ public:
         return cnt;
     }
 
-    bool GetUd_NotThreadSafe(const int idx, uint64_t& outUd, ContactPoints& outContactPoints, Vec3& outWorldSpaceNorm, BodyID& outBodyID, SubShapeID& outSubShapeID, SubShapeID& outSelfSubShapeID, bool& outIsFirstOccurrence) {
+    bool GetUd_NotThreadSafe(const int idx, uint64_t& outUd, ContactPoints& outContactPoints, Vec3& outWorldSpaceNorm, BodyID& outBodyID, SubShapeID& outSubShapeID, SubShapeID& outSelfSubShapeID) {
         if (0 > idx || idx >= size) return false;
         uint64_t cand = uds[idx];
         outUd = cand;
@@ -264,14 +264,11 @@ public:
         outBodyID = bodyIDs[idx];
         outSubShapeID = subShapeIDs[idx];
         outSelfSubShapeID = selfSubShapeIDs[idx];
-        outIsFirstOccurrence = (0 == seenUdsDuringReading_NotThreadSafe.count(cand));
-        seenUdsDuringReading_NotThreadSafe.insert(cand);
         return true;
     }
 
     void Clear_ThreadSafe() {
         cnt = 0;
-        seenUdsDuringReading_NotThreadSafe.clear();
     }
 };
 

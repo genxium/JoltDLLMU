@@ -23,6 +23,15 @@ namespace JoltCSharp {
         [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool JPH_Shutdown(); // Destroys default allocators
 
+        /*
+        Derived per-character config, answered by the engine. Only scalars cross the boundary: the character configs live
+        in the engine's own tables, so these work without a battle instance and without sending a protobuf over.
+        */
+        [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern void APP_CalcChdDerivedConfig(uint inSpeciesId, int inChState, ulong inGroundUd, ulong inSkillTreeState, out float outCapsuleRadius, out float outCapsuleHalfHeight, out uint outAirJumpQuotaCap, out uint outAirDashQuotaCap);
+
+        [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern void APP_ResolveInventorySlotShape(uint inSpeciesId, ulong inSkillTreeState, int inForSuperAtkGauge, out int outFound, out int outStockType, out uint outQuota, out int outFramesToRecover, out int outGaugeRequired, byte[] outBadgeNameUtf8, int inBadgeNameCapacity, out int outBadgeNameLen);
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern void APP_ClearBattle(UIntPtr inBattle);
 
@@ -220,6 +229,27 @@ namespace JoltCSharp {
             };
         }
 
+        public static Pickable NewPreallocatedPickable(uint pickableId, PrimitiveConsts primitives) {
+            // [WARNING] Must stay in sync with "BaseBattle::ClearPickable": a preallocated slot is recognized as
+            // "empty" purely by its terminating id, so every field that the engine reads before a real spawn
+            // overwrites the slot has to be initialized here.
+            return new Pickable {
+                Id = pickableId,
+                PickupType = primitives.Pkts.None,
+                PkState = PickableState.Pidle,
+                FramesInPkState = 0,
+                X = 0,
+                Y = 0,
+                Z = 0,
+                VelX = 0,
+                VelY = 0,
+                VelZ = 0,
+                RemainingLifetimeRdfCount = 0,
+                RemainingRecurQuota = 0,
+                PickerUd = 0,
+            };
+        }
+
         public static PlayerCharacterDownsync NewPreallocatedPlayerCharacterDownsync(int buffCapacity, int debuffCapacity, int inventoryCapacity, int bulletImmuneRecordCapacity, PrimitiveConsts primitives) {
             var single = new PlayerCharacterDownsync();
             single.JoinIndex = primitives.MagicJoinIndexInvalid;
@@ -230,7 +260,6 @@ namespace JoltCSharp {
         public static NpcCharacterDownsync NewPreallocatedNpcCharacterDownsync(int buffCapacity, int debuffCapacity, int inventoryCapacity, int bulletImmuneRecordCapacity, PrimitiveConsts primitives) {
             var single = new NpcCharacterDownsync();
             single.Id = primitives.TerminatingCharacterId;
-            single.ExhaustedToDropPkt = primitives.Pkts.None;
             single.Chd = NewPreallocatedCharacterDownsync(buffCapacity, debuffCapacity, inventoryCapacity, bulletImmuneRecordCapacity, primitives);
             return single;
         }
@@ -295,6 +324,19 @@ namespace JoltCSharp {
             for (int i = 0; i < preallocBulletCount; i++) {
                 var single = NewPreallocatedBullet(primitives.TerminatingBulletId, 0, 0, 0, BulletState.StartUp, 0);
                 ret.Bullets.Add(single);
+            }
+
+            /*
+            [WARNING] "Pickables" MUST be preallocated exactly like "Players"/"Npcs"/"Bullets". Without these slots
+            "BaseBattle::addNewPickableToNextFrame" falls back to protobuf "add_pickables()" and GROWS the repeated
+            field; two NPCs dying in the same rdf make the parallel post-physics jobs grow it CONCURRENTLY, which
+            corrupts the field ("Check failed: index < current_size_", observed as an editor crash). With the slots
+            preallocated, every spawn writes a distinct slot selected by the atomic counter and never grows,
+            i.e. the same safe pattern as "addNewNpcToNextFrame"/"addNewCharacterBulletToNextFrame".
+            */
+            for (int i = 0; i < primitives.DefaultPreallocPickableCapacity; i++) {
+                var single = NewPreallocatedPickable(primitives.TerminatingPickableId, primitives);
+                ret.Pickables.Add(single);
             }
 
             return ret;

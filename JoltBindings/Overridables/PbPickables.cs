@@ -48,7 +48,8 @@ namespace JoltCSharp {
                  TakesGravity = true,
                  ActiveAnimName = "Coin",
                  Amount1 = 1,
-                 HurtboxHalfSizeY = 14.5f / 32f
+                 HurtboxHalfSizeX = 5f / 32f,
+                 HurtboxHalfSizeY = 7.25f / 32f
              };
 
              PickableConfig DragonCrystal = new PickableConfig {
@@ -56,7 +57,8 @@ namespace JoltCSharp {
                  TakesGravity = true,
                  ActiveAnimName = "DragonCrystal",
                  Amount1 = 1,
-                 HurtboxHalfSizeY = 16.5f / 32f
+                 HurtboxHalfSizeX = 5f / 32f,
+                 HurtboxHalfSizeY = 8.25f / 32f
              };
 
              PickableConfig Bomb = new PickableConfig {
@@ -65,7 +67,6 @@ namespace JoltCSharp {
                  ActiveAnimName = "Bomb",
                  Amount1 = 1,
                  GrantsAdhocSkillId = PbPrimitives.AdhocBombId,
-                 GrantsInvBadgeName = "Bomb",
              };
 
             underlying = new MapField<uint, PickableConfig> {

@@ -45,3 +45,14 @@ rm -rf $UnityPackageOutputPath/Runtime/*.cs
 # Also delete "cmakeout" for "LibExportImportCppTest"  
 LibExportImportCppTestName=LibExportImportCppTest
 rm -rf $basedir/$LibExportImportCppTestName/cmakeout 
+
+# In-source CMake configure output: what a bare "cmake" run inside this folder leaves behind
+# (see the matching ignore rules in this folder's ".gitignore"). It is never an input to
+# "build_and_install_joltc.sh", which builds under "JoltBindings/cmakeout/<platform>".
+rm -rf "$basedir/CMakeCache.txt"
+rm -rf "$basedir/CMakeFiles"
+rm -rf "$basedir/cmake_install.cmake"
+rm -rf "$basedir"/*.vcxproj "$basedir"/*.vcxproj.filters "$basedir"/*.dir
+rm -rf "$basedir"/*.slnx
+rm -rf "$basedir/Release" "$basedir/Debug" "$basedir/MinSizeRel" "$basedir/RelWithDebInfo"
+rm -rf "$basedir/pb_gen" "$basedir/x64"
