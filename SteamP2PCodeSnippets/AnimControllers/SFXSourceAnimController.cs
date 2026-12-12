@@ -75,14 +75,46 @@ public class SFXSourceAnimController : AbstractCacheableAnimNode<IMessage, Enum,
         if (null != audioClip && null != audioSource) {
             return true;
         }
+        if (clipLoadFailed) {
+            // The SFX asset is missing: stay silent and let "updateAnim" return false so "HideInactiveAnimNodes" retires this node.
+            return false;
+        }
 
         audioSource = GetComponent<AudioSource>();
         if (null == audioSource) {
             audioSource = gameObject.AddComponent<AudioSource>();
         }
         var clipName = GetCacheGroupId();
-        var handle = Addressables.LoadAssetAsync<AudioClip>($"SFX/{clipName}");
-        audioClip = handle.WaitForCompletion();
+        var fullAddress = $"SFX/{clipName}";
+        AudioClip loadedClip = null;
+        try {
+            /*
+            [REMINDER] Probe with "LoadResourceLocationsAsync" FIRST: for an unknown key it returns an EMPTY list,
+            while "LoadAssetAsync" LOGS an "InvalidKeyException" from inside the ResourceManager -- that log happens
+            outside any try/catch at this call site, which is why the exception "persisted" in the console even
+            after the load was wrapped. Only touch "LoadAssetAsync" once a location is known to exist.
+            */
+            var locations = Addressables.LoadResourceLocationsAsync(fullAddress).WaitForCompletion();
+            if (null != locations && 0 < locations.Count) {
+                var handle = Addressables.LoadAssetAsync<AudioClip>(fullAddress);
+                loadedClip = handle.WaitForCompletion();
+            } else {
+                Debug.LogWarning($"[SFXSourceAnimController] no SFX asset found at \"{fullAddress}\"; this clip stays silent until it is imported.");
+            }
+        } catch (System.Exception loadEx) {
+            /*
+            [WARNING] A missing SFX asset must NEVER break rendering. Uncaught, this exception aborts the whole
+            per-rdf update in "AbstractJoltMapController.applyRdf" right at the SFX call -- everything after it
+            (damage VFX, camera shake, interpolation, ...) stops updating for the rest of that frame, which is
+            exactly what made the death ANIMATION look broken when "SFX/Death1" was configured but not yet imported.
+            */
+            Debug.LogWarning($"[SFXSourceAnimController] failed to load \"{fullAddress}\": {loadEx.Message}; this clip stays silent.");
+        }
+        if (null == loadedClip) {
+            clipLoadFailed = true;
+            return false;
+        }
+        audioClip = loadedClip;
         audioSource.clip = audioClip;
 
         // [REMINDER] Resolve the rebalance gain BEFORE the first volume assignment, so a pooled source never plays one
@@ -103,6 +135,10 @@ public class SFXSourceAnimController : AbstractCacheableAnimNode<IMessage, Enum,
     }
 
     protected override bool updateAnimUnderlying(in int currRdfId, in IMessage ins, in Enum newTargetState, in IMessage insConfig, in int frameIdxInAnim) {
+        if (null == audioClip) {
+            // Failed (or still loading) clip: leave the node un-updated so it gets retired instead of touching "audioClip.name" below.
+            return false;
+        }
         // [REMINDER] Volume is "SfxVolume x clipGain" only. The old manual distance term, "x (1 - realtimeAttenuation)",
         // is gone because the source is now a real 3D source ("spatialBlend = 1"): Unity attenuates it from the
         // listener with a logarithmic rolloff, minDistance 16 (the same 16 units the old "SFX_ATTENUATION_REFERENCE_
@@ -187,6 +223,7 @@ public class SFXSourceAnimController : AbstractCacheableAnimNode<IMessage, Enum,
 
     protected AudioClip audioClip;
     protected AudioSource audioSource;
+    private bool clipLoadFailed = false;
 
     /// <summary>Rebalance multiplier for the currently loaded clip; see "CLIP_GAIN". Always in (0, 1].</summary>
     protected float clipGain = 1.0f;
@@ -267,5 +304,13 @@ public class SFXSourceAnimController : AbstractCacheableAnimNode<IMessage, Enum,
             }
             audioSource.Stop();
         }
+        /*
+        [REMINDER] Reset the one-shot anchor on retirement. A cached node reactivated later for the SAME entity kept
+        "sfxPlaybackStarted == true" with a stale anchor, so a one-shot clip silently never played again -- e.g. a
+        respawned player dying a second time, or a second jump after landing. Looping clips are unaffected: their
+        branch restarts via "isPlaying" alone.
+        */
+        sfxPlaybackStarted = false;
+        sfxAnchorUd = ulong.MaxValue;
     }
 }

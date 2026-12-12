@@ -29,13 +29,11 @@ typedef struct InputInducedMotion {
     Vec3 torqueCOM;
     Vec3 velCOM; // Only inherited vel of CharacterDownsync, use of skills or impact from opponent bullets will write into "velCOM"
     Vec3 angVelCOM; // Only proactive input (including NPC AI) will write into "angVelCOM" 
-    bool jumpTriggered;
-    bool slipJumpTriggered;
     bool patternFTriggered;
     bool crouchForcedWhileSupported;
     bool stairsIntended;
 
-    InputInducedMotion() : forceCOM(Vec3::sZero()), torqueCOM(Vec3::sZero()), velCOM(Vec3::sZero()), angVelCOM(Vec3::sZero()), jumpTriggered(false), slipJumpTriggered(false), patternFTriggered(false), crouchForcedWhileSupported(false), stairsIntended(false) {
+    InputInducedMotion() : forceCOM(Vec3::sZero()), torqueCOM(Vec3::sZero()), velCOM(Vec3::sZero()), angVelCOM(Vec3::sZero()), patternFTriggered(false), crouchForcedWhileSupported(false), stairsIntended(false) {
     }
 } InputInducedMotion;
 
@@ -66,8 +64,6 @@ public:
         holder->torqueCOM.Set(0, 0, 0);
         holder->velCOM.Set(0, 0, 0);
         holder->angVelCOM.Set(0, 0, 0);
-        holder->jumpTriggered = false;
-        holder->slipJumpTriggered = false;
         holder->patternFTriggered = false;
         holder->crouchForcedWhileSupported = false;
         holder->stairsIntended = false;

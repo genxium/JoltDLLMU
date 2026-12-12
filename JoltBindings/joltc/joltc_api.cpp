@@ -53,12 +53,17 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
     globalNpcReactionMap[chSpecies.blackthrower1()] = new BlackThrower1NpcReaction();
     globalNpcReactionMap[chSpecies.blacksaber1_test_with_vision()] = new BlackSaber1NpcReaction();
     globalNpcReactionMap[chSpecies.blackthrower1_test_with_vision()] = new BlackThrower1NpcReaction();
+    // Without a registered reaction the vision-reaction pass is skipped entirely (BaseBattle), so
+    // Wolf1 must have a melee-chaser reaction to hunt and use its "InitSkillTransit" bite at all.
+    globalNpcReactionMap[chSpecies.wolf1()] = new Wolf1NpcReaction();
 
     globalNpcReactionMap[chSpecies.blacksaber2()] = new BlackSaber2NpcReaction();
     globalNpcReactionMap[chSpecies.blackshooter2()] = new BlackShooter2NpcReaction();
+    globalNpcReactionMap[chSpecies.defense_tower_1()] = new DefenseTower1NpcReaction();
     globalNpcReactionMap[chSpecies.shieldguard1()] = new ShieldGuard1NpcReaction();
     globalNpcReactionMap[chSpecies.bat1()] = new Bat1NpcReaction();
     globalNpcReactionMap[chSpecies.bat1_test_with_vision()] = new Bat1NpcReaction();
+    globalNpcReactionMap[chSpecies.firebat1()] = new FireBat1NpcReaction();
 
     globalNpcReactionMap[chSpecies.wolverine1()] = new Wolverine1NpcReaction();
     globalNpcReactionMap[chSpecies.wolverine1_test_with_vision()] = new Wolverine1NpcReaction();
@@ -146,6 +151,66 @@ void APP_ClearBattle(void* inBattle) {
     auto battle = static_cast<BaseBattle*>(inBattle);
     if (nullptr == battle) return;
     battle->Clear();
+}
+
+namespace {
+    const CharacterConfig* findCharacterConfigById(const uint32_t speciesId) {
+        if (nullptr == globalConfigConsts) return nullptr;
+        const auto& characterConfigs = globalConfigConsts->character_configs();
+        const auto it = characterConfigs.find(speciesId);
+        return (it == characterConfigs.end() ? nullptr : &(it->second));
+    }
+}
+
+void APP_CalcChdDerivedConfig(uint32_t inSpeciesId, int32_t inChState, uint64_t inGroundUd, uint64_t inSkillTreeState, float* outCapsuleRadius, float* outCapsuleHalfHeight, uint32_t* outAirJumpQuotaCap, uint32_t* outAirDashQuotaCap) {
+    const CharacterConfig* cc = findCharacterConfigById(inSpeciesId);
+    if (nullptr == cc) {
+        if (nullptr != outCapsuleRadius) *outCapsuleRadius = 0;
+        if (nullptr != outCapsuleHalfHeight) *outCapsuleHalfHeight = 0;
+        if (nullptr != outAirJumpQuotaCap) *outAirJumpQuotaCap = 0;
+        if (nullptr != outAirDashQuotaCap) *outAirDashQuotaCap = 0;
+        return;
+    }
+
+    float capsuleRadius = 0, capsuleHalfHeight = 0;
+    BaseBattle::calcChdShapeByChState(static_cast<CharacterState>(inChState), inGroundUd, cc, capsuleRadius, capsuleHalfHeight);
+    if (nullptr != outCapsuleRadius) *outCapsuleRadius = capsuleRadius;
+    if (nullptr != outCapsuleHalfHeight) *outCapsuleHalfHeight = capsuleHalfHeight;
+    if (nullptr != outAirJumpQuotaCap) *outAirJumpQuotaCap = BaseBattle::resolveAirJumpQuotaCap(cc, inSkillTreeState);
+    if (nullptr != outAirDashQuotaCap) *outAirDashQuotaCap = BaseBattle::resolveAirDashQuotaCap(cc, inSkillTreeState);
+}
+
+void APP_ResolveInventorySlotShape(uint32_t inSpeciesId, uint64_t inSkillTreeState, int32_t inForSuperAtkGauge, int32_t* outFound, int32_t* outStockType, uint32_t* outQuota, int32_t* outFramesToRecover, int32_t* outGaugeRequired, char* outBadgeNameUtf8, int32_t inBadgeNameCapacity, int32_t* outBadgeNameLen) {
+    if (nullptr != outFound) *outFound = 0;
+    if (nullptr != outStockType) *outStockType = 0;
+    if (nullptr != outQuota) *outQuota = 0;
+    if (nullptr != outFramesToRecover) *outFramesToRecover = 0;
+    if (nullptr != outGaugeRequired) *outGaugeRequired = 0;
+    if (nullptr != outBadgeNameLen) *outBadgeNameLen = 0;
+
+    const CharacterConfig* cc = findCharacterConfigById(inSpeciesId);
+    if (nullptr == cc) return;
+
+    const InventorySlotConfig* slotConfig = (0 != inForSuperAtkGauge ? BaseBattle::resolveSuperAtkGaugeConfig(cc, inSkillTreeState) : BaseBattle::resolveAtk1MagazineConfig(cc, inSkillTreeState));
+    if (nullptr == slotConfig) return;
+
+    if (nullptr != outFound) *outFound = 1;
+    if (nullptr != outStockType) *outStockType = static_cast<int32_t>(slotConfig->stock_type());
+    if (nullptr != outQuota) *outQuota = slotConfig->quota();
+    if (nullptr != outFramesToRecover) *outFramesToRecover = slotConfig->frames_to_recover();
+    if (nullptr != outGaugeRequired) *outGaugeRequired = slotConfig->gauge_required();
+
+    const std::string& badgeName = slotConfig->badge_name();
+    // The required length is reported even when it does not fit, so a caller can tell truncation from an empty name.
+    if (nullptr != outBadgeNameLen) *outBadgeNameLen = static_cast<int32_t>(badgeName.size());
+    if (nullptr != outBadgeNameUtf8 && 0 < inBadgeNameCapacity) {
+        const int32_t copyLen = (std::min)(static_cast<int32_t>(badgeName.size()), inBadgeNameCapacity - 1);
+        if (0 < copyLen) {
+            memcpy(outBadgeNameUtf8, badgeName.data(), static_cast<size_t>(copyLen));
+        }
+        // Always terminate, so the buffer is a valid C string even in the truncated case.
+        outBadgeNameUtf8[copyLen] = '\0';
+    }
 }
 
 bool APP_DestroyBattle(void* inBattle) {

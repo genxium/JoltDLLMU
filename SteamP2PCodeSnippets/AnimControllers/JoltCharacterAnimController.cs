@@ -44,44 +44,72 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     // -1 means "not in the post-impact phase".
     private int impactAnchorRdf = -1;
 
-    // [AIM] Optional per-species arm child driven by "CharacterDownsync.aiming_q", see "syncAimingArm".
-    // The arm sprite's pivot is authored at the shoulder, so the AimingPivot sits at the shoulder in character
-    // local space and the arm child sits at local zero; rotating the pivot aims the arm around the shoulder.
+    // [AIM] Optional per-species aim child driven by "CharacterDownsync.aiming_q", see "syncAimingArm".
+    // The sprite's pivot is authored on the joint it rotates around, so "AimingPivot" sits on that joint in
+    // character local space and the child hangs off local zero; rotating the pivot aims the art around the joint.
     private Transform aimingPivot = null;
     private SpriteRenderer aimingArmSr = null;
     private bool aimingArmTried = false;
-    // Only these species own a "JoltChPrefabs/<SpeciesName>Arm" Sprite addressable. Probing an unregistered
-    // address makes Addressables log an "InvalidKeyException" (from "AsyncOperationBase.Complete", not catchable).
-    private static readonly HashSet<string> SPECIES_WITH_AIMING_ARM = new HashSet<string> { "BlackShooter2" };
-    private const float AIM_SHOULDER_X = 0.0f, AIM_SHOULDER_Y = 0.46875f;
+    // Rest pose, and the per-body-frame slices of the "<SpeciesName>ArmAtk" sheet that let the arm play the same
+    // animation its body does (the authored arm frames carry the shot's recoil dip).
+    private Sprite aimingArmRest = null;
+    private Dictionary<string, Sprite> aimingArmFrames = null;
+    /*
+    [AIM] Species that own a "JoltChPrefabs/<SpeciesName>Arm" Sprite addressable, mapped to the height of their
+    pivot joint in world units above the feet. Both values match the muzzle the engine rotates its bullet offset
+    around, so the art and the emitted round leave from the same point: 15 px at BlackShooter2's shoulder, and the
+    72 px "DefenseTower1Beam1Hit1" muzzle above the tower's feet. A species absent here never builds the child.
+    */
+    private static readonly Dictionary<string, float> AIM_ARM_PIVOT_Y = new Dictionary<string, float> {
+        { "BlackShooter2", 0.46875f },
+        { "DefenseTower1", 72f / PbPrimitivesOverride.DEFAULT_PIXELS_PER_UNIT },
+    };
+    private const float AIM_PIVOT_X = 0.0f;
+
+    /// <summary>
+    /// True once the character can no longer act: either the HP is gone (the corpse still plays "Atked1"/"InAirAtked1" for
+    /// a few RDFs before "Dying" begins) or the death animation has started.
+    /// </summary>
+    private static readonly HashSet<ulong> retiredDeadNpcUds = new HashSet<ulong>();
+
+    /// <summary>
+    /// NPCs never revive, so once a body has been seen dead its aim arm and its ray stay retired even if a later frame
+    /// still carries it alive. Cleared per battle, because NPC ids -- and therefore their user data -- are reused by the
+    /// next battle.
+    /// </summary>
+    public static void markNpcDead(ulong npcUd) {
+        if (0 != npcUd) retiredDeadNpcUds.Add(npcUd);
+    }
+
+    public static bool isRetiredDeadNpc(ulong npcUd) {
+        return 0 != npcUd && retiredDeadNpcUds.Contains(npcUd);
+    }
+
+    public static void clearRetiredDeadNpcs() {
+        retiredDeadNpcUds.Clear();
+    }
+
+    public static bool isDeadOrDying(CharacterDownsync chd) {
+        return null != chd && (0 >= chd.Hp || Dying == chd.ChState);
+    }
 
     private void syncAimingArm(in CharacterConfig chConfig, in CharacterDownsync chd) {
-        if (!SPECIES_WITH_AIMING_ARM.Contains(chConfig.SpeciesName)) { aimingArmTried = true; return; }
         if (!aimingArmTried) {
             aimingArmTried = true;
-            Sprite armSprite = null;
-            try {
-                armSprite = UnityEngine.AddressableAssets.Addressables.LoadAssetAsync<Sprite>($"JoltChPrefabs/{chConfig.SpeciesName}Arm").WaitForCompletion();
-            } catch (System.Exception) {
-                // a species without a "<SpeciesName>Arm" addressable simply has no aiming arm
-            }
-            if (null != armSprite) {
-                var pivotGo = new GameObject("AimingPivot");
-                aimingPivot = pivotGo.transform;
-                aimingPivot.SetParent(transform, false);
-                aimingPivot.localPosition = new Vector3(AIM_SHOULDER_X, AIM_SHOULDER_Y, 0f);
-                var armGo = new GameObject("AimingArm");
-                armGo.transform.SetParent(aimingPivot, false);
-                armGo.transform.localPosition = Vector3.zero;
-                aimingArmSr = armGo.AddComponent<SpriteRenderer>();
-                aimingArmSr.sprite = armSprite;
-                aimingArmSr.color = Color.white;
-                if (null != spr) { aimingArmSr.sortingLayerName = "Character"; aimingArmSr.sortingOrder = spr.sortingOrder + 1; }
+            if (AIM_ARM_PIVOT_Y.TryGetValue(chConfig.SpeciesName, out float pivotY)) {
+                createAimingArm(chConfig.SpeciesName, pivotY);
             }
         }
         if (null == aimingPivot) return;
-        // [AIM] The pivot sits at the shoulder and only the arm ROTATES with the aim, which keeps it attached to the
-        // torso. The parent mirrors with scale.x = -1 when facing left, so under a flipped parent a local angle "a"
+        // [AIM] The death animation is the body's own: the separate arm would otherwise keep hanging at its last angle.
+        // "Hp" is checked too because a corpse spends a few RDFs in "Atked1"/"InAirAtked1" before "Dying" starts.
+        bool dying = isDeadOrDying(chd) || isRetiredDeadNpc(GetUd());
+        if (aimingPivot.gameObject.activeSelf == dying) {
+            aimingPivot.gameObject.SetActive(!dying);
+        }
+        if (dying) return;
+        // [AIM] The pivot sits on the rotation joint and only the arm ROTATES with the aim, which keeps it attached to
+        // the torso. The parent mirrors with scale.x = -1 when facing left, so under a flipped parent a local angle "a"
         // renders as world direction (-cos a, sin a); the X negation below compensates. The ray's start is snapped to
         // this arm's muzzle by the map controller (see "TryGetAimingMuzzleWorld").
         Vector3 facingDir = facingQ * Vector3.right;
@@ -92,6 +120,73 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         aimingPivot.localRotation = Quaternion.Euler(0f, 0f, localAngle);
         aimingPivot.localScale = Vector3.one;
         if (null != aimingArmSr) aimingArmSr.flipX = false;
+    }
+
+    /*
+    Builds the aim child the first time a species that has one appears. The sprite is optional artwork: while it is
+    still being drawn an absent "JoltChPrefabs/<SpeciesName>Arm" is a normal state, so the lookup asks the catalog
+    first -- "LoadResourceLocationsAsync" returns an empty list for an unknown key, whereas "LoadAssetAsync" logs an
+    "InvalidKeyException" from inside the ResourceManager, outside any try/catch at this call site. Without a sprite
+    the synced "aiming_q" is simply not drawn.
+    */
+    private void createAimingArm(string speciesName, float pivotY) {
+        var address = $"JoltChPrefabs/{speciesName}Arm";
+        Sprite armSprite = null;
+        try {
+            var locations = UnityEngine.AddressableAssets.Addressables.LoadResourceLocationsAsync(address).WaitForCompletion();
+            if (null != locations && 0 < locations.Count) {
+                armSprite = UnityEngine.AddressableAssets.Addressables.LoadAssetAsync<Sprite>(address).WaitForCompletion();
+            }
+        } catch (System.Exception ex) {
+            UnityEngine.Debug.LogWarning($"[JoltCharacterAnimController] failed to load \"{address}\": {ex.Message}; {speciesName} aims without a sprite.");
+        }
+        if (null == armSprite) return;
+        aimingArmRest = armSprite;
+        loadAimingArmFrames(speciesName);
+        var pivotGo = new GameObject("AimingPivot");
+        aimingPivot = pivotGo.transform;
+        aimingPivot.SetParent(transform, false);
+        aimingPivot.localPosition = new Vector3(AIM_PIVOT_X, pivotY, 0f);
+        var armGo = new GameObject("AimingArm");
+        armGo.transform.SetParent(aimingPivot, false);
+        armGo.transform.localPosition = Vector3.zero;
+        aimingArmSr = armGo.AddComponent<SpriteRenderer>();
+        aimingArmSr.sprite = armSprite;
+        aimingArmSr.color = Color.white;
+        if (null != spr) { aimingArmSr.sortingLayerName = "Character"; aimingArmSr.sortingOrder = spr.sortingOrder + 1; }
+    }
+
+    /*
+    Optional per-frame arm artwork. "JoltChPrefabs/<SpeciesName>ArmAtk" is a sprite sheet whose slices are named after
+    the BODY sprite they belong to ("Frame_<n>") and share one shoulder pivot, so the arm can follow the body's own
+    animation instead of holding a single pose -- the authored BlackShooter2 arm frames carry the shot's recoil dip,
+    which one still frame cannot express. Absent artwork leaves the single rest sprite in place.
+    */
+    private void loadAimingArmFrames(string speciesName) {
+        var address = $"JoltChPrefabs/{speciesName}ArmAtk";
+        try {
+            var locations = UnityEngine.AddressableAssets.Addressables.LoadResourceLocationsAsync(address).WaitForCompletion();
+            if (null == locations || 0 == locations.Count) return;
+            // An array request is what surfaces every slice: a "Sprite" request returns only the first sub-asset.
+            var frames = UnityEngine.AddressableAssets.Addressables.LoadAssetAsync<Sprite[]>(address).WaitForCompletion();
+            if (null == frames) return;
+            var table = new Dictionary<string, Sprite>();
+            foreach (var frame in frames) {
+                if (null != frame) table[frame.name] = frame;
+            }
+            if (0 < table.Count) aimingArmFrames = table;
+        } catch (System.Exception ex) {
+            UnityEngine.Debug.LogWarning($"[JoltCharacterAnimController] failed to load \"{address}\": {ex.Message}; {speciesName} keeps the single-pose arm.");
+        }
+    }
+
+    private void applyAimingArmFrame() {
+        if (null == aimingArmSr || null == aimingArmFrames) return;
+        Sprite want = aimingArmRest;
+        if (null != spr && null != spr.sprite && aimingArmFrames.TryGetValue(spr.sprite.name, out var frame)) {
+            want = frame;
+        }
+        if (null != want && aimingArmSr.sprite != want) aimingArmSr.sprite = want;
     }
 
     // Muzzle tip in the arm sprite's pivot-relative pixel space: (17, -1) px for the 29x19 "BlackShooter2Arm".
@@ -105,8 +200,13 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     public bool TryGetAimingMuzzleWorld(out Vector3 muzzle) {
         muzzle = Vector3.zero;
         if (null == aimingArmSr || null == aimingArmSr.sprite) return false;
-        float ppu = 0 < aimingArmSr.sprite.pixelsPerUnit ? aimingArmSr.sprite.pixelsPerUnit : 32f;
-        muzzle = aimingArmSr.transform.TransformPoint(new Vector3(AIM_MUZZLE_OFFSET_PX_X / ppu, AIM_MUZZLE_OFFSET_PX_Y / ppu, 0f));
+        var arm = aimingArmSr.sprite;
+        float ppu = 0 < arm.pixelsPerUnit ? arm.pixelsPerUnit : 32f;
+        // Every slice carries its art at the same canvas position as the rest sprite, and each slice's pivot follows the
+        // shoulder, so the tip's offset from the pivot is this same constant on every frame -- no pivot-delta correction.
+        float dxPx = AIM_MUZZLE_OFFSET_PX_X;
+        float dyPx = AIM_MUZZLE_OFFSET_PX_Y;
+        muzzle = aimingArmSr.transform.TransformPoint(new Vector3(dxPx / ppu, dyPx / ppu, 0f));
         return true;
     }
 
@@ -176,6 +276,12 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     }
 
     protected override bool updateAnimUnderlying(in int rdfId, in CharacterDownsync rdfCharacter, in CharacterState newCharacterState, in CharacterConfig chConfig, in int framesInNewState) {
+        if (!updateAnimCore(rdfId, rdfCharacter, newCharacterState, chConfig, framesInNewState)) return false;
+        applyAimingArmFrame(); // after the body clip is played, so the arm never trails the body by a frame
+        return true;
+    }
+
+    private bool updateAnimCore(in int rdfId, in CharacterDownsync rdfCharacter, in CharacterState newCharacterState, in CharacterConfig chConfig, in int framesInNewState) {
         // [WARNING] Being frozen might invoke this function with "newCharacterState != rdfCharacter.ChState" 
 
         // As this function might be called after many frames of a rollback, it's possible that the playing animation was predicted, different from "prevRdfCharacter.CharacterState" but same as "newCharacterState". More granular checks are needed to determine whether we should interrupt the playing animation.
@@ -316,6 +422,9 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         }
         if (InAirAtked1 == effNewChState && !lookUpTable.ContainsKey(effNewChState)) {
             effNewChState = Atked1; // Fallback
+        }
+        if (InAirIdle1NoJump == effNewChState && !lookUpTable.ContainsKey(effNewChState)) {
+            effNewChState = InAirIdle1ByJump; // Fallback for species that only ship the post-jump air idle (e.g. "Wolf1")
         }
         if (!lookUpTable.ContainsKey(effNewChState)) {
             //Debug.LogWarning(chConfig.SpeciesName + " does not have effNewChState = " + effNewChState + "@FramesInChState=" + framesInNewState);

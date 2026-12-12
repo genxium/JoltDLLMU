@@ -52,7 +52,6 @@ namespace JoltCSharp {
             underlying.DefaultPhySysSubstepCnt = 1;
             underlying.DefaultPhySysNumVelSteps = 10u;
             underlying.DefaultPhySysNumPosSteps = 2u;
-
             /*
              // The physics system defaults
              
@@ -70,7 +69,7 @@ namespace JoltCSharp {
 
             underlying.BaumgarteFactor = 0.5f; // Roughly the default (i.e. 0.2), set higher for faster contact non-penetration constraint restitution
             underlying.PenetrationSlop = 0.01f; // Roughly the default (i.e. 0.02), set higher for tolerating deeper penetrations of falling bricks
-            underlying.MaxPenetrationDistance = 0.1f; // Roughly the default (i.e. 0.2)
+            underlying.MaxPenetrationDistance = 0.1f; // World units like "PenetrationSlop", deliberately NOT rectified below -- roughly the default (i.e. 0.2) scaled down for this game's smaller bodies.
 
             underlying.DefaultBarrierFriction = 0.2f;
             underlying.DefaultBarrierRestitution = 0f;
@@ -103,7 +102,6 @@ namespace JoltCSharp {
             underlying.DefaultPickableHurtboxHalfSizeY /= DEFAULT_PIXELS_PER_UNIT;
             underlying.DefaultPickableRisingVelY /= DEFAULT_PIXELS_PER_UNIT;
             underlying.StickToGroundCorrectionLength /= DEFAULT_PIXELS_PER_UNIT;
-            underlying.MaxPenetrationDistance /= DEFAULT_PIXELS_PER_UNIT;
             underlying.SpeculativeContactDistance /= DEFAULT_PIXELS_PER_UNIT;
 
             underlying.DefaultHalfThickness /= DEFAULT_PIXELS_PER_UNIT;
@@ -118,6 +116,7 @@ namespace JoltCSharp {
             
             underlying.CollisionTolerance /= DEFAULT_PIXELS_PER_UNIT;
             underlying.PenetrationSlop /= DEFAULT_PIXELS_PER_UNIT;
+            underlying.MaxPenetrationDistance /= DEFAULT_PIXELS_PER_UNIT;
             underlying.LengthEps /= DEFAULT_PIXELS_PER_UNIT;
             underlying.LengthEpsSquared /= (DEFAULT_PIXELS_PER_UNIT * DEFAULT_PIXELS_PER_UNIT);
             underlying.LengthNearlySameEps /= DEFAULT_PIXELS_PER_UNIT;

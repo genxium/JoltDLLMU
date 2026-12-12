@@ -1,21 +1,21 @@
 using jtshared;
 using static JoltCSharp.PbPrimitivesOverride;
-
 namespace JoltCSharp {
     public class PbSkillsOverride : PbSkills {
-
         public static float cDeg2Rad = (System.MathF.PI / 180.0f);
         public static System.Numerics.Quaternion cTurn75DegsWrtZAxis = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitZ, cDeg2Rad * 75);
-
         // [BladeGirl] The 4th ground combo hit, bound to the "Atk4" tag of "BladeGirl.aseprite".
         // [WARNING] "PbPrimitives.BladeGirlGroundSuperSlashId == 4" is a DIFFERENT reservation and still unused; ids 1..13 are taken, hence 14.
         // Declared here (rather than in "PbPrimitives") so that adding the skill doesn't need a rebuild of "joltc.dll".
         public static uint BladeGirlGroundSlash4Id = 14;
-
+        // [Wolf1] The summoned wolf's own ground slash, cloned from BlackSaber1's below; ids 1..14 are taken.
+        public static uint Wolf1GroundSlash1Id = 15;
+        // [DefenseTower1] The vision-guided dark beam fired from the emitter head; ids 1..15 and 9001 are taken, and
+        // "PbPrimitives.AdhocBombId == 1042" is the last base reservation, hence 1043.
+        public static uint DefenseTower1Beam1Id = 1043;
         /////////////////////////////////////////////////////////////////////////////////////////
         public PbSkillsOverride(PrimitiveConsts primitiveConsts) : base(primitiveConsts) {
         }
-
         public static PbSkillsOverride Instance {
             get {
                 if (null != _instance) {
@@ -29,7 +29,6 @@ namespace JoltCSharp {
                 return _instance;
             }
         }
-
         ////////////////////////////////////////////////////////////////////////////////////////
         private static PbSkillsOverride _instance = null;
         private static readonly object _padLock = new object();
@@ -39,7 +38,6 @@ namespace JoltCSharp {
                 return true;
             }
             bool res = base.lazyInit();
-
             // [BladeGirl] Each "Atk*" tag of "BladeGirl.aseprite" gets a 2D hitbox fitted to the slash arc of its FIRST ACTIVE frame,
             // i.e. the frame where the bright red arc first shows up ("Atk1"->f34, "Atk2"->f38, "Atk3"->f44, "CrouchAtk1"->f134, "InAirAtk1"->f108, "Atk6"->f137, "Atk7"->f143).
             // The box is the rectangle that covers the most "slash red" arc pixels while keeping slash-red / box-area >= 75% (found by exhaustive rectangle search),
@@ -49,12 +47,9 @@ namespace JoltCSharp {
             // "rectifyByPPU" below converts them to world units.
             var BladeGirlGroundSlash1 = underlying[PbPrimitivesOverride.BladeGirlGroundSlash1Id];
             var BladeGirlGroundSlash1Hit1 = BladeGirlGroundSlash1.Hits[0];
-
             var BladeGirlDiverImpact = underlying[PbPrimitivesOverride.BladeGirlDiverImpactId];
             var BladeGirlDiverImpactHit1 = BladeGirlDiverImpact.Hits[0];
-
             // New skill definition
-
             // Fine tune
             BladeGirlDiverImpactHit1.Damage = 4;
             BladeGirlDiverImpactHit1.HitboxOffsetX = 17.5f; // "Atk7" f143: loose-red box 56..84 x 37..84 (1045 px, 75.1%)
@@ -66,7 +61,7 @@ namespace JoltCSharp {
             BladeGirlDiverImpactHit1.CharacterEmitSfxName = "Whoosh1";
             BladeGirlDiverImpactHit1.RemainsUponHit = false;
             BladeGirlDiverImpactHit1.MeleeHitSelfStunFrames = PbPrimitivesOverride.DEFAULT_MELEE_HIT_SELF_STUN_FRAMES;
-
+            BladeGirlDiverImpactHit1.HitVfxAnimName = "MeleeSlashDive"; // downward ground-slam burst, see "MeleeSlash*.aseprite"
             BladeGirlGroundSlash1Hit1.Damage = 8;
             BladeGirlGroundSlash1Hit1.HitboxOffsetX = 24.5f; // "Atk1" f34: loose-red box 53..86 x 38..76 (995 px, 75.0%)
             BladeGirlGroundSlash1Hit1.HitboxOffsetY = 30.5f;
@@ -75,7 +70,12 @@ namespace JoltCSharp {
             BladeGirlGroundSlash1Hit1.HitSfxName = "SlashHit1";
             BladeGirlGroundSlash1Hit1.CharacterEmitSfxName = "Whoosh1";
             BladeGirlGroundSlash1Hit1.MeleeHitSelfStunFrames = 0;
-
+            // renders correctly, the path is fine and the new sparks' look is the problem; if it renders wrong,
+            // the hit-copy path itself is the problem. Revert to "MeleeSlash1" afterwards.
+            BladeGirlGroundSlash1Hit1.HitVfxAnimName = "MeleeSlash1"; // see "MeleeSlash*.aseprite"
+            // [COMBO READ] The hit VFX must outlive the combo string: "HitAnimRdfCnt" caps the Hit-state bullet
+            // (BaseBattle::isBulletAlive), so a 2.0s spark needs > 120 rdfs at 60fps. Hit1 2.0s -> 130, Hit2 1.9s -> 125.
+            BladeGirlGroundSlash1Hit1.HitAnimRdfCnt = 34; // cloned from "MeleeSlash2" for repaint (0.448s clip == 27 rdf)
             var BladeGirlGroundSlash2 = underlying[PbPrimitivesOverride.BladeGirlGroundSlash2Id];
             var BladeGirlGroundSlash2Hit1 = BladeGirlGroundSlash2.Hits[0];
             BladeGirlGroundSlash2Hit1.Damage = 10;
@@ -88,10 +88,11 @@ namespace JoltCSharp {
             BladeGirlGroundSlash2Hit1.StartupFrames = 6;
             BladeGirlGroundSlash2Hit1.ActiveFrames = 8;
             BladeGirlGroundSlash2Hit1.CooldownFrames = 8;
+            BladeGirlGroundSlash2Hit1.HitAnimRdfCnt = 64; // 0.896s (3 bloom + 10 hold + 34 fade)
+            BladeGirlGroundSlash2Hit1.HitVfxAnimName = "MeleeSlash2"; // rising diagonal spark
             BladeGirlGroundSlash2.RecoveryFrames = BladeGirlGroundSlash2Hit1.StartupFrames + BladeGirlGroundSlash2Hit1.ActiveFrames + BladeGirlGroundSlash2Hit1.CooldownFrames;
             BladeGirlGroundSlash2.RecoveryFramesOnBlock = BladeGirlGroundSlash2Hit1.StartupFrames + BladeGirlGroundSlash2Hit1.ActiveFrames + BladeGirlGroundSlash2Hit1.CooldownFrames;
             BladeGirlGroundSlash2.RecoveryFramesOnHit = BladeGirlGroundSlash2Hit1.StartupFrames + BladeGirlGroundSlash2Hit1.ActiveFrames + BladeGirlGroundSlash2Hit1.CooldownFrames;
-
             var BladeGirlGroundSlash3 = underlying[PbPrimitivesOverride.BladeGirlGroundSlash3Id];
             var BladeGirlGroundSlash3Hit1 = BladeGirlGroundSlash3.Hits[0];
             BladeGirlGroundSlash3Hit1.HitboxOffsetX = 23f; // "Atk3" f44: loose-red box 60..87 x 32..81 (1056 px, 75.4%)
@@ -103,10 +104,11 @@ namespace JoltCSharp {
             BladeGirlGroundSlash3Hit1.MeleeHitSelfStunFrames = (PbPrimitivesOverride.BATTLE_DYNAMICS_FPS / 12);
             BladeGirlGroundSlash3Hit1.StartupFrames = 18;
             BladeGirlGroundSlash3Hit1.ActiveFrames = 16;
+            BladeGirlGroundSlash3Hit1.HitAnimRdfCnt = 34; // 0.416s (4 attack + 8 hold + 14 fade)
+            BladeGirlGroundSlash3Hit1.HitVfxAnimName = "MeleeSlash3"; // heavy centre-dense spark
             BladeGirlGroundSlash3.RecoveryFrames = BladeGirlGroundSlash3Hit1.StartupFrames + BladeGirlGroundSlash3Hit1.ActiveFrames + BladeGirlGroundSlash3Hit1.CooldownFrames;
             BladeGirlGroundSlash3.RecoveryFramesOnBlock = BladeGirlGroundSlash3Hit1.StartupFrames + BladeGirlGroundSlash3Hit1.ActiveFrames + BladeGirlGroundSlash3Hit1.CooldownFrames;
             BladeGirlGroundSlash3.RecoveryFramesOnHit = BladeGirlGroundSlash3Hit1.StartupFrames + BladeGirlGroundSlash3Hit1.ActiveFrames + BladeGirlGroundSlash3Hit1.CooldownFrames;
-
             var BladeGirlAirSlash1 = underlying[PbPrimitivesOverride.BladeGirlAirSlash1Id];
             var BladeGirlAirSlash1Hit1 = BladeGirlAirSlash1.Hits[0];
             BladeGirlAirSlash1Hit1.Damage = 8;
@@ -118,21 +120,21 @@ namespace JoltCSharp {
             BladeGirlAirSlash1Hit1.CharacterEmitSfxName = "Whoosh2";
             BladeGirlAirSlash1Hit1.RemainsUponHit = false;
             BladeGirlAirSlash1Hit1.MeleeHitSelfStunFrames = PbPrimitivesOverride.DEFAULT_MELEE_HIT_SELF_STUN_FRAMES;
-
+            BladeGirlAirSlash1Hit1.HitVfxAnimName = "MeleeSlashAir"; // down-forward diagonal spark
             var BladeGirlCrouchSlash1 = underlying[PbPrimitivesOverride.BladeGirlCrouchSlashId];
             var BladeGirlCrouchSlash1Hit1 = BladeGirlCrouchSlash1.Hits[0];
             BladeGirlCrouchSlash1Hit1.HitboxOffsetX = 27f; // "CrouchAtk1" f134: loose-red box 68..97 x 67..80 (319 px, 76.0%)
             BladeGirlCrouchSlash1Hit1.HitboxOffsetY = 14f;
             BladeGirlCrouchSlash1Hit1.HitboxHalfSizeX = 15f;
             BladeGirlCrouchSlash1Hit1.HitboxHalfSizeY = 7f;
-
+            BladeGirlCrouchSlash1Hit1.HitVfxAnimName = "MeleeSlashCrouch"; // low wide-thin spark
             var BladeGirlDragonPunch = underlying[PbPrimitivesOverride.BladeGirlDragonPunchId];
             var BladeGirlDragonPunchHit1 = BladeGirlDragonPunch.Hits[0];
             BladeGirlDragonPunchHit1.HitboxOffsetX = 15.5f; // "Atk6" f137: loose-red box 44..80 x 1..71 (1976 px, 75.2%)
             BladeGirlDragonPunchHit1.HitboxOffsetY = 37.5f;
             BladeGirlDragonPunchHit1.HitboxHalfSizeX = 18.5f;
             BladeGirlDragonPunchHit1.HitboxHalfSizeY = 35.5f;
-
+            BladeGirlDragonPunchHit1.HitVfxAnimName = "MeleeSlashPunch"; // rising vertical pillar spark
             // [BladeGirl] "Atk4" -- the 4th ground combo hit, a 4-hit spinning finisher.
             /*
             The "Atk4" tag of "BladeGirl.aseprite" is 10 frames / 1200 ms (== 72 rdf @60fps) and reads as FOUR strikes:
@@ -145,14 +147,12 @@ namespace JoltCSharp {
             - hits[3] f88 (t = 700 ms == 42 rdf): the returning cut that lands the spin;
             f84/f86 are the in-between trail positions of that same whirl (no new cut), and f90 (the 300 ms hold) is the plain
             "Idle1" pose.
-
             HOW THE FOUR STRIKES ARE SCHEDULED IN THIS ENGINE (see "BaseBattle::addNewCharacterBulletToNextFrame"):
             "SimultaneousMultiHitCnt" on "hits[i]" creates "hits[i+1]" within the SAME RenderFrame (3 / 2 / 1 / 0 below), so the
             whole 4-hit string is spawned by the cast itself. Every "StartupFrames" is therefore ABSOLUTE from the cast rdf: a
             bullet's first Active rdf is "castRdf + StartupFrames + 1", i.e. 12 / 23 / 35 / 41 -> 13 / 24 / 36 / 42 (f83/f85/f87/f88).
             All four carry "MhType = None": nothing waits for a previous hit to connect, so the cadence is exact and is the same
             on hit and on whiff.
-
             [HISTORY] This skill used to chain "FromPrevHitActualOrActiveTimeUp" instead. That idiom cannot work here, and the
             reason is worth keeping: the successor is only created when the predecessor vanishes, but "isBulletAlive" culls a
             bullet at "originatedRenderFrameId + StartupFrames + ActiveFrames + CooldownFrames", i.e. the bullet is gone at
@@ -160,18 +160,15 @@ namespace JoltCSharp {
             later (it needs the bullet present at "originated + Startup + Active + 2"). With "CooldownFrames == 1" the cull wins
             by exactly one rdf, so a whiffed stage never chained: measured in PlayMode, a full 72-rdf cast emitted only
             "hits[0]" (1 of 4 bullets) and hits[1..3] never existed.
-
             "EmissionInduced" MUST be set on ALL FOUR hits, not only on the later ones: the cast sets
             "chd.active_skill_hit = 1 + hits[0].SimultaneousMultiHitCnt" (== 4) while the four bullets carry "active_skill_hit"
             1..4, and "postPhysicsUpdateMTBarrier2" force-vanishes a Melee bullet whose "active_skill_hit" differs from the
             offender's current one unless "emission_induced" is set. Without it hits[0..2] die on the first rdf after the cast
             (hits[3] happens to match 4 and would survive either way).
-
             "CooldownFrames" on hits[0..2] is nothing but the lifetime tail now (it is only read by "isBulletAlive"): keep it
             >= 2 so the bullet survives its own active window, and >= 3 so a whiffed stage still reaches its Vanishing clip
             (that clip is the impact spark). It is NOT a delay between hits, and it does NOT consume the skill's recovery --
             "Skill.RecoveryFrames" does that.
-
             "SelfLockVel" and "OmitSoftPushback" are BOTH read through "chd.active_skill_hit", and a burst pins that to
             "1 + hits[0].SimultaneousMultiHitCnt" (== 4) for the whole skill: "BaseBattle::processDelayedBulletSelfVel" takes
             the self-lock from "hits[3]" only (one shot, at "frames_in_ch_state == 0", i.e. the cast rdf), and
@@ -180,10 +177,8 @@ namespace JoltCSharp {
             hits stay uniform and a future change of the burst shape cannot silently drop the flag.
             The lunge is 1.2 * BATTLE_DYNAMICS_FPS == 72 px/s == 2.25 world units/s (4x the previous 0.3): that forward drive
             is what lets her slide THROUGH an enemy while "OmitSoftPushback" is in effect.
-
             "Skill.RecoveryFrames" == the clip length in rdf (1200 ms), the same way the other "Atk*" skills are tuned
             (e.g. "Atk3": 18 + 16 + 25 == 59 rdf == 981 ms == its clip length).
-
             Hitbox numbers are CANVAS PIXELS relative to the pivot of the frame in question. This aseprite asset is imported with
             "Pivot Space = Local" + "Bottom Center", i.e. the pivot is each frame's CONTENT bottom-centre (verified against the
             already-shipped "Atk1/Atk2/Atk3/Atk7" numbers), and "rectifyByPPU" below converts them to world units.
@@ -201,7 +196,6 @@ namespace JoltCSharp {
                 // See "PbCharactersOverride" for the capacity side ("GaugedMagazineIv", quota cap 2, "GaugeRequired == 100").
                 SuperAtkGaugeDelta = 1,
             };
-
             var BladeGirlGroundSlash4Hit1 = new BulletConfig(BladeGirlGroundSlash3Hit1)
                 .SetStartupFrames(12)   // absolute from the cast: first Active rdf == 12 + 1 == 13 (f83, 200 ms)
                 .SetActiveFrames(2)     // the hit window, i.e. Active on 3 rdfs (castRdf + 13..15)
@@ -222,7 +216,8 @@ namespace JoltCSharp {
                 .SetEmissionInduced(true) // [WARNING] MANDATORY on this one too -- without it "postPhysicsUpdateMTBarrier2" force-vanishes hits[0] on the first rdf after the cast (the cast pins "active_skill_hit" to 4, and 1 != 4)
                 .SetMhType(MultiHitType.None)
                 .SetSimultaneousMultiHitCnt(3); // also create hits[1..3] within this SAME RenderFrame
-
+            // The spin ticks share one light crescent spark; "Hit2/Hit3" inherit this via the BulletConfig copy constructor.
+            BladeGirlGroundSlash4Hit1.HitVfxAnimName = "MeleeSlashSpin";
             var BladeGirlGroundSlash4Hit2 = new BulletConfig(BladeGirlGroundSlash4Hit1)
                 .SetStartupFrames(23)   // absolute: first Active rdf == 23 + 1 == 24 (f85, 400 ms)
                 .SetActiveFrames(2)
@@ -240,7 +235,6 @@ namespace JoltCSharp {
                 .SetMhType(MultiHitType.None)
                 .SetEmissionInduced(true)
                 .SetSimultaneousMultiHitCnt(2); // also create hits[2..3] within this SAME RenderFrame
-
             var BladeGirlGroundSlash4Hit3 = new BulletConfig(BladeGirlGroundSlash4Hit2)
                 .SetStartupFrames(35)   // absolute: first Active rdf == 35 + 1 == 36 (f87, 600 ms)
                 .SetActiveFrames(2)
@@ -259,7 +253,6 @@ namespace JoltCSharp {
                 .SetMhType(MultiHitType.None)
                 .SetEmissionInduced(true)
                 .SetSimultaneousMultiHitCnt(1); // also create hits[3] within this SAME RenderFrame
-
             var BladeGirlGroundSlash4Hit4 = new BulletConfig(BladeGirlGroundSlash4Hit3)
                 .SetStartupFrames(41)   // absolute: first Active rdf == 41 + 1 == 42 (f88, 700 ms)
                 .SetActiveFrames(8)
@@ -282,14 +275,13 @@ namespace JoltCSharp {
                 .SetMhType(MultiHitType.None)   // last hit of the skill, nothing left to chain into
                 .SetSimultaneousMultiHitCnt(0); // last hit of the burst, nothing left to create
             BladeGirlGroundSlash4Hit4.HitSfxName = "SlashHit2"; // heavier impact than the "SlashHit1" of the spin ticks
-
+            BladeGirlGroundSlash4Hit4.HitVfxAnimName = "MeleeSlash4"; // medium diagonal spark (the finisher's 4th hit)
             BladeGirlGroundSlash4
                 .AddHit(BladeGirlGroundSlash4Hit1)
                 .AddHit(BladeGirlGroundSlash4Hit2)
                 .AddHit(BladeGirlGroundSlash4Hit3)
                 .AddHit(BladeGirlGroundSlash4Hit4);
             underlying.Add(BladeGirlGroundSlash4.Id, BladeGirlGroundSlash4);
-
             // [BladeGirl] Open the 4th combo step. "Atk3" currently sets neither "CancellableStFrame" nor "CancellableEdFrame" (both 0,
             // i.e. cancellable only on its very first frame), so without this the new skill would be unreachable dead data.
             // [NOTE] Bound to "PatternInventorySlotC" (not the plain "PatternB" attack button) so mashing attack through the
@@ -299,10 +291,8 @@ namespace JoltCSharp {
             BladeGirlGroundSlash3Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternInventorySlotC, false, false, false, false, false),
                 BladeGirlGroundSlash4Id);
-
             // [BladeGirl] Make the ground slash bullets dash cancellable into the ground dash ("BladeGirlSliding", the slide).
             // Every cancellable bullet's "CancellableEdFrame" is "StartupFrames + ActiveFrames + CooldownFrames + 1".
-
             // Ground slashes -> ground dash.
             BladeGirlGroundSlash1Hit1.CancellableEdFrame = BladeGirlGroundSlash1Hit1.StartupFrames + BladeGirlGroundSlash1Hit1.ActiveFrames + BladeGirlGroundSlash1Hit1.CooldownFrames + 1; // 5 + 12 + 5 + 1
             BladeGirlGroundSlash1Hit1.UpsertCancelTransit(
@@ -314,7 +304,6 @@ namespace JoltCSharp {
             BladeGirlGroundSlash1Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
                 PbPrimitivesOverride.BladeGirlSlidingId);
-
             BladeGirlGroundSlash2Hit1.CancellableEdFrame = BladeGirlGroundSlash2Hit1.StartupFrames + BladeGirlGroundSlash2Hit1.ActiveFrames + BladeGirlGroundSlash2Hit1.CooldownFrames + 1; // 6 + 8 + 8 + 1
             BladeGirlGroundSlash2Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
@@ -325,7 +314,6 @@ namespace JoltCSharp {
             BladeGirlGroundSlash2Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
                 PbPrimitivesOverride.BladeGirlSlidingId);
-
             BladeGirlGroundSlash3Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternE, false, false, false, false, false),
                 PbPrimitivesOverride.BladeGirlSlidingId);
@@ -335,10 +323,10 @@ namespace JoltCSharp {
             BladeGirlGroundSlash3Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
                 PbPrimitivesOverride.BladeGirlSlidingId);
-
+            // "Sliding" is the CANCELLER, so this opens every ground slash's dash-cancel window 8 frames before that
+            // slash's own "CancellableStFrame" (Slash1 10 -> 2, Slash2 11 -> 3, Slash3 18 -> 10, Atk4 12 -> 4); tuned in-game.
             var BladeGirlSliding = underlying[PbPrimitivesOverride.BladeGirlSlidingId];
             BladeGirlSliding.CancellableStFramesCompensation = 8;
-
             // "CrouchAtk1" -> currCrouching == true.
             BladeGirlCrouchSlash1Hit1.CancellableEdFrame = BladeGirlCrouchSlash1Hit1.StartupFrames + BladeGirlCrouchSlash1Hit1.ActiveFrames + BladeGirlCrouchSlash1Hit1.CooldownFrames + 1; // 5 + 12 + 4 + 1
             BladeGirlCrouchSlash1Hit1.UpsertCancelTransit(
@@ -350,7 +338,6 @@ namespace JoltCSharp {
             BladeGirlCrouchSlash1Hit1.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, true, false, false, false),
                 PbPrimitivesOverride.BladeGirlSlidingId);
-
             // The super ("Atk4") was deep-copied from "Atk3" BEFORE "Atk3" got its cancellable window, so its 4 hits are
             // still 0/0. Give each hit the same "StartupFrames + ActiveFrames + CooldownFrames + 1" window as the others.
             // [NOTE] Because the four hits are now spawned together and their "StartupFrames" are ABSOLUTE, these windows
@@ -401,7 +388,6 @@ namespace JoltCSharp {
             BladeGirlGroundSlash4Hit4.UpsertCancelTransit(
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
                 PbPrimitivesOverride.BladeGirlSlidingId);
-
             var BlackSaber1GroundSlash1 = underlying[PbPrimitivesOverride.BlackSaber1GroundSlash1Id];
             var BlackSaber1GroundSlash1Hit1 = BlackSaber1GroundSlash1.Hits[0];
             BlackSaber1GroundSlash1Hit1.Damage = 4;
@@ -417,7 +403,28 @@ namespace JoltCSharp {
             BlackSaber1GroundSlash1.RecoveryFramesOnHit = BlackSaber1GroundSlash1Hit1.StartupFrames + BlackSaber1GroundSlash1Hit1.ActiveFrames + BlackSaber1GroundSlash1Hit1.CooldownFrames;
             BlackSaber1GroundSlash1Hit1.HitSfxName = "SlashHit1";
             BlackSaber1GroundSlash1Hit1.CharacterEmitSfxName = "SlowLaserBladeWhoosh1";
-
+            // [Wolf1] The summoned wolf gets its own copy of the slash the previous summonee used, cloned here so the
+            // values above are the template: retuning BlackSaber1 later must not drag Wolf1's hitboxes along with it.
+            // "new Skill(other)" deep-clones the hits, so the two skills stay independent.
+            var Wolf1GroundSlash1 = new Skill(BlackSaber1GroundSlash1) { Id = Wolf1GroundSlash1Id };
+            underlying.Add(Wolf1GroundSlash1.Id, Wolf1GroundSlash1);
+            // [Wolf1] The bite leans forward and rises: a self-lock velocity that only engages once the hitbox goes
+            // active, so the startup still reads as a wind-up and the hop lands with the jaws. The X is well under
+            // "WOLF1.Speed * 1.2" (2.88 canvases/RDF), i.e. a lunge rather than a dash. The Y is 180 px/s == 5.6
+            // world units/s, a ~15 px rise against gravity (0.8*FPS was ~1 px and read as flat).
+            // [Wolf1] A 1-second telegraphed wind-up (StartupFrames == BATTLE_DYNAMICS_FPS) gives the
+            // player time to react; the aggression lives in the snap and the coil the wolf then holds
+            // (see the Atk1 clip's post-active poses). Active/cooldown are the BlackSaber1 template's.
+            // Voice it as a beast, not a blade.
+            var Wolf1GroundSlash1Hit1 = Wolf1GroundSlash1.Hits[0];
+            Wolf1GroundSlash1Hit1.StartupFrames = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+            Wolf1GroundSlash1Hit1.CharacterEmitSfxName = "SlowClawWhoosh1";
+            Wolf1GroundSlash1Hit1.HitSfxName = "Melee_Hit1";
+            Wolf1GroundSlash1Hit1.SetSelfLockVel(2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, 3.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel);
+            Wolf1GroundSlash1Hit1.SetDelaySelfVelToActive(true);
+            Wolf1GroundSlash1.RecoveryFrames = Wolf1GroundSlash1Hit1.StartupFrames + Wolf1GroundSlash1Hit1.ActiveFrames + Wolf1GroundSlash1Hit1.CooldownFrames;
+            Wolf1GroundSlash1.RecoveryFramesOnHit = Wolf1GroundSlash1.RecoveryFrames;
+            Wolf1GroundSlash1.RecoveryFramesOnBlock = Wolf1GroundSlash1.RecoveryFrames;
             var WolverineGroundSlash1 = underlying[PbPrimitivesOverride.Wolverine1GroundSlash1Id];
             var WolverineGroundSlash1Hit1 = WolverineGroundSlash1.Hits[0];
             WolverineGroundSlash1Hit1.StartupInvincibleFrames = 0;
@@ -425,14 +432,12 @@ namespace JoltCSharp {
             WolverineGroundSlash1Hit1.HitboxOffsetY = 34f;
             WolverineGroundSlash1Hit1.HitboxHalfSizeX = 20f;
             WolverineGroundSlash1Hit1.HitboxHalfSizeY = 8f;
-            WolverineGroundSlash1Hit1.StartupFrames = 50;
             WolverineGroundSlash1Hit1.HitSfxName = "SlashHit1";
             WolverineGroundSlash1Hit1.CharacterEmitSfxName = "SlowClawWhoosh1";
-
             /*
             [Wolverine1] "Wolverine1Summon1Id" plays the "Atk4" tag of "Wolverine1.aseprite", which is the appended best-fit sequence:
             a six-pose recoil ping-pong (BackDashing 110,111,112,113,112,111), then the roar/command poses cloned from "Atk2" 49-51
-            as the clip tail, so the wall impact freezes on the command pose for "CooldownFrames" -- exactly when the 3 BlackSabers drop in.
+            as the clip tail, so the wall impact freezes on the command pose for "CooldownFrames" -- exactly when the 3 Wolf1s drop in.
             [REMINDER] "JoltCharacterAnimController" resolves a state's AnimationClip with "Enum.TryParse(clip.name)", so the bound
             state must be "Atk4" -- a state "Wolverine1" otherwise never uses. Left at its "Atk1" default the super would play the
             claw slash instead of the summon windup/retreat.
@@ -441,7 +446,7 @@ namespace JoltCSharp {
             WolverineSummon1.BoundChState = CharacterState.Atk4;
             /*
             [REMINDER] With the infinite active phase the post-wall part of the state lasts exactly "CooldownFrames" (the wall impact
-            sets "frames_to_recover = cooldown_frames"), and the carrier -- hence the 3 BlackSabers -- spawns when the state ends.
+            sets "frames_to_recover = cooldown_frames"), and the carrier -- hence the 3 Wolf1s -- spawns when the state ends.
             The "commit" part of the "Atk4" clip is the last 3 poses (Atk2 f49-f51 = 249 ms ≈ 15 RDFs) and starts right after the
             30-RDF intro loop, so the cooldown must be 15 for that part to play out fully instead of being cut mid-roar. The whole
             clip is now 9 poses x 83 ms = 747 ms (~44.8 RDFs).
@@ -460,7 +465,11 @@ namespace JoltCSharp {
             WolverineSummon1.Hits[2].VanishingAnimRdfCnt = 25;
             WolverineSummon1.Hits[3].AnimName = "SummonCarrier";
             WolverineSummon1.Hits[3].VanishingAnimRdfCnt = 25;
-
+            // [Summon] All three carriers must name the same summonee: hits[2] and hits[3] are created from
+            // hits[1]'s own RenderFrame, so disagreeing would mix species inside a single summon.
+            WolverineSummon1.Hits[1].SummoneeSpeciesId = PbPrimitivesOverride.SPECIES_WOLF1;
+            WolverineSummon1.Hits[2].SummoneeSpeciesId = PbPrimitivesOverride.SPECIES_WOLF1;
+            WolverineSummon1.Hits[3].SummoneeSpeciesId = PbPrimitivesOverride.SPECIES_WOLF1;
             var BlackThrower1TimedBomb = underlying[PbPrimitivesOverride.BlackThrower1TimedBombId];
             var BasicTimedBombHit1 = BlackThrower1TimedBomb.Hits[0];
             var BasicTimedBombHit2 = BlackThrower1TimedBomb.Hits[1];
@@ -476,7 +485,6 @@ namespace JoltCSharp {
             BasicTimedBombHit1.Speed *= 1.2f;
             BasicTimedBombHit1.FireballEmitSfxName = "gen_00_compensated";
             BasicTimedBombHit2.FireballEmitSfxName = "Explosion1";
-
             var BlackShooter1RapidFire = underlying[PbPrimitivesOverride.BlackShooter1RapidFireId];
             var BasicRapidFireHit1 = BlackShooter1RapidFire.Hits[0];
             var BasicRapidFireHit2 = BlackShooter1RapidFire.Hits[1];
@@ -486,11 +494,27 @@ namespace JoltCSharp {
             BasicRapidFireHit1.Hardness = BasicRapidFireHit2.Hardness = BasicRapidFireHit3.Hardness = BasicRapidFireHit4.Hardness = 4;
             // "PbSkills.BasicRapidFireHit1..4" still name the deleted "SFX/PistolEmit" address. Hits 2..4 are copy-constructed
             // from "BasicRapidFireHit1" inside "PbSkills", so they captured the old literal too -- hence one line per hit.
+            // Only the first round speaks: all four are created on the cast rdf, so four emit nodes would stack
+            // "gen_00_compensated" on itself instead of sounding like the single BountyHunter shot it copies. Hits 2..4 still
+            // play their impact SFX, they just do not re-emit.
             BasicRapidFireHit1.FireballEmitSfxName = "gen_00_compensated";
-            BasicRapidFireHit2.FireballEmitSfxName = "gen_00_compensated";
-            BasicRapidFireHit3.FireballEmitSfxName = "gen_00_compensated";
-            BasicRapidFireHit4.FireballEmitSfxName = "gen_00_compensated";
-
+            BasicRapidFireHit2.FireballEmitSfxName = "";
+            BasicRapidFireHit3.FireballEmitSfxName = "";
+            BasicRapidFireHit4.FireballEmitSfxName = "";
+            /*
+            [BlackShooter1RapidFire] The volley bleeds speed the way BountyHunter's pistol rounds do ("HunterPistolHit1.AirLinearDamping"
+            == 0.5), with the damping AND the stagger statically jittered per shot: damping 0.46..0.55 so the four rounds reach
+            different distances, stagger 8/11/8 rdf instead of 9/9/9 so the rhythm is uneven while the 27 rdf total -- and with it
+            the last round's active rdf -- stays put. Literals on purpose: this config is serialized to BOTH peers and re-simulated
+            by rollback, so a runtime random here would desync the battle.
+            */
+            BasicRapidFireHit1.AirLinearDamping = 0.52f;
+            BasicRapidFireHit2.AirLinearDamping = 0.46f;
+            BasicRapidFireHit3.AirLinearDamping = 0.55f;
+            BasicRapidFireHit4.AirLinearDamping = 0.47f;
+            BasicRapidFireHit2.StartupFrames = 53; // +8
+            BasicRapidFireHit3.StartupFrames = 64; // +11
+            BasicRapidFireHit4.StartupFrames = 72; // +8
             var BlackShooter2Cannon = underlying[PbPrimitivesOverride.BlackShooter2CannonId];
             var BlackShooter2CannonHit1 = BlackShooter2Cannon.Hits[0];
             BlackShooter2CannonHit1.StartupFrames = 16;
@@ -511,7 +535,6 @@ namespace JoltCSharp {
             BlackShooter2CannonHit1.AnimName = "Missile1";
             BlackShooter2CannonHit1.HitAnimRdfCnt = 12;
             BlackShooter2CannonHit1.VanishingAnimRdfCnt = 30;
-
             BlackShooter2CannonHit1.HopperMissile = true;
             BlackShooter2CannonHit1.MissileAngularSpeed = 2.5f;
             BlackShooter2CannonHit1.MissileSearchIntervalPow2Minus1 = (1u << 5) - 1;
@@ -525,21 +548,47 @@ namespace JoltCSharp {
             BlackShooter2Cannon.RecoveryFramesOnBlock = BlackShooter2Cannon.RecoveryFrames;
             BlackShooter2Cannon.RecoveryFramesOnHit = BlackShooter2Cannon.RecoveryFrames;
             BlackShooter2Cannon.Atk1MagazineDelta = 0;
-
+            /*
+            [DefenseTower1] The DarkBeamerTower beam: a single vision-guided missile cloned from "BlackShooter2Cannon" above,
+            so it inherits the homing brain ("HopperMissile" + "MissileAngularSpeed" + the missile vision cone, and the
+            "Missile1" bullet visual) and only the tower-specific numbers are set here. A DefenseTower1 is stationary, so
+            nothing about SelfLockVel/pushback is changed from the cannon template.
+            */
+            var DefenseTower1Beam1 = new Skill {
+                Id = DefenseTower1Beam1Id,
+                RecoveryFrames = 72, // 1200 ms == the whole "Atk1" clip of "DefenseTower1.aseprite"
+                RecoveryFramesOnBlock = 72,
+                RecoveryFramesOnHit = 72,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            };
+            // "Atk1" fires at frame 23 (idx 22, t = 800 ms == 48 rdf): the full-canvas flash. First Active rdf == 47 + 1 == 48.
+            var DefenseTower1Beam1Hit1 = new BulletConfig(BlackShooter2CannonHit1)
+                .SetStartupFrames(47)
+                .SetActiveFrames(90)
+                .SetCooldownFrames(25) // 47 + 25 == 72 == "RecoveryFrames" ("RecoveryFrames == StartupFrames + CooldownFrames", the same idiom as the cannon)
+                .SetDamage(10)
+                .SetHitStunFrames(14)
+                .SetHitboxOffsets(0f, 72f) // muzzle just above the emitter head (canvas pixels of the 42x95 frame; "rectifyByPPU" divides)
+                .SetHitboxHalfSizes(6f, 6f);
+            // Same search cadence as the cannon, but the vision cone is centered on the tower (no forward arm offset).
+            DefenseTower1Beam1Hit1.MissileVisionOffsetX = 0f;
+            DefenseTower1Beam1Hit1.MissileVisionOffsetY = 0f;
+            DefenseTower1Beam1
+                .AddHit(DefenseTower1Beam1Hit1);
+            underlying.Add(DefenseTower1Beam1.Id, DefenseTower1Beam1);
             var RedRidinghoodGroundPistol1 = underlying[PbPrimitivesOverride.RedRidinghoodGroundPistol1Id];
             var RedRidinghoodGroundPistol1Hit1 = RedRidinghoodGroundPistol1.Hits[0];
             RedRidinghoodGroundPistol1Hit1.StartupFrames = 12; // "Atk1" fires at the 6th frame (idx 5) out of 12.
             RedRidinghoodGroundPistol1.RecoveryFrames = RedRidinghoodGroundPistol1Hit1.StartupFrames + RedRidinghoodGroundPistol1Hit1.CooldownFrames;
             RedRidinghoodGroundPistol1.RecoveryFramesOnHit = RedRidinghoodGroundPistol1.RecoveryFrames;
             RedRidinghoodGroundPistol1.RecoveryFramesOnBlock = RedRidinghoodGroundPistol1.RecoveryFrames;
-
             var RedRidinghoodGroundPistol2 = underlying[PbPrimitivesOverride.RedRidinghoodGroundPistol2Id];
             var RedRidinghoodGroundPistol2Hit1 = RedRidinghoodGroundPistol2.Hits[0];
             RedRidinghoodGroundPistol2Hit1.StartupFrames = 15; // "Atk2" fires at the 7th frame (idx 6) out of 16.
             RedRidinghoodGroundPistol2.RecoveryFrames = RedRidinghoodGroundPistol2Hit1.StartupFrames + RedRidinghoodGroundPistol2Hit1.CooldownFrames;
             RedRidinghoodGroundPistol2.RecoveryFramesOnHit = RedRidinghoodGroundPistol2.RecoveryFrames;
             RedRidinghoodGroundPistol2.RecoveryFramesOnBlock = RedRidinghoodGroundPistol2.RecoveryFrames;
-
             var RedRidinghoodGroundPistol3 = underlying[PbPrimitivesOverride.RedRidinghoodGroundPistol3Id];
             var RedRidinghoodGroundPistol3Hit1 = RedRidinghoodGroundPistol3.Hits[0];
             RedRidinghoodGroundPistol3Hit1.StartupFrames = 20; // "Atk3" fires at the 17th frame (idx 16) out of 25.
@@ -547,29 +596,22 @@ namespace JoltCSharp {
             RedRidinghoodGroundPistol3.RecoveryFrames = RedRidinghoodGroundPistol3Hit1.StartupFrames + RedRidinghoodGroundPistol3Hit1.CooldownFrames;
             RedRidinghoodGroundPistol3.RecoveryFramesOnHit = RedRidinghoodGroundPistol3.RecoveryFrames;
             RedRidinghoodGroundPistol3.RecoveryFramesOnBlock = RedRidinghoodGroundPistol3.RecoveryFrames;
-
             // These three hits are copy-constructed from "PbSkills.BasicPistolBulletAir" too, so they also carry the deleted
             // "SFX/PistolEmit" address (it resolves to nothing now -- "SFX/PistolEmit1" is the registered clip) and would
             // fire silently. Repoint them to the same shot as the hunter pistol.
             RedRidinghoodGroundPistol1Hit1.FireballEmitSfxName = "gen_00_compensated";
             RedRidinghoodGroundPistol2Hit1.FireballEmitSfxName = "gen_00_compensated";
             RedRidinghoodGroundPistol3Hit1.FireballEmitSfxName = "gen_00_compensated";
-
             var HunterPistol = underlying[PbPrimitivesOverride.HunterPistolId];
             var HunterPistolHit1 = HunterPistol.Hits[0];
-
             var HunterPistolAir = underlying[PbPrimitivesOverride.HunterPistolAirId];
             var HunterPistolAirHit1 = HunterPistolAir.Hits[0];
-
             var HunterPistolWall = underlying[PbPrimitivesOverride.HunterPistolWallId];
             var HunterPistolWallHit1 = HunterPistolWall.Hits[0];
-
             var HunterPistolWalking = underlying[PbPrimitivesOverride.HunterPistolWalkingId];
             var HunterPistolWalkingHit1 = HunterPistolWalking.Hits[0];
-
             var HunterPistolCrouch = underlying[PbPrimitivesOverride.HunterPistolCrouchId];
             var HunterPistolCrouchHit1 = HunterPistolCrouch.Hits[0];
-
             //HunterPistolHit1.FireballEmitSfxName = "PistolEmit1_compensated";
             // One plain assignment per skill: each of these five bullets is its own "BulletConfig" (they only inherit the
             // base values by value-copy in "PbSkills"), so chaining through "HunterPistolHit1.FireballEmitSfxName" here
@@ -579,21 +621,15 @@ namespace JoltCSharp {
             HunterPistolWallHit1.FireballEmitSfxName = "gen_00_compensated";
             HunterPistolWalkingHit1.FireballEmitSfxName = "gen_00_compensated";
             HunterPistolCrouchHit1.FireballEmitSfxName = "gen_00_compensated";
-
             // [NOTE] "HunterChargedPistol*" is deliberately untouched here: the charged skill and its bullet keep
-
             RedRidinghoodGroundPistol1Hit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             RedRidinghoodGroundPistol1Hit1.AirLinearDamping = 0.5f;
-
             RedRidinghoodGroundPistol2Hit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             RedRidinghoodGroundPistol2Hit1.AirLinearDamping = 0.5f;
-
             RedRidinghoodGroundPistol3Hit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             RedRidinghoodGroundPistol3Hit1.AirLinearDamping = 0.5f;
-
             // [NOTE] "RedRidinghoodPistolAirId" has no entry in the skill table (engine-side skill), so there is
             // nothing to assign here; it keeps its original values.
-
             HunterPistolHit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             HunterPistolHit1.AirLinearDamping = 0.5f;
             HunterPistolHit1.Damage = 4;
@@ -604,7 +640,6 @@ namespace JoltCSharp {
             HunterPistol.RecoveryFrames = HunterPistolHit1.StartupFrames + HunterPistolHit1.CooldownFrames;
             HunterPistol.RecoveryFramesOnBlock = HunterPistol.RecoveryFrames;
             HunterPistol.RecoveryFramesOnHit = HunterPistol.RecoveryFrames;
-
             HunterPistolAirHit1.Speed = HunterPistolHit1.Speed;
             HunterPistolAirHit1.AirLinearDamping = HunterPistolHit1.AirLinearDamping;
             HunterPistolAirHit1.Damage = HunterPistolHit1.Damage;
@@ -615,7 +650,6 @@ namespace JoltCSharp {
             HunterPistolAir.RecoveryFrames = HunterPistolAirHit1.StartupFrames + HunterPistolAirHit1.CooldownFrames;
             HunterPistolAir.RecoveryFramesOnBlock = HunterPistolAir.RecoveryFrames;
             HunterPistolAir.RecoveryFramesOnHit = HunterPistolAir.RecoveryFrames;
-
             HunterPistolWallHit1.Speed = HunterPistolHit1.Speed;
             HunterPistolWallHit1.AirLinearDamping = HunterPistolHit1.AirLinearDamping;
             HunterPistolWallHit1.Damage = HunterPistolHit1.Damage;
@@ -626,7 +660,6 @@ namespace JoltCSharp {
             HunterPistolWall.RecoveryFrames = HunterPistolWallHit1.StartupFrames + HunterPistolWallHit1.CooldownFrames;
             HunterPistolWall.RecoveryFramesOnBlock = HunterPistolWall.RecoveryFrames;
             HunterPistolWall.RecoveryFramesOnHit = HunterPistolWall.RecoveryFrames;
-
             HunterPistolWalkingHit1.Speed = HunterPistolHit1.Speed;
             HunterPistolWalkingHit1.AirLinearDamping = HunterPistolHit1.AirLinearDamping;
             HunterPistolWalkingHit1.Damage = HunterPistolHit1.Damage;
@@ -637,7 +670,6 @@ namespace JoltCSharp {
             HunterPistolWalking.RecoveryFrames = HunterPistolWalkingHit1.StartupFrames + HunterPistolWalkingHit1.CooldownFrames;
             HunterPistolWalking.RecoveryFramesOnBlock = HunterPistolWalking.RecoveryFrames;
             HunterPistolWalking.RecoveryFramesOnHit = HunterPistolWalking.RecoveryFrames;
-
             HunterPistolCrouchHit1.Speed = HunterPistolHit1.Speed;
             HunterPistolCrouchHit1.AirLinearDamping = HunterPistolHit1.AirLinearDamping;
             HunterPistolCrouchHit1.Damage = HunterPistolHit1.Damage;
@@ -648,16 +680,19 @@ namespace JoltCSharp {
             HunterPistolCrouch.RecoveryFrames = HunterPistolCrouchHit1.StartupFrames + HunterPistolCrouchHit1.CooldownFrames;
             HunterPistolCrouch.RecoveryFramesOnBlock = HunterPistolCrouch.RecoveryFrames;
             HunterPistolCrouch.RecoveryFramesOnHit = HunterPistolCrouch.RecoveryFrames;
-
             // [BlackShooter2] The aiming ray is cast from the bullet's own muzzle offset, so this also sets where the line
             // starts on his sprite (canvas pixels: his arm hangs around y=18..24 with the feet at y=33).
             underlying[9001u].Hits[0].SetHitboxOffsets(16f, 18f);
+            // [BlackShooter2] The pistol round's hitbox is fitted to the SMALLEST "Active" frame of "PistolBullet3" (14x10 px),
+            // so it can never extend past the visible bullet on any frame of its flight.
+            var BlackShooter2Pistol = underlying[PbPrimitives.BlackShooter2PistolId];
+            var BlackShooter2PistolHit1 = BlackShooter2Pistol.Hits[0];
+            BlackShooter2PistolHit1.HitboxHalfSizeX = 7f;
+            BlackShooter2PistolHit1.HitboxHalfSizeY = 5f;
             rectifyByPPU();
-
             _initialized = true;
             return _initialized;
         }
-
         private void rectifyByPPU() {
             foreach (var s in underlying.Values) {
                 foreach (var b in s.Hits) {
@@ -684,7 +719,6 @@ namespace JoltCSharp {
                     if (PbPrimitivesOverride.Instance.getUnderlying().NoLockVel != b.PushbackVelY) {
                         b.PushbackVelY /= DEFAULT_PIXELS_PER_UNIT;
                     }
-
                     // "BulletConfig.missile_vision_*" are lengths too (see "PbSkills.HopperMissileDemo"); "MissileAngularSpeed" is rad/s, hence NOT rectified here.
                     if (b.HasMissileVisionOffsetX) {
                         b.MissileVisionOffsetX = b.MissileVisionOffsetX / DEFAULT_PIXELS_PER_UNIT;
@@ -701,7 +735,6 @@ namespace JoltCSharp {
                     if (b.HasMissileVisionBottomRadius) {
                         b.MissileVisionBottomRadius = b.MissileVisionBottomRadius / DEFAULT_PIXELS_PER_UNIT;
                     }
-
                     /*
                     [REMINDER] A summoned NPC is spawned at the carrier bullet's own "HitboxOffsetX/Y" (see "BaseBattle::summonNpc"), which is already rectified above -- "BulletConfig" no longer carries a separate summon offset list.
                     */
@@ -710,3 +743,8 @@ namespace JoltCSharp {
         }
     }
 }
+
+
+
+
+

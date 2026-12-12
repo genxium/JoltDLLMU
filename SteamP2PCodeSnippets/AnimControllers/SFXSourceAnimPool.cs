@@ -95,6 +95,9 @@ public class SFXSourceAnimPool : AbstractCacheableAnimNodePool<IMessage, Enum, I
                 } else {
                     return chConfig.WalkingSfxName;
                 }
+            case CharacterState.Dying:
+                // Anchored one-shot, replayable per "Dying" period thanks to the anchor reset in "SFXSourceAnimController.hideSelfCleanUp".
+                return chConfig.DyingSfxName;
             default:
                 if (0 != chd.GroundUd) {
                     if (0 < chd.FallstoppingRdfCountdown) {

@@ -170,64 +170,12 @@ public class JoltDebugColliderAnimController : AbstractCacheableAnimNode<IMessag
         partNodes.Clear();
     }
 
+    /*
+    The capsule rule lives in the engine ("APP_CalcChdDerivedConfig"), including the multipart branch that pins the
+    capsule to the core torso part -- a local copy here had drifted and drew the wrong shape for multipart characters.
+    */
     void calcChdShape(in CharacterDownsync chd, in CharacterState chState, in CharacterConfig cc, out float outCapsuleRadius, out float outCapsuleHalfHeight) {
-        switch (chState) {
-            case CharacterState.LayDown1:
-            case CharacterState.GetUp1:
-                outCapsuleRadius = cc.LayDownCapsuleRadius;
-                outCapsuleHalfHeight = cc.LayDownCapsuleHalfHeight;
-                break;
-            case CharacterState.Dying:
-                outCapsuleRadius = cc.DyingCapsuleRadius;
-                outCapsuleHalfHeight = cc.DyingCapsuleHalfHeight;
-                break;
-            case CharacterState.BlownUp1:
-            case CharacterState.InAirIdle1NoJump:
-            case CharacterState.InAirIdle1ByJump:
-            case CharacterState.InAirIdle2ByJump:
-            case CharacterState.InAirIdle1ByWallJump:
-            case CharacterState.InAirWalking:
-            case CharacterState.InAirAtk1:
-            case CharacterState.OnWallIdle1:
-            case CharacterState.OnWallAtk1:
-            case CharacterState.Sliding:
-            case CharacterState.Dashing:
-                outCapsuleRadius = cc.ShrinkedCapsuleRadius;
-                outCapsuleHalfHeight = cc.ShrinkedCapsuleHalfHeight;
-                break;
-            case CharacterState.Dimmed:
-                if (0 != cc.DimmedCapsuleRadius && 0 != cc.DimmedCapsuleHalfHeight) {
-                    outCapsuleRadius = cc.DimmedCapsuleRadius;
-                    outCapsuleHalfHeight = cc.DimmedCapsuleHalfHeight;
-                } else {
-                    outCapsuleRadius = cc.CapsuleRadius;
-                    outCapsuleHalfHeight = cc.CapsuleHalfHeight;
-                }
-                break;
-            case CharacterState.InAirIdle1BySlipJump:
-                outCapsuleRadius = cc.ShrinkedCapsuleRadius * PbPrimitivesOverride.Instance.getUnderlying().DefaultSlipjumpXShrinkFactor;
-                outCapsuleHalfHeight = cc.ShrinkedCapsuleHalfHeight;
-                break;
-            case CharacterState.CrouchIdle1:
-            case CharacterState.CrouchAtk1:
-            case CharacterState.CrouchAtked1:
-                outCapsuleRadius = cc.ShrinkedCapsuleRadius;
-                outCapsuleHalfHeight = cc.ShrinkedCapsuleHalfHeight * PbPrimitivesOverride.Instance.getUnderlying().DefaultCrouchingYShrinkFactor;
-                break;
-            case CharacterState.Atked1:
-                if (0 == chd.GroundUd) {
-                    outCapsuleRadius = cc.ShrinkedCapsuleRadius;
-                    outCapsuleHalfHeight = cc.ShrinkedCapsuleHalfHeight;
-                } else {
-                    outCapsuleRadius = cc.CapsuleRadius;
-                    outCapsuleHalfHeight = cc.CapsuleHalfHeight;
-                }
-                break;
-            default:
-                outCapsuleRadius = cc.CapsuleRadius;
-                outCapsuleHalfHeight = cc.CapsuleHalfHeight;
-                break;
-        }
+        Bindings.APP_CalcChdDerivedConfig(cc.SpeciesId, (int)chState, chd.GroundUd, chd.SkillTreeState, out outCapsuleRadius, out outCapsuleHalfHeight, out _, out _);
     }
 
 }

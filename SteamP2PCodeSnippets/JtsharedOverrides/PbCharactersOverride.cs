@@ -55,14 +55,16 @@ namespace JoltCSharp {
               "BaseBattle::elapse1RdfForIvSlot" (both fall into the "default" branch, i.e. no auto-replenish), but it is also the type the HUD refuses to draw a gauge for.
             - "GaugeRequired" is how much accumulated gauge converts into +1 quota, "Quota" is the CAP -- see the "transientOffenderUdToSuperAtkGaugeInc" loop in
               "BaseBattle::CalcSingleStep"; once the cap is reached the leftover "gauge_charged" is dropped, so the bar always restarts empty after a full refill.
-            - The gauge is fed by "GaugeIncWhenExhausted" (already 80 below) and by hits, the same way as "BOUNTYHUNTER"/"RED_RIDINGHOOD".
+            - The gauge is credited ONLY on a killing blow, and the credit is the victim's "gauge_inc_when_exhausted"
+              ("BaseBattle::CalcSingleStep", the "transientOffenderUdToSuperAtkGaugeInc" block), the same way as
+              "BOUNTYHUNTER"/"RED_RIDINGHOOD". "DefaultGaugeIncByHit" is declared but read by nothing, so hits charge nothing.
             - "FramesToRecover" is only consumed by "TimedMagazineIv"/"TimedIv", hence 0 here.
             - "BadgeName" is the icon the HUD loads for the badge, i.e. Addressables "IvBadges/{BadgeName}" (see "InventorySlotBadge.updateData");
               "fastSlash" is the 3-crossed-slash-trails icon of "Assets/Resources_moved/IvBadges/fastSlash.png".
             */
             BLADEGIRL.SuperAtkGauge = new InventorySlotConfig {
                 StockType = InventorySlotStockType.GaugedMagazineIv,
-                Quota = 2,
+                Quota = 3,
                 GaugeRequired = 100,
                 FramesToRecover = 0,
                 BadgeName = "fastSlash",
@@ -156,13 +158,44 @@ namespace JoltCSharp {
             BLACKSABER1.VisionTopRadius = (16.0f);
             BLACKSABER1.VisionBottomRadius = (32.0f);
             BLACKSABER1.ColliderDensity = (32.0f);
+            // Trash-mob HP: a full ground string (33) one-shots all four of these species, keeping them
+            // fodder no matter how many the level spawns.
+            BLACKSABER1.Hp = 20;
+            // Trash-mob kill gauge too: with per-hit pressure credit doing the heavy lifting, kills are
+            // the bonus â€” flat 10 keeps the chapter near ~6 charges against the cap of 3.
+            BLACKSABER1.GaugeIncWhenExhausted = 10;
+
+            var BLACKSHOOTER1 = underlying[PbPrimitivesOverride.SPECIES_BLACKSHOOTER1];
+            BLACKSHOOTER1.Hp = 20;
+            BLACKSHOOTER1.GaugeIncWhenExhausted = 10;
 
             var BLACKSHOOTER2 = underlying[PbPrimitivesOverride.SPECIES_BLACKSHOOTER2];
-            BLACKSHOOTER2.Hp = 40;
+            BLACKSHOOTER2.Hp = 20;
+            BLACKSHOOTER2.GaugeIncWhenExhausted = 10;
             BLACKSHOOTER2.Speed = 0.45f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             BLACKSHOOTER2.AngYSpeed = 0.6f * BLACKSHOOTER2.AngYSpeed;
             BLACKSHOOTER2.VisionHalfHeight = (176.0f);
 
+
+            // [Wolf1] He is summoned by Wolverine1's super and has to be able to bite on his own, so bind the ground
+            // slashes cloned in "PbSkillsOverride.Wolf1GroundSlash1" to both non-air poses (neutral and walking),
+            // mirroring how the base table wires "BLACKSABER1". Airborne presses stay unbound: "Wolf1.aseprite" has
+            // no "InAirAtk1" tag.
+            var WOLF1 = underlying[PbPrimitivesOverride.SPECIES_WOLF1];
+            WOLF1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, false, false, false, false), PbSkillsOverride.Wolf1GroundSlash1Id);
+            WOLF1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false), PbSkillsOverride.Wolf1GroundSlash1Id);
+            WOLF1.Hp = 30;
+            WOLF1.Speed = BLACKSABER1.Speed * 1.2f;
+            WOLF1.GaugeIncWhenExhausted = 10;
+            // [Wolf1] He is the heaviest thing on four legs in this fight: density is what the physics engine turns
+            // into mass, so raising it makes him shrug off pushback and stop dead on landing instead of skidding,
+            // while the capsule keeps its size. Friction on the ground follows from the mass.
+            WOLF1.ColliderDensity = 28.0f;
+            // [Wolf1] Same multi-frame Idle1/Walking situation as GOLEM (see his entry): without these the
+            // chase's constant Walking re-entries (walk -> bite -> walk) re-seek with the clamped one-shot
+            // formula and snap the walk cycle back to its first frames, which reads as a flicker while moving.
+            WOLF1.LoopingChStates.Add((int)CharacterState.Idle1, 48);
+            WOLF1.LoopingChStates.Add((int)CharacterState.Walking, 0);
 
             var WOLVERINE1 = underlying[PbPrimitivesOverride.SPECIES_WOLVERINE1];
 
@@ -241,6 +274,93 @@ namespace JoltCSharp {
             GOLEM.Parts[1].BoxHalfSizeX = (11.0f);
             GOLEM.Parts[1].BoxHalfSizeY = (7.0f);
 
+            /*
+            [DefenseTower1] Bind the beam to the only pose family the tower can be in. "BlackShooter2NpcReaction"
+            resolves its trigger by encoding "PatternB" with the CURRENT in-air flag and every other pose flag
+            cleared, so the neutral and in-air entries are the ones that fire; the walking entry mirrors
+            "BLACKSHOOTER2" for the firing path that encodes the live walk state.
+
+            The skill id lives in "PbSkillsOverride", so this binding cannot sit in the base "PbCharacters" table
+            that "PbConstsWriter" serializes -- the same split as "WOLF1" above.
+            */
+            var DEFENSE_TOWER1 = underlying[PbPrimitivesOverride.SPECIES_DEFENSE_TOWER_1];
+            DEFENSE_TOWER1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, false, false, false, false), PbSkillsOverride.DefenseTower1Beam1Id);
+            DEFENSE_TOWER1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false), PbSkillsOverride.DefenseTower1Beam1Id);
+            DEFENSE_TOWER1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false), PbSkillsOverride.DefenseTower1Beam1Id);
+
+            /*
+            [Dying SFX] "SFXSourceAnimPool.CalcSfxName" returns "DyingSfxName" while "chd.ChState == Dying" and
+            "SFXSourceAnimController" plays it as an anchored one-shot. Empty means silent. Humanoids share "Death1",
+            beasts share "DeathBeast1", the Golem crumbles with "DeathRock1" and structures reuse "Explosion1".
+            Species without an assignment (the test characters, ShieldGuard2 and DefenseTower1) stay silent.
+            */
+            var BLACKSABER2 = underlying[PbPrimitivesOverride.SPECIES_BLACKSABER2];
+            var SHIELDGUARD1 = underlying[PbPrimitivesOverride.SPECIES_SHIELDGUARD1];
+            var POLICEMAN1 = underlying[PbPrimitivesOverride.SPECIES_POLICEMAN1];
+            var POLICEMAN2 = underlying[PbPrimitivesOverride.SPECIES_POLICEMAN2];
+            var POLICEWOMAN1 = underlying[PbPrimitivesOverride.SPECIES_POLICEWOMAN1];
+            var HEADQUARTER1 = underlying[PbPrimitivesOverride.SPECIES_HEADQUARTER1];
+
+            /*
+            [Kill drops] One weighted table per NPC species. "Pkts.None" is an ordinary candidate whose weight is the
+            chance of a dry kill, so the per-kill drop rate is "1 - noneWeight / totalWeight" (see
+            "BaseBattle::calcDeterministicExhaustedDropPkt", where index 0 of every resolved table is "None").
+
+            The scaling follows combat role rather than being uniform:
+            - trash melee (BlackSaber1/2, BlackThrower1) pays coin on 3 of 4 kills;
+            - trash ranged (BlackShooter1/2) pays less coin but sometimes ammo, since ranged pressure is what drains it;
+            - Bat1 is the cheapest and most numerous mob, so it pays on only 1 kill in 3;
+            - Wolf1 is summoned by Wolverine1's super, and a coin faucet on a summon rewards farming that super,
+              hence mostly "None" with an occasional heal;
+            - Wolverine1 and Golem are the two elites, and the chapter's only DragonCrystal sources;
+            - Headquarter1 is a structure and always pays, split between coin and one crystal;
+            - Police/ShieldGuard are mid-role chaff.
+
+            [WARNING] Both peers resolve drops -- "calcDeterministicExhaustedDropPkt" runs client- and server-side and
+            the resulting spawn lands in the rdf -- so this block MUST stay byte-identical to the copy of this file in
+            the other tree ("frontend6/Assets/Scripts/JtsharedOverrides" and "backend/jtbattlesrv/JtsharedOverrides").
+            */
+            var pkts = primitiveConstsUnderlying.Pkts;
+
+            BLACKSABER1.DropOptions = PbDropTable((pkts.Coin, 3u), (pkts.None, 1u));
+            BLACKSABER2.DropOptions = PbDropTable((pkts.Coin, 3u), (pkts.None, 1u));
+            BLACKTHROWER1.DropOptions = PbDropTable((pkts.Coin, 3u), (pkts.None, 1u));
+
+            BLACKSHOOTER1.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.MpSmall, 1u), (pkts.None, 3u));
+            BLACKSHOOTER2.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.MpSmall, 1u), (pkts.None, 3u));
+
+            BAT1.DropOptions = PbDropTable((pkts.Coin, 1u), (pkts.None, 2u));
+
+            WOLF1.DropOptions = PbDropTable((pkts.HpSmall, 1u), (pkts.None, 3u));
+
+            SHIELDGUARD1.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.HpSmall, 1u), (pkts.None, 1u));
+            POLICEMAN1.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.MpSmall, 1u), (pkts.None, 1u));
+            POLICEMAN2.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.MpSmall, 1u), (pkts.None, 1u));
+            POLICEWOMAN1.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.HpSmall, 1u), (pkts.None, 1u));
+
+            WOLVERINE1.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 2u), (pkts.HpSmall, 1u), (pkts.None, 2u));
+            GOLEM.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 3u), (pkts.MpSmall, 1u), (pkts.None, 2u));
+
+            HEADQUARTER1.DropOptions = PbDropTable((pkts.Coin, 4u), (pkts.DragonCrystal, 1u));
+
+            BLADEGIRL.DyingSfxName = "Death1";
+            BOUNTYHUNTER.DyingSfxName = "Death1";
+            RED_RIDINGHOOD.DyingSfxName = "Death1";
+            BAT1.DyingSfxName = "DeathBeast1";
+            BLACKTHROWER1.DyingSfxName = "Death1";
+            BLACKSABER1.DyingSfxName = "Death1";
+            BLACKSABER2.DyingSfxName = "Death1";
+            BLACKSHOOTER1.DyingSfxName = "Death1";
+            BLACKSHOOTER2.DyingSfxName = "Death1";
+            WOLF1.DyingSfxName = "DeathBeast1";
+            WOLVERINE1.DyingSfxName = "DeathBeast1";
+            GOLEM.DyingSfxName = "DeathRock1";
+            SHIELDGUARD1.DyingSfxName = "Death1";
+            POLICEMAN1.DyingSfxName = "Death1";
+            POLICEMAN2.DyingSfxName = "Death1";
+            POLICEWOMAN1.DyingSfxName = "Death1";
+            HEADQUARTER1.DyingSfxName = "Explosion1";
+
             rectifyByPPU();
 
             foreach (var ch in underlying.Values) {
@@ -252,6 +372,19 @@ namespace JoltCSharp {
 
             _initialized = true;
             return _initialized;
+        }
+
+        /*
+        Builds one kill-drop table from "(pickup type, weight)" pairs. Weights are relative integers, so only their
+        ratios matter, and a table without a "Pkts.None" pair drops on every kill. Kept as pairs instead of a
+        Dictionary so the authored order -- which is the index order the engine uses -- is explicit.
+        */
+        private static DropOptionList PbDropTable(params (uint PickupType, uint Weight)[] pairs) {
+            var table = new DropOptionList();
+            foreach (var pair in pairs) {
+                table.Entries.Add(new DropOption { PickupType = pair.PickupType, Weight = pair.Weight });
+            }
+            return table;
         }
 
         private void rectifyByPPU() {

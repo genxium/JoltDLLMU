@@ -33,11 +33,34 @@ int BlackShooter2NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, 
                 newVisionReaction = TARGET_CH_REACTION_FOLLOW;
             }
         }
+    } else if (0 < currChd.frames_to_recover()) {
+        /* A committed shot keeps its telegraph even though the MP was already spent. */
+        /*
+        Committed to a skill already, possibly with the round still in the barrel. Declaring a flee here would stamp
+        "last_fled_rdf_id" on every shot ("BaseNpcReaction" does that for FLEE), so the NPC would start running away the
+        moment its recovery ends -- turning around and dragging the aiming ray with it -- even with plenty of MP.
+        */
+        newVisionReaction = TARGET_CH_REACTION_UNCHANGED;
     } else {
         newVisionReaction = TARGET_CH_REACTION_FLEE_OPPO;
     }
 
-    {
+    /*
+    Whether the frontend should draw this character's aiming ray. It is the shot-taking intent itself, so a shooter that
+    runs away instead of firing (the branch above picks FLEE when it cannot pay the MP, or has none left) stops
+    telegraphing immediately -- the lock alone cannot express that, it stays set for as long as the target is handled.
+    */
+    const bool willingToShoot = (0 < currChd.frames_to_recover()) || (targetSkillConfig.mp_delta() <= currChd.mp());
+    nextChd->set_aiming_ray_wanted(willingToShoot);
+
+    /*
+    [AIMING] The aim is latched while the character is committed to an action. "frames_to_recover" is armed on the
+    very rdf a skill fires, and that rdf's round keeps the "aiming_q" it was emitted with -- a projectile only starts
+    moving "startup_frames" later (see "BaseBattle::elapse1RdfForBl"), so re-aiming through a 120-rdf wind-up swings
+    the telegraph ray and the client's aim arm away from a direction the round can no longer take. Testing "nextChd"
+    rather than "currChd" starts the latch on the firing rdf itself, which is the value that round captured.
+    */
+    if (0 >= nextChd->frames_to_recover()) {
         const float xfac = (0 < currChdFacing.GetX()) ? 1.0f : -1.0f;
         Vec3 aimN(xfac*selfNpcPositionDiffForOppoChUd.GetX(), xfac*selfNpcPositionDiffForOppoChUd.GetY(), 0);
         const float aimLength = aimN.Length();
@@ -62,4 +85,33 @@ int BlackShooter2NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, 
         }
     }
     return newVisionReaction;
+}
+
+/*
+A shot that has not left the barrel yet must hold the lock, and with it the aiming ray and the client's aim arm: damage
+taken mid-wind-up replaces the skill's remaining recovery with hitstun, so "frames_to_recover" can run out while the
+round is still in "StartUp".
+
+The window is read from the character's own active skill instead of from the live bullet list, which would cost a scan
+per character per rdf: a skill's shot is spawned on the rdf the character enters the skill and stays in "StartUp" until
+its bullet config's "startup_frames" pass, so "frames_in_ch_state" counts the same rdfs as the bullet's
+"frames_in_bl_state".
+*/
+bool BlackShooter2NpcReaction::holdsCommittedShot(const BaseBattleCollisionFilter* baseBattleFilter, const CharacterConfig* cc, const CharacterDownsync& currChd) const {
+    if (nullptr == baseBattleFilter || nullptr == cc || !cc->aiming_ray_at_target() || 0 >= currChd.frames_in_ch_state()) {
+        return false;
+    }
+    const Skill* activeSkill = nullptr;
+    const BulletConfig* activeBlConfig = nullptr;
+    baseBattleFilter->FindBulletConfig(currChd.active_skill_id(), currChd.active_skill_hit(), activeSkill, activeBlConfig, globalConfigConsts->skill_configs());
+    return nullptr != activeBlConfig && currChd.frames_in_ch_state() <= activeBlConfig->startup_frames();
+}
+
+/* No lock, no aim: a stale "aiming_q" must not survive the commitment it belonged to. */
+void BlackShooter2NpcReaction::onTargetLockReleased(CharacterDownsync* nextChd) const {
+    nextChd->set_aiming_ray_wanted(false);
+    nextChd->set_aiming_q_x(0);
+    nextChd->set_aiming_q_y(0);
+    nextChd->set_aiming_q_z(0);
+    nextChd->set_aiming_q_w(1);
 }

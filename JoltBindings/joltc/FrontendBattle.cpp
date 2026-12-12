@@ -748,7 +748,17 @@ namespace {
 void FrontendBattle::postStepSingleChdStateCorrection(const int steppingRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult) {
     BaseBattle::postStepSingleChdStateCorrection(steppingRdfId, udt, ud, chCollider, currChd, currIsFlying, nextChd, cc, chOverride, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, stepResult);
 
-    if (nullptr != stepResult && (cc->has_btn_b_charging() && globalPrimitiveConsts->btn_b_holding_rdf_cnt_threshold_2() < nextChd->btn_b_holding_rdf_cnt()) || (cc->aiming_ray_at_target() && 0 != nextChd->locking_on_ud() && transientUdToNextNpc.count(ud) && isHuntingNpcGoal(transientUdToNextNpc.at(ud)->goal_as_npc()))) {
+    bool aimingRayWanted = false;
+    if (nullptr != stepResult && cc->aiming_ray_at_target() && 0 != nextChd->locking_on_ud()) {
+        auto nextNpcIt = transientUdToNextNpc.find(ud);
+        aimingRayWanted = (nextNpcIt != transientUdToNextNpc.end()) && isHuntingNpcGoal(nextNpcIt->second->goal_as_npc())
+            && nextChd->aiming_ray_wanted();
+    }
+    /*
+    A dead or dying character cannot fire, so it needs no telegraph -- and skipping it here avoids the raycast entirely.
+    "hp" is checked as well because a corpse spends a few RDFs in "Atked1"/"InAirAtked1" before "Dying" starts.
+    */
+    if (nullptr != stepResult && 0 < nextChd->hp() && CharacterState::Dying != nextChd->ch_state() && (((cc->has_btn_b_charging() && globalPrimitiveConsts->btn_b_holding_rdf_cnt_threshold_2() < nextChd->btn_b_holding_rdf_cnt())) || aimingRayWanted)) {
         auto nextChState = nextChd->ch_state();
         bool nextNotDashing = BaseBattleCollisionFilter::chIsNotDashing(*nextChd);
         bool nextDashing = !nextNotDashing;
@@ -756,63 +766,56 @@ void FrontendBattle::postStepSingleChdStateCorrection(const int steppingRdfId, c
         bool nextEffInAir = isEffInAir(*nextChd, nextNotDashing);
         bool nextOnWall = onWallSet.count(nextChState);
         bool nextCrouching = isCrouching(nextChState, cc);
-        int potentialEncodedPattern = EncodePatternForCancelTransit(globalPrimitiveConsts->pattern_released_b(), nextEffInAir, nextCrouching, nextOnWall, nextDashing, nextWalking);
-        auto initSkillDict = &(cc->init_skill_transit());
-        if (nullptr != battleSpecificConfig && 0 < battleSpecificConfig->character_overrides_size()) {
-            auto& characterOverrides = battleSpecificConfig->character_overrides();
-            if (characterOverrides.count(ud)) {
-                auto& characterOverride = characterOverrides.at(ud);
-                if (0 < characterOverride.init_skill_transit_size()) {
-                    initSkillDict = &(characterOverride.init_skill_transit());
-                }
-            }
+        // Preview the skill the next "useSkill" would fire: per-ud override first, then the skill-tree ladder on top,
+        // so a cell that only the mask supplies still gets its aiming ray instead of silently skipping it.
+        int potentialEncodedPattern = (int)EncodePatternForInitSkill(globalPrimitiveConsts->pattern_released_b(), nextEffInAir, nextCrouching, nextOnWall, nextDashing, nextWalking, false, false, false);
+        const auto* initSkillDict = effectiveInitSkillTransit(cc, chOverride);
+
+        // [AIMING RAY] An NPC never releases "PatternB", so the "PatternReleasedB" preview above always misses his
+        // transit map (which only carries "PatternB" keys) and would skip the ray entirely. Fall back to the PatternB skill.
+        if (cc->aiming_ray_at_target() && !initSkillDict->count(potentialEncodedPattern)) {
+            potentialEncodedPattern = (int)EncodePatternForInitSkill(globalPrimitiveConsts->pattern_b(), nextEffInAir, nextCrouching, nextOnWall, nextDashing, nextWalking, false, false, false);
         }
 
-            // [AIMING RAY] An NPC never releases "PatternB", so the "PatternReleasedB" preview below always misses his
-            // transit map (which only carries "PatternB" keys) and would skip the ray entirely. Fall back to the PatternB skill.
-            if (cc->aiming_ray_at_target() && !initSkillDict->count(potentialEncodedPattern)) {
-                potentialEncodedPattern = (int)EncodePatternForInitSkill(globalPrimitiveConsts->pattern_b(), nextEffInAir, nextCrouching, nextOnWall, nextDashing, nextWalking, false, false, false);
+        const auto potentialIt = initSkillDict->find(potentialEncodedPattern);
+        const int potentialBaseSkillId = (potentialIt == initSkillDict->end() ? static_cast<int>(globalPrimitiveConsts->no_skill()) : static_cast<int>(potentialIt->second));
+        const uint32_t potentialSkillId = static_cast<uint32_t>(skillTreeLookup(cc, nextChd->skill_tree_state(), potentialEncodedPattern, potentialBaseSkillId));
+        if (globalConfigConsts->skill_configs().count(potentialSkillId)) {
+            const Skill& potentialSkillConfig = globalConfigConsts->skill_configs().at(potentialSkillId);
+            const BulletConfig& potentialBulletConfig = potentialSkillConfig.hits(0);
+            BodyID bodyID = chCollider->GetBodyID();
+            AimingRayBodyFilter aimingRayCastBodyFilter(((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, bodyID, ud, udt, this);
+
+            JPH::Quat nextChdQ;
+            Vec3 nextChdFacing;
+            calcChdFacing(*nextChd, nextChdQ, nextChdFacing);
+
+            JPH::Quat offenderEffQ = 0 < nextChdFacing.GetX() ? cIdentityQ : cTurnbackAroundYAxis;
+            if (OnWallAtk1 == potentialSkillConfig.bound_ch_state()) {
+                offenderEffQ = cTurnbackAroundYAxis * offenderEffQ;
             }
+            JPH::Quat offenderEffAimingQ = JPH::Quat(nextChd->aiming_q_x(), nextChd->aiming_q_y(), nextChd->aiming_q_z(), nextChd->aiming_q_w()) * offenderEffQ;
 
-        if (initSkillDict->count(potentialEncodedPattern)) {
-            auto potentialSkillId = initSkillDict->at(potentialEncodedPattern);
-            if (globalConfigConsts->skill_configs().count(potentialSkillId)) {
-                const Skill& potentialSkillConfig = globalConfigConsts->skill_configs().at(potentialSkillId);
-                const BulletConfig& potentialBulletConfig = potentialSkillConfig.hits(0);
-                BodyID bodyID = chCollider->GetBodyID();
-                AimingRayBodyFilter aimingRayCastBodyFilter(((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, bodyID, ud, udt, this);
-                
-                JPH::Quat nextChdQ;
-                Vec3 nextChdFacing;
-                calcChdFacing(*nextChd, nextChdQ, nextChdFacing);
+            Vec3 blInitOffset(potentialBulletConfig.hitbox_offset_x(), potentialBulletConfig.hitbox_offset_y(), 0);
+            Vec3 blEffOffset = offenderEffAimingQ * blInitOffset;
 
-                JPH::Quat offenderEffQ = 0 < nextChdFacing.GetX() ? cIdentityQ : cTurnbackAroundYAxis;
-                if (OnWallAtk1 == potentialSkillConfig.bound_ch_state()) {
-                    offenderEffQ = cTurnbackAroundYAxis * offenderEffQ;
-                }
-                JPH::Quat offenderEffAimingQ = JPH::Quat(nextChd->aiming_q_x(), nextChd->aiming_q_y(), nextChd->aiming_q_z(), nextChd->aiming_q_w()) * offenderEffQ;
-
-                Vec3 blInitOffset(potentialBulletConfig.hitbox_offset_x(), potentialBulletConfig.hitbox_offset_y(), 0);
-                Vec3 blEffOffset = offenderEffAimingQ * blInitOffset;
-
-                RVec3 potentialBulletStPos(nextChd->x() + blEffOffset.GetX(), nextChd->y() + blEffOffset.GetY(), nextChd->z());
-                Vec3 blEffAiming = offenderEffAimingQ * cXAxis;
-                RVec3 potentialAimingRayFacingVec = globalPrimitiveConsts->default_aiming_ray_length() * blEffAiming;
-                RRayCast ray(potentialBulletStPos, potentialAimingRayFacingVec);
-                bool rayTestPassed = false;
-                RayCastResult rcResult;
-                narrowPhaseQueryNoLock->CastRay(ray, rcResult, {}, {}, aimingRayCastBodyFilter); // [REMINDER] "RayCast direction" MUST come with a magnitude, i.e. DON'T just use a normalized vector!
-                uint32_t oldAimingRayCount = mNextRdfAimingRayCount.fetch_add(1);
-                AimingRay* newAimingRay = stepResult->mutable_aiming_rays(oldAimingRayCount);
-                newAimingRay->set_offender_ud(ud);
-                newAimingRay->set_offender_udt(udt);
-                newAimingRay->set_st_x(potentialBulletStPos.GetX());
-                newAimingRay->set_st_y(potentialBulletStPos.GetY());
-                newAimingRay->set_st_z(potentialBulletStPos.GetZ());
-                newAimingRay->set_ed_x(potentialBulletStPos.GetX()+rcResult.mFraction*potentialAimingRayFacingVec.GetX());
-                newAimingRay->set_ed_y(potentialBulletStPos.GetY()+rcResult.mFraction*potentialAimingRayFacingVec.GetY());
-                newAimingRay->set_ed_z(potentialBulletStPos.GetZ()+rcResult.mFraction*potentialAimingRayFacingVec.GetZ());
-            }
+            RVec3 potentialBulletStPos(nextChd->x() + blEffOffset.GetX(), nextChd->y() + blEffOffset.GetY(), nextChd->z());
+            Vec3 blEffAiming = offenderEffAimingQ * cXAxis;
+            RVec3 potentialAimingRayFacingVec = globalPrimitiveConsts->default_aiming_ray_length() * blEffAiming;
+            RRayCast ray(potentialBulletStPos, potentialAimingRayFacingVec);
+            bool rayTestPassed = false;
+            RayCastResult rcResult;
+            narrowPhaseQueryNoLock->CastRay(ray, rcResult, {}, {}, aimingRayCastBodyFilter); // [REMINDER] "RayCast direction" MUST come with a magnitude, i.e. DON'T just use a normalized vector!
+            uint32_t oldAimingRayCount = mNextRdfAimingRayCount.fetch_add(1);
+            AimingRay* newAimingRay = stepResult->mutable_aiming_rays(oldAimingRayCount);
+            newAimingRay->set_offender_ud(ud);
+            newAimingRay->set_offender_udt(udt);
+            newAimingRay->set_st_x(potentialBulletStPos.GetX());
+            newAimingRay->set_st_y(potentialBulletStPos.GetY());
+            newAimingRay->set_st_z(potentialBulletStPos.GetZ());
+            newAimingRay->set_ed_x(potentialBulletStPos.GetX()+rcResult.mFraction*potentialAimingRayFacingVec.GetX());
+            newAimingRay->set_ed_y(potentialBulletStPos.GetY()+rcResult.mFraction*potentialAimingRayFacingVec.GetY());
+            newAimingRay->set_ed_z(potentialBulletStPos.GetZ()+rcResult.mFraction*potentialAimingRayFacingVec.GetZ());
         }
     }
 /*
