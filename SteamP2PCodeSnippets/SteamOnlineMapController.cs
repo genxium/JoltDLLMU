@@ -29,11 +29,13 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
     protected const float freezeIfdLagMilliseconds = 300.0f;
     protected const int freezeRdfLagThreshold = (int)(PbPrimitivesOverride.BATTLE_DYNAMICS_FPS * freezeIfdLagMilliseconds / 1000.0f);
-    protected const int freezeIfdLagThreshold = (freezeRdfLagThreshold >> PbPrimitivesOverride.INPUT_SCALE_FRAMES);
 
     protected const float slowDownIfdLagMilliseconds = 130.0f;
     protected const int slowDownRdfLagThreshold = (int)(PbPrimitivesOverride.BATTLE_DYNAMICS_FPS * slowDownIfdLagMilliseconds / 1000.0f);
-    protected const int slowDownIfdLagThreshold = (slowDownRdfLagThreshold >> PbPrimitivesOverride.INPUT_SCALE_FRAMES);
+
+    protected int InputScaleFramesRuntime => PbPrimitivesOverride.Instance.getUnderlying().InputScaleFrames;
+    protected int freezeIfdLagThreshold => (freezeRdfLagThreshold >> InputScaleFramesRuntime);
+    protected int slowDownIfdLagThreshold => (slowDownRdfLagThreshold >> InputScaleFramesRuntime);
 
     protected int frozenRdfCount = 0;
     protected int frozenGracingRdfCnt = 0;
@@ -52,15 +54,15 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     Scenario: a peer is the lobby owner, its process stalls (e.g. Wi-Fi switch) and then Unity's fixed-timestep
     catch-up loop steps a burst of rdf, so its "csharpTimerRdfId" (and thus the on-screen countdown) ends up e.g.
     180 rdf == 3s ahead of the host's. The lobby owner migrates to the other player, so the ahead peer is no longer
-    the frame authority. From then on the existing "ifd lag" brake is useless:
+    the frame authority. From then on the existing "ifd lag" brakes are no help:
 
-    - it is keyed on a 300ms tolerance ("freezeIfdLagThreshold"), not on the timer difference;
-    - it hands the ahead peer control back almost immediately, so it can never close the offset. A too-fast peer is
-      frozen for "frozenRdfCountLimit" = 90 rdf (1.5s), then "startFrozenGracePeriod" lets it through for the fixed
-      "frozenGracePeriodRdfCount" = 60 rdf (1s), and that cycle repeats forever -- the peer is frozen about 60% of
-      the time and steps the rest, which at best holds the 180 rdf skew constant and at worst widens it. It never
-      closes it;
-    - it is symmetric: a braked peer emits nothing, so the other peer stalls and brakes too, hence a mutual-freeze
+    - they are keyed on the confirmed-ifd lag ("slowDownIfdLagThreshold" = 3 ifd, "freezeIfdLagThreshold" = 9 ifd at
+      the runtime scale), not on the timer difference -- and on a peer that force-confirmed its own front that lag reads
+      near zero even when its "csharpTimerRdfId" is seconds ahead;
+    - the slow-down only halves its rate, and the freeze path releases it through "startFrozenGracePeriod"
+      ("frozenRdfCountLimit" = 90 rdf frozen, then "frozenGracePeriodRdfCount" = 60 rdf let through), so a timer skew is
+      held at best and widened at worst instead of being closed;
+    - they are symmetric: a braked peer emits nothing, so the other peer stalls and brakes too, hence a mutual-freeze
       "avalanche" that preserves the offset instead of closing it.
 
     This brake instead engages only once the peer is 2s ahead ("RESYNC_ENGAGE_RDF" = 120 rdf, wide enough to ignore
@@ -73,9 +75,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected const int RESYNC_ENGAGE_RDF = 2 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
     protected const int RESYNC_BRAKE_MAX_RDF = 20 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // [WARNING] Safety valve, a stuck resync must never freeze the match forever
     protected const int RESYNC_RETRANSMIT_INTERVAL_RDF = 8;
-    protected const int RESYNC_RETRANSMIT_MIN_FROZEN_RDF = 8; // Only repair holes from the legacy freeze path after ~133ms of being stuck
-    protected const int RESYNC_RETRANSMIT_WINDOW_IFD = 320; // ~21s of battle (1 ifd == 4 rdf), i.e. wider than RESYNC_BRAKE_MAX_RDF
-    protected const int RESYNC_RETRANSMIT_BATCH_IFD = 320;
+    protected const int RESYNC_RETRANSMIT_MIN_FROZEN_RDF = 8; // Only repair holes after ~133ms of being stuck
     protected const int RESYNC_WAIT_LOG_INTERVAL_RDF = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // ~1s between "[RESYNC-WAIT]" heartbeat lines
     // How long the braked peer tolerates an unacknowledged replay before it treats the host as "suspectedDisconnecting"
     // (still punching, not yet forfeited). Kept well below "SUSPECTED_DISCONNECTING_TIMEOUT_MILLIS" so the whole outage
@@ -84,6 +84,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected int resyncLastObservedUdpLcacIfdId = -2;
     protected float resyncLastUdpLcacAdvanceAtRealtime = 0.0f;
     protected bool resyncBrakeGaveUp = false;
+    // 255 == not observed yet; otherwise 0/1 for the last seen "am I the lobby owner". Host migration changes this without
+    // any lobby join/quit event, so it is the only place the clock-gap brake can learn that it should be re-armed.
+    protected byte resyncLastObservedSelfIsOwner = 255;
     // How long a failed session stays "suspectedDisconnecting" (still transmitted to, not forfeited) before the peer is
     // recorded as disconnected -- long enough to ride out a Wi-Fi switch, short enough not to stall the match. The peer
     // is re-punched on the interval below while it is suspected.
@@ -109,7 +112,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     // outside the editor and development builds, and only honoured while a lobby exists.
     public UnityEngine.InputSystem.Key punchPeersHotkey = UnityEngine.InputSystem.Key.F9;
 
-    public bool useFreezingLockStep = true; // [WARNING] If set to "false", expect more teleports due to "FRONTEND_ChaseRolledBackRdfs" but less frozen graphics when your device has above average network among all peers in the same battle -- yet "useFreezingLockStep" could NOT completely rule out teleports as long as potential floating point mismatch between devices exists (especially between backend .NET 7.0 and frontend .NET 2.1).
     public SteamNetworkDoctorInfo networkInfoPanel;
     protected bool ifdFrontShouldLockStep = false;
     protected bool ifdFrontShouldFreeze = false;
@@ -125,6 +127,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     public ArenaModeSettings arenaModeSettings;
 
     public SteamRejoinPrompt rejoinPrompt;
+    public AcknowledgePrompt acknowledgePrompt;
 
     protected DownsyncSnapshot downsyncSnapshotHolder = new DownsyncSnapshot();
 
@@ -380,6 +383,16 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         Debug.Log($"OnLobbyMemberRejoined with joinIndex={joinIndex}, battleState={battleState}, thread ud={Thread.CurrentThread.ManagedThreadId}, isCurrentLobbyOwner={isCurrentLobbyOwner}.");
 
         startFrozenGracePeriod($"[PEER REJOINED] joinIndex={joinIndex}"); // [REMINDER] After "RemoveDisconnectedRecord(joinIndex)", all will be awaiting the first "UpsyncSnapshot" from this rejoined peer after it handles "[REJOIN SNATCH] due to `RejoinRefRdf`"
+        /*
+        A re-established session deserves a fresh clock-gap brake. Without this the "gave up" latch survives the reconnect,
+        and a peer that was left seconds ahead of the new host (the usual outcome of a Wi-Fi switch during host migration)
+        never waits again -- its clock stays divergent for the rest of the match with no freezing at all.
+        */
+        if (resyncBrakeGaveUp) {
+            Debug.LogWarning($"OnLobbyMemberRejoined: re-arming the clock-gap brake, it had given up after resyncBrakeRdfCnt={resyncBrakeRdfCnt} rdf.");
+            resyncBrakeGaveUp = false;
+            resyncBrakeRdfCnt = 0;
+        }
         if (isCurrentLobbyOwner) {
             forceConfirmAndBroadcastDaRegularAsOwner("RejoinRefRdf", true); // [REMINDER] We're sure that by now the rejoined peer can receive LobbyChat.
         }
@@ -557,7 +570,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         if (0 > toGenIfdId) {
             return;
         }
-        int stIfdId = (toGenIfdId - RESYNC_RETRANSMIT_WINDOW_IFD + 1);
+        int windowIfd = (RESYNC_BRAKE_MAX_RDF >> InputScaleFramesRuntime);
+        int stIfdId = (toGenIfdId - windowIfd + 1);
         if (0 > stIfdId) {
             stIfdId = 0;
         }
@@ -565,8 +579,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         if (stIfdId > edIfdId) {
             return;
         }
-        if (stIfdId + RESYNC_RETRANSMIT_BATCH_IFD < edIfdId) {
-            edIfdId = stIfdId + RESYNC_RETRANSMIT_BATCH_IFD - 1;
+        if (stIfdId + windowIfd < edIfdId) {
+            edIfdId = stIfdId + windowIfd - 1;
         }
         upsyncSnapshotReqBufferBytesCnt = pbBufferSizeLimit;
         fixed (byte* upsyncSnapshotPtr = upsyncSnapshotReqBuffer)
@@ -594,8 +608,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         if (0 > gapRdf) {
             gapRdf = 0;
         }
-        gapRdf <<= PbPrimitivesOverride.INPUT_SCALE_FRAMES;
-        int hostFrontEstRdf = (newUdpLcacIfdId << PbPrimitivesOverride.INPUT_SCALE_FRAMES);
+        gapRdf <<= InputScaleFramesRuntime;
+        int hostFrontEstRdf = (newUdpLcacIfdId << InputScaleFramesRuntime);
         int localRemainingRdf = (battleDurationFrames - csharpTimerRdfId);
         int hostRemainingEstRdf = (battleDurationFrames - hostFrontEstRdf);
         float fps = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
@@ -827,6 +841,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         bool res = p2pSessionManager.JoinTargetLobby(p2pSessionManager.GetCurrentLobbyId(), "AttemptToRejoinBattle");
         if (res) {
             battleState = PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING;
+            // Same reasoning as "OnLobbyMemberRejoined": a rejoining client must be allowed to brake again, otherwise a
+            // clock gap that made the previous attempt give up is never waited out after the rejoin completes.
+            resyncBrakeGaveUp = false;
+            resyncBrakeRdfCnt = 0;
         } else {
             rejoinPrompt.ToggleUIInteractability(false);
             rejoinPrompt.TogglePlayerInput(false);
@@ -841,6 +859,23 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         if (expectedOldBattleState == origBattleBattle) {
             Debug.Log($"rejoinTimer ticked with battleState={origBattleBattle}, about to re-enable SteamRejoinPrompt UI");
         }
+    }
+
+    // A join that failed while this client is already in a room or a battle: the session manager reports it here
+    // instead of fabricating a fallback lobby. The arena has nothing to fall back to, so it tells the player.
+    public virtual void OnLobbyEnterUnavailable(in CSteamID targetLobbyId, in long battleState, in EChatRoomEnterResponse resp) {
+        Debug.LogError($"###Failed to enter targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}###");
+        if (null == acknowledgePrompt) {
+            Debug.LogError($"{GetType()}.OnLobbyEnterUnavailable has no acknowledgePrompt assigned in the scene.");
+            return;
+        }
+        acknowledgePrompt.SetCallbacks(() => {
+            acknowledgePrompt.gameObject.SetActive(false);
+            OnBattleStopped("Exit from LobbyEnterUnavailable");
+            showCharacterSelection();
+        });
+        acknowledgePrompt.gameObject.SetActive(true);
+        acknowledgePrompt.toggleUIInteractability(true);
     }
 
     public unsafe void OnBattleStopped(in string motivation) {
@@ -944,12 +979,12 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected virtual unsafe void Update() {
         /*
         if (0 < csharpTimerRdfId) {
-            Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, Update() calling with rdfHolder.Id={rdfHolder.Id}, battleState={battleState}, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}, ifdFrontShouldLockStep={ifdFrontShouldLockStep}");
+            Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, Update() calling with rdfHolder.Id={rdfHolder.Id}, battleState={battleState}, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}");
         }
         */
 
         if (PbPrimitivesOverride.ROOM_STATE_IMPOSSIBLE == battleState) {
-            //Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId}, Update() NOT callling applyRdf with rdfHolder.Id={rdfHolder.Id}, battleState=ROOM_STATE_IMPOSSIBLE, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}, ifdFrontShouldLockStep={ifdFrontShouldLockStep}");
+            //Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId}, Update() NOT callling applyRdf with rdfHolder.Id={rdfHolder.Id}, battleState=ROOM_STATE_IMPOSSIBLE, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}");
             return;
         }
 
@@ -1000,14 +1035,14 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
 
         if (0 > csharpTimerRdfId) {
-            //Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, Update() NOT callling applyRdf with rdfHolder.Id={rdfHolder.Id}, battleState={battleState}, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}, ifdFrontShouldLockStep={ifdFrontShouldLockStep}");
+            //Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, Update() NOT callling applyRdf with rdfHolder.Id={rdfHolder.Id}, battleState={battleState}, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}");
 
             return;
         }
 
         applyRdf(rdfHolder, stepResultHolder, Time.deltaTime);
         /*
-        Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, Update() called with rdfHolder.Id={rdfHolder.Id}, battleState={battleState}, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}, ifdFrontShouldLockStep={ifdFrontShouldLockStep}");
+        Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, Update() called with rdfHolder.Id={rdfHolder.Id}, battleState={battleState}, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}");
         */
     }
 
@@ -1073,7 +1108,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     resyncLastUdpLcacAdvanceAtRealtime = Time.realtimeSinceStartup;
                 }
                 int chaserRdfIdValueNow = newChaserRdfId;
-                if (useFreezingLockStep && !acLagShouldLockStep && !ifdFrontShouldLockStep) {
+                if (!acLagShouldLockStep) {
                     var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: freezeIfdLagThreshold, p2pSessionManager.GetDisconnectedPeerJoinIndicesCount());
                     int acIfdLag = (localRequiredIfdId - newLcacIfdId);
                     if (0 > acIfdLag) {
@@ -1085,11 +1120,20 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     ifdFrontShouldFreeze = (!inFrozenGracePeriod && tooFastOrNot);
 
                     // [RESYNC] See the comment block above "RESYNC_ENGAGE_RDF". "ifdLag" is measured in ifd ids
-                    // (1 ifd == 4 rdf == 66.7ms), so it is the host's battle-clock distance in disguise; an engage
+                    // (2 rdf == 33.3ms at the runtime input scale), so it is the host's battle-clock distance in disguise; an engage
                     // threshold of 2s keeps ordinary prediction latency from being mistaken for a clock skew.
                     bool resyncPeerConnected = (p2pSessionManager.GetDisconnectedPeerJoinIndicesCount() + 1 < roomCapacity);
                     bool resyncSelfIsOwner = p2pSessionManager.GetIsCurrentLobbyOwner();
-                    int ifdLagInRdf = (ifdLag << PbPrimitivesOverride.INPUT_SCALE_FRAMES);
+                    byte selfIsOwnerAsByte = (byte)(resyncSelfIsOwner ? 1 : 0);
+                    if (resyncLastObservedSelfIsOwner != selfIsOwnerAsByte) {
+                        if (255 != resyncLastObservedSelfIsOwner) {
+                            Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC] lobby ownership changed (selfIsOwner={resyncSelfIsOwner}): re-arming the clock-gap brake, it had given up after resyncBrakeRdfCnt={resyncBrakeRdfCnt} rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
+                            resyncBrakeGaveUp = false;
+                            resyncBrakeRdfCnt = 0;
+                        }
+                        resyncLastObservedSelfIsOwner = selfIsOwnerAsByte;
+                    }
+                    int ifdLagInRdf = (ifdLag << InputScaleFramesRuntime);
                     if (resyncSelfIsOwner || !resyncPeerConnected) {
                         if (resyncTimerGapBrake) {
                             if (resyncLogEnabled) {
@@ -1127,6 +1171,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                             Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] RESUMED, host caught up after waitedRdf={resyncBrakeRdfCnt}: ifdLag={ifdLag}ifd == {ifdLagInRdf}rdf <= freezeRdfLagThreshold={freezeRdfLagThreshold}rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}, retransmit(sent={resyncRetransmitSentCnt}, empty={resyncRetransmitEmptyCnt}, lastBytes={resyncRetransmitLastBytes}, lastIfd=[{resyncRetransmitLastStIfdId}, {resyncRetransmitLastEdIfdId}])");
                         }
                         resyncTimerGapBrake = false;
+                        resyncBrakeGaveUp = false;
                     }
                     ifdFrontShouldFreeze = (ifdFrontShouldFreeze || resyncTimerGapBrake);
                     if (resyncTimerGapBrake && RESYNC_BRAKE_MAX_RDF <= resyncBrakeRdfCnt) {
@@ -1152,11 +1197,11 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 SteamNetworkDoctor.Instance.LogRollbackFrames(timerRdfId > newChaserRdfId ? (timerRdfId - newChaserRdfId) : 0);
             }
 
-            //Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, FixedUpdate() callling with rdfHolder.Id={rdfHolder.Id}, battleState=ROOM_STATE_IN_BATTLE, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}, ifdFrontShouldLockStep={ifdFrontShouldLockStep}");
+            //Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, FixedUpdate() callling with rdfHolder.Id={rdfHolder.Id}, battleState=ROOM_STATE_IN_BATTLE, (frozenRdfCount/frozenRdfCountLimit)=({frozenRdfCount}/{frozenRdfCountLimit}), (frozenGracingRdfCnt/frozenGracePeriodRdfCount)=({frozenGracingRdfCnt}/{frozenGracePeriodRdfCount}), acLagShouldLockStep={acLagShouldLockStep}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}");
 
             if (localTimerEnded) {
                 Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId} localTimerEnded with newLcacIfdId={newLcacIfdId}, localRequiredIfdId={localRequiredIfdId}, timeoutMillisAwaitingLastAllConfirmedInputFrameDownsync={timeoutMillisAwaitingLastAllConfirmedInputFrameDownsync}");
-                bool rdfAllConfirmed = (newLcacIfdId >= localRequiredIfdId);
+                bool rdfAllConfirmed = (newLcacIfdId >= localRequiredIfdId) || (newUdpLcacIfdId >= localRequiredIfdId) || (minPlayerInputFrontId >= localRequiredIfdId);
                 if (rdfAllConfirmed) {
                     timerEndedRdfDerivedFromAllConfirmedInputFrameDownsync = true;
                 }
@@ -1219,7 +1264,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     if (frozenRdfCount >= RESYNC_RETRANSMIT_MIN_FROZEN_RDF) {
                         trySendResyncRetransmit(csharpTimerRdfId, toGenIfdId);
                     }
-                    //Debug.LogWarning($"Frozen by ifdFrontShouldLockStep @csharpTimerRdfId={csharpTimerRdfId}, frozenRdfCount={frozenRdfCount}/{frozenRdfCountLimit}");
                     if (!inFrozenGracePeriod && frozenRdfCount + 1 >= frozenRdfCountLimit) {
                         //startFrozenGracePeriod($"ifdLag={networkInfoPanel.ifdLagValue.text}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}, frozenRdfCount={frozenRdfCount}");
                         startFrozenGracePeriod("");
@@ -1242,6 +1286,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             }
 
             enableBattleInput(true);
+            if (!inFrozenGracePeriod) frozenRdfCount = 0;
 
             if (inFrozenGracePeriod) {
                 if (frozenGracingRdfCnt >= frozenGracePeriodRdfCount) {
@@ -1461,6 +1506,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         resyncBrakeRdfCnt = 0;
         resyncLastRetransmitRdfId = -1;
         resyncBrakeGaveUp = false;
+        resyncLastObservedSelfIsOwner = 255;
         resyncLastObservedUdpLcacIfdId = -2;
         resyncLastUdpLcacAdvanceAtRealtime = Time.realtimeSinceStartup;
         frozenRdfCount = 0;

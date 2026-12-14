@@ -26,9 +26,11 @@ namespace JoltCSharp {
         private static PbCharactersOverride _instance = null;
         private static readonly object _padLock = new object();
         private bool _initialized = false;
-        private Dictionary<string, CharacterConfig> nameToCc = new Dictionary<string, CharacterConfig>();
-        public CharacterConfig GetCharacterConfig(in string name) {
-            return nameToCc[name];
+        // SpeciesName (the identity key: prefab "JoltChPrefabs/{SpeciesName}", avatars "JoltChAvatars/{SpeciesName}_1/_2")
+        // -> its configuration. Not a display name; see "StorySpeakerNames.speciesNameToNarratorName" for that.
+        private Dictionary<string, CharacterConfig> speciesNameToCharacterConfig = new Dictionary<string, CharacterConfig>();
+        public CharacterConfig GetCharacterConfig(in string speciesName) {
+            return speciesNameToCharacterConfig[speciesName];
         }
 
         protected override bool lazyInit() {
@@ -367,7 +369,7 @@ namespace JoltCSharp {
                 if (ch.IsTestCh) {
                     continue;
                 }
-                nameToCc.Add(ch.SpeciesName, ch);
+                speciesNameToCharacterConfig.Add(ch.SpeciesName, ch);
             }
 
             _initialized = true;

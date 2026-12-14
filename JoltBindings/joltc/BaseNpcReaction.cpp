@@ -243,6 +243,7 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
                 outNextNpcGoal = currNpcGoal;
                 nextChd->set_locking_on_ud(0);
                 onTargetLockReleased(nextChd);
+                baseBattleFilter->markAimingRayWanted(selfUd, false);
             }
         }
     } else {
@@ -270,6 +271,7 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
             }
             nextChd->set_locking_on_ud(0);
             onTargetLockReleased(nextChd);
+            baseBattleFilter->markAimingRayWanted(selfUd, false);
         }
         toHandleOppoChUd = 0;
         selfPositionDiffForOppoChUd = Vec3::sZero();

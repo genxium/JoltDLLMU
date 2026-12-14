@@ -596,7 +596,6 @@ public:
         JPH_ASSERT(lhs.frames_to_recover() == rhs.frames_to_recover());
         JPH_ASSERT(lhs.hit_self_stun_frames() == rhs.hit_self_stun_frames());
         JPH_ASSERT(lhs.locking_on_ud() == rhs.locking_on_ud());
-        JPH_ASSERT(lhs.aiming_ray_wanted() == rhs.aiming_ray_wanted());
         JPH_ASSERT(lhs.mp_regen_rdf_countdown() == rhs.mp_regen_rdf_countdown());
         JPH_ASSERT(lhs.flying_rdf_countdown() == rhs.flying_rdf_countdown());
 

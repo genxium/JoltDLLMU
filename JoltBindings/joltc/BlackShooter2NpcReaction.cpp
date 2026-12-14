@@ -51,7 +51,7 @@ int BlackShooter2NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, 
     telegraphing immediately -- the lock alone cannot express that, it stays set for as long as the target is handled.
     */
     const bool willingToShoot = (0 < currChd.frames_to_recover()) || (targetSkillConfig.mp_delta() <= currChd.mp());
-    nextChd->set_aiming_ray_wanted(willingToShoot);
+    baseBattleFilter->markAimingRayWanted(selfNpcUd, willingToShoot);
 
     /*
     [AIMING] The aim is latched while the character is committed to an action. "frames_to_recover" is armed on the
@@ -109,7 +109,6 @@ bool BlackShooter2NpcReaction::holdsCommittedShot(const BaseBattleCollisionFilte
 
 /* No lock, no aim: a stale "aiming_q" must not survive the commitment it belonged to. */
 void BlackShooter2NpcReaction::onTargetLockReleased(CharacterDownsync* nextChd) const {
-    nextChd->set_aiming_ray_wanted(false);
     nextChd->set_aiming_q_x(0);
     nextChd->set_aiming_q_y(0);
     nextChd->set_aiming_q_z(0);
