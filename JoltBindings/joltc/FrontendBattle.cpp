@@ -752,7 +752,7 @@ void FrontendBattle::postStepSingleChdStateCorrection(const int steppingRdfId, c
     if (nullptr != stepResult && cc->aiming_ray_at_target() && 0 != nextChd->locking_on_ud()) {
         auto nextNpcIt = transientUdToNextNpc.find(ud);
         aimingRayWanted = (nextNpcIt != transientUdToNextNpc.end()) && isHuntingNpcGoal(nextNpcIt->second->goal_as_npc())
-            && nextChd->aiming_ray_wanted();
+            && isAimingRayWanted(ud);
     }
     /*
     A dead or dying character cannot fire, so it needs no telegraph -- and skipping it here avoids the raycast entirely.

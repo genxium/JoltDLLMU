@@ -423,16 +423,17 @@ public class SteamP2PSessionManager {
             disconnectedPeerJoinIndices.Clear();
             suspectedDisconnectingSinceTick.Clear();
             map.OnLobbyEntered();
-        } else if (EChatRoomEnterResponse.k_EChatRoomEnterResponseFull == resp) {
-            if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING == battleState) {
-                map.OnRejoinFailed(PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING);
-            } else if (PbPrimitivesOverride.ROOM_STATE_IDLE < battleState) {
-                Debug.LogWarning($"###Failed to enter targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}###");
-            } else {
-                CreateLobby(ELobbyType.k_ELobbyTypePublic, lobbyCapacity, $"###Failed to enter targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}###");
-            }
-        } else {
+        } else if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING == battleState) {
+            // A rejoin targets one specific, already-existing battle lobby: a fallback lobby here would look like a
+            // successful rejoin while containing none of that battle.
+            Debug.LogWarning($"###Failed to re-enter targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}, NOT creating a fallback lobby###");
+            map.OnRejoinFailed(PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING);
+        } else if (PbPrimitivesOverride.ROOM_STATE_IDLE >= battleState) {
+            // The only case that fabricates a lobby: a stale room id picked while this client is in no room and no
+            // battle, where there is nothing else to fall back to.
             CreateLobby(ELobbyType.k_ELobbyTypePublic, lobbyCapacity, $"###Failed to enter targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}###");
+        } else {
+            map.OnLobbyEnterUnavailable(targetLobbyId, battleState, resp);
         }
     }
 

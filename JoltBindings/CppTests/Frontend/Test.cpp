@@ -13925,8 +13925,8 @@ bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             if (npcUd != stepResult->aiming_rays(k).offender_ud()) continue;
             if (!prevRayIntent) ++rayWithoutIntentRdfCnt;
         }
-        prevRayIntent = npcChd.aiming_ray_wanted();
-        if (fired && 0 < npcChd.frames_to_recover() && !npcChd.aiming_ray_wanted()) ++intentLostDuringCommitRdfCnt;
+        prevRayIntent = aimingRayBattle->isAimingRayWanted(npcUd);
+        if (fired && 0 < npcChd.frames_to_recover() && !aimingRayBattle->isAimingRayWanted(npcUd)) ++intentLostDuringCommitRdfCnt;
 
         /* Once the commitment is over and the shooter has no lock, its aim must be back to identity -- a stale
         "aiming_q" would otherwise be inherited by whatever it fires next. */

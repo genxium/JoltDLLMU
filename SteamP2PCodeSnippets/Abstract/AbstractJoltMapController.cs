@@ -32,13 +32,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         return sfxSourcePrefab;
     }
 
-    public GameObject keyChLightSource2DPrefab;
-    public GameObject loadKeyChLightSource2DPrefab() {
-        return keyChLightSource2DPrefab;
-    }
-
-    public GameObject flameTorchLightSource2DPrefab;
-
     protected GameObject errStackLogPanelObj;
     protected GameObject underlyingMap;
     public Canvas canvas;
@@ -93,7 +86,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected JoltAimingRayAnimPool aimingRayAnimPool = null;
     protected JoltPickableAnimPool pickableAnimPool = null;
     protected GameplayBtnsHintAnimPool gameplayBtnsHintAnimPool = null;
-    protected KeyChLightSourceAnimPool keyChLightSourceAnimPool = null;
     protected SFXSourceAnimPool sfxSourceAnimPool = null;
 
     // Pickup feedback state: one shared one-shot source, clip loaded once from "SFX/Pickup1", plus
@@ -104,7 +96,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected bool pickupSfxClipLoading = false;
     protected bool pickupSfxPendingPlay = false;
 
-    protected bool allowSelfEmittingLight = true;
     protected bool shouldDetectRealtimeRenderHistoryCorrection = false; // Not recommended to enable in production, it might have some memory performance impact.
     protected bool frameLogEnabled = false;
 
@@ -309,7 +300,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         aimingRayAnimPool = new JoltAimingRayAnimPool(this);
         pickableAnimPool = new JoltPickableAnimPool(this, sprDefaultMaterial);
         gameplayBtnsHintAnimPool = new GameplayBtnsHintAnimPool(this);
-        keyChLightSourceAnimPool = new KeyChLightSourceAnimPool(this);
         sfxSourceAnimPool = new SFXSourceAnimPool(this);
 
         playerAnimPool.ResetUponBattlePreparation(-1);
@@ -321,7 +311,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         aimingRayAnimPool.ResetUponBattlePreparation(-1);
         pickableAnimPool.ResetUponBattlePreparation(-1);
         gameplayBtnsHintAnimPool.ResetUponBattlePreparation(-1);
-        keyChLightSourceAnimPool.ResetUponBattlePreparation(-1);
         sfxSourceAnimPool.ResetUponBattlePreparation(-1);
         locallyConsumedPickableIds.Clear();
         JoltCharacterAnimController.clearRetiredDeadNpcs();
@@ -855,7 +844,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         inplaceHpBarAnimPool.SetGeometricConsts(effInftyFar, inplaceHpBarZ);
         pickableAnimPool.SetGeometricConsts(effInftyFar, pickableZ);
         gameplayBtnsHintAnimPool.SetGeometricConsts(effInftyFar, bulletZ);
-        keyChLightSourceAnimPool.SetGeometricConsts(effInftyFar, characterZ);
         sfxSourceAnimPool.SetGeometricConsts(effInftyFar, characterZ);
         aimingRayAnimPool.SetGeometricConsts(effInftyFar, bulletZ);
         if (debugDrawingEnabled && null != debugColliderPrefab) {
@@ -1261,8 +1249,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
             var (wx, wy) = (currCharacterDownsync.X, currCharacterDownsync.Y);
 
-            bool shouldAttachLightSource = false;
-
             if (player.JoinIndex == selfJoinIndex) {
                 selfPlayerWx = wx;
                 selfPlayerWy = wy;
@@ -1336,10 +1322,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                     if (null != iptmgr.btnD) iptmgr.btnD.gameObject.SetActive(false);
                     if (null != iptmgr.btnF) iptmgr.btnF.gameObject.SetActive(false);
                 }
-
-                if (allowSelfEmittingLight && null != keyChLightSource2DPrefab) {
-                    shouldAttachLightSource = true;
-                }
             }
 
             assignShouldShakeCameraIfApplicable(in player);
@@ -1398,20 +1380,13 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 newPosHolder = cachedNewPosHolder;
             }
 
-            if (shouldAttachLightSource) {
-                var (keyChLightSourceCtrl, oldLightSourceUd) = keyChLightSourceAnimPool.GetOrCreateAnimNode(playerUd, currCharacterDownsync.SpeciesId, chConfig, underlyingMap.transform);
-                newPosHolder.y = (newPosHolder.y + chConfig.CapsuleHalfHeight);
-                keyChLightSourceCtrl.gameObject.transform.position = newPosHolder;
-                keyChLightSourceCtrl.updateAnim(rdfId, playerUd, currCharacterDownsync, currCharacterDownsync.ChState, chConfig, currCharacterDownsync.FramesInChState);
-            }
-
             // Add character vfx
             string sfxName = sfxSourceAnimPool.CalcSfxName(currCharacterDownsync, chConfig);
             if (!String.IsNullOrEmpty(sfxName)) {
                 var (sfxHolder, oldSfxUd) = sfxSourceAnimPool.GetOrCreateAnimNode(playerUd, sfxName, chConfig, underlyingMap.transform);
                 // [REMINDER] Same two rules as the bullet path: place it before updateAnim, and on the listener's
                 // plane ("defaultGameplayCamZ") so only x/y drive the 3D distance. "newPosHolder" is deliberately not
-                // used -- it is shared with the character/light-source placement earlier in this method.
+                // used -- it is shared with the character placement earlier in this method.
                 sfxHolder.gameObject.transform.position = new Vector3(wx, wy, defaultGameplayCamZ);
                 sfxHolder.updateAnim(rdfId, playerUd, currCharacterDownsync, currCharacterDownsync.ChState, chConfig, currCharacterDownsync.FramesInChState);
             }
@@ -1712,7 +1687,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         aimingRayAnimPool.HideInactiveAnimNodes(rdfId);
         pickableAnimPool.HideInactiveAnimNodes(rdfId);
         gameplayBtnsHintAnimPool.HideInactiveAnimNodes(rdfId);
-        keyChLightSourceAnimPool.HideInactiveAnimNodes(rdfId);
         sfxSourceAnimPool.HideInactiveAnimNodes(rdfId);
 
         if (debugDrawingEnabled) {

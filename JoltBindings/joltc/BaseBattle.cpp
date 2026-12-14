@@ -867,6 +867,10 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
     // death loop below, so building them at step start keeps that loop free of lazy-build branching and allocation.
     ensureResolvedDropOptions();
 
+    // The AI reactions write the aiming-telegraph intent later in this step, and the ray emission has to observe the
+    // previous rdf's value (see the two-generation comment on "aimingRayWantedByUd").
+    snapshotAimingRayWanted();
+
     batchPutIntoPhySysFromCache(currRdfId, currRdf, nextRdf, dt);
 
     StepResult* stepResult = stepResultBuffer.GetByFrameId(currRdfId + 1);
@@ -2054,6 +2058,7 @@ void BaseBattle::Clear() {
     resolvedDropOptionsReady = false;
     resolvedDropBySpecies.clear();
     resolvedDropByUd.clear();
+    clearAimingRayWanted();
 
     if (nullptr == phySys || nullptr == bi) {
         return;
@@ -2677,6 +2682,7 @@ bool BaseBattle::ResetStartRdf(WsReq* initializerMapData) {
 
     mNextRdfDynamicTrapCount = effStartRdf->dynamic_trap_count();
 
+    inactiveJoinMask = 0u;
     prefabbedInputList.assign(playersCnt, 0);
     playerInputFrontIds.assign(playersCnt, 0);
     playerInputFronts.assign(playersCnt, 0);
@@ -7516,7 +7522,6 @@ void BaseBattle::CopyChd(const CharacterDownsync* from, CharacterDownsync* to) {
     to->set_flying_rdf_countdown(from->flying_rdf_countdown());
 
     to->set_locking_on_ud(from->locking_on_ud());
-    to->set_aiming_ray_wanted(from->aiming_ray_wanted());
 
     to->set_ch_collision_team_id(from->ch_collision_team_id());
     to->set_speed(from->speed());

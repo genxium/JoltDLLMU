@@ -686,10 +686,6 @@ message CharacterDownsync {
     uint32 kk_count = 76;
 
     int32 frames_to_omit_soft_pushback = 77;
-    // Set by the AI reaction that owns the aiming ray: true while the character intends to take a shot at its locked
-    // target, false while it is running away instead (e.g. out of MP). The frontend draws the ray from this flag rather
-    // than inferring intent from the lock, which stays set while fleeing.
-    bool aiming_ray_wanted = 78;
 }
 
 message PlayerCharacterDownsync {
