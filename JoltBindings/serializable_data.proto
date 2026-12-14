@@ -1,4 +1,4 @@
-syntax = "proto3";
+﻿syntax = "proto3";
 
 package jtshared;
 
@@ -482,7 +482,7 @@ message CharacterConfig {
     // Only used when "0 < parts_size()"; the core capsule is lifted by this amount so that "chd.y" stays the FEET anchor.
     float core_capsule_offset_y = 264;
     repeated CharacterPartConfig parts = 269;
-    bool aiming_ray_at_target = 270; // emit an aiming ray onto 'locking_on_ud' while set, independent of 'btn_b_charging'
+    bool aiming_ray_at_target = 270;
 
     DropOptionList drop_options = 271;
 
@@ -1216,11 +1216,12 @@ message SteamBinding {
 }
 
 message StepResult {
+    reserved 4, 5;
+
     repeated AimingRay aiming_rays = 1;
     uint32 aiming_ray_count = 2;
     repeated Trigger fulfilled_triggers = 3;
-    map<uint32, bool> fulfilled_trigger_ids = 4;
-    map<uint32, bool> fulfilled_trigger_group_ids = 5;
+    uint32 fulfilled_triggers_cnt = 7;
 
     repeated uint64 prepared_trigger_uds = 6;
 }
@@ -1311,6 +1312,7 @@ enum DownsyncAct {
 message DownsyncSnapshot {
     int32 ref_rdf_id = 1;
     RenderFrame ref_rdf = 2;
+    StepResult ref_step_result = 17;
     uint64 unconfirmed_mask = 3;
     int32 st_ifd_id = 4;
     repeated InputFrameDownsync ifd_batch = 5;

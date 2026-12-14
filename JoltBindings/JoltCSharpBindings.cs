@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Runtime.InteropServices;
 using jtshared;
 
@@ -339,6 +339,26 @@ namespace JoltCSharp {
                 ret.Pickables.Add(single);
             }
 
+            /*
+            [WARNING] Mirror "BaseBattle::ArenaAllocRdf": the ring frames preallocate "dynamic_traps" and "triggers" too
+            (level data, each map-placed entry overwrites its slot instead of appending), so the start rdf carries the
+            same slot layout and "CopyRdf"'s count-based copy never has to grow or clamp them.
+            */
+            for (int i = 0; i < primitives.DefaultPreallocTrapCapacity; i++) {
+                var single = new Trap { Id = primitives.TerminatingTrapId };
+                for (int k = 0; k < primitives.DefaultPerCharacterImmuneBulletRecordCapacity; k++) {
+                    single.BulletImmuneRecords.Add(new BulletImmuneRecord {
+                        BulletId = primitives.TerminatingBulletId,
+                        RemainingLifetimeRdfCount = 0,
+                    });
+                }
+                ret.DynamicTraps.Add(single);
+            }
+
+            for (int i = 0; i < primitives.DefaultPreallocTriggerCapacity; i++) {
+                ret.Triggers.Add(new Trigger { Id = primitives.TerminatingTriggerId });
+            }
+
             return ret;
         }
 
@@ -524,6 +544,12 @@ namespace JoltCSharp {
             if (null != downsyncSnapshot.RefRdf) {
                 PreemptRenderFrameBeforeMerge(downsyncSnapshot.RefRdf, primitives);
             }
+            /*
+            [REMINDER] Drop the field instead of merely preempting its contents: the holder is reused, so keeping the
+            message would leave "RefStepResult != null" true after a later snapshot that carries no ref_step_result.
+            The following "MergeFrom" recreates and fills it from the incoming snapshot.
+            */
+            downsyncSnapshot.RefStepResult = null;
             if (null != downsyncSnapshot.IfdBatch) {
                 downsyncSnapshot.IfdBatch.Clear();
             }
@@ -577,14 +603,9 @@ namespace JoltCSharp {
             if (null != stepResult.AimingRays) {
                 stepResult.AimingRays.Clear();
             }
+            stepResult.FulfilledTriggersCnt = 0;
             if (null != stepResult.FulfilledTriggers) {
                 stepResult.FulfilledTriggers.Clear();
-            }
-            if (null != stepResult.FulfilledTriggerIds) {
-                stepResult.FulfilledTriggerIds.Clear();
-            }
-            if (null != stepResult.FulfilledTriggerGroupIds) {
-                stepResult.FulfilledTriggerGroupIds.Clear();
             }
             if (null != stepResult.PreparedTriggerUds) {
                 stepResult.PreparedTriggerUds.Clear();

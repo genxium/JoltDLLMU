@@ -51,6 +51,7 @@ const uint32_t cNumBodyMutexes = 0;
 const uint32_t cMaxBodyPairs = 1024;
 const uint32_t cMaxContactConstraints = 1024;
 const uint32_t cMaxBulletId = 65535;
+const uint32_t cPreallocFulfilledTriggerCnt = 16; // [WARNING] serialized with every StepResult, keep small
 const float  cDefaultWallDotThreshold = 0.10f;
 const float  cDefaultChDensity = 0.5f;
 const float  cDefaultBlDensity = 0.1f;

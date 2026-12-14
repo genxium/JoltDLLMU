@@ -18,15 +18,6 @@ std::atomic<int32_t> gNpcReactionLiveCnt{0};
 
 void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3& mvIntentionNorm, const Vec3& antiGravityNorm, const float gravityMagnitude, std::unordered_map<uint64_t, const Bullet*>& currBulletsMap, const BodyInterface* biNoLock, const NarrowPhaseQuery* narrowPhaseQuery, const BaseBattleCollisionFilter* baseBattleFilter, const DefaultBroadPhaseLayerFilter& bplf, const DefaultObjectLayerFilter& olf, const NpcCharacterDownsync* nextself, const CH_COLLIDER_T* selfCollider, const BodyID& selfBodyID, const uint64_t selfUd, const NpcGoal currNpcGoal, const uint64_t currNpcCachedCueCmd, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, const CharacterConfig* cc, CharacterDownsync* nextChd, const bool cvSupported, const bool cvInAir, const bool cvOnWall, const bool currNotDashing, const bool currEffInAir, const bool currIsFlying, const bool oldNextNotDashing, const bool oldNextEffInAir, const bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, NpcGoal& outNextNpcGoal, uint64_t& outCmd, int& outLastFledRdfId) {
 
-    /*
-    [COMMITTED LOCK] A character in recovery cannot act, and what it already emitted keeps the state captured at that
-    moment, so the lock on its target has to survive the opponent leaving the vision cone -- otherwise the aiming ray
-    (and the client's aim arm) would drop the committed direction in the middle of the wind-up. Species that fire aimed
-    rounds extend this through "holdsCommittedShot", which covers the window where the round exists but has not been
-    launched yet.
-    */
-    const bool committedToSkill = 0 < currChd.frames_to_recover() || 0 < nextChd->frames_to_recover() || holdsCommittedShot(baseBattleFilter, cc, currChd);
-
     Vec3 initVisionOffset(cc->vision_offset_x(), cc->vision_offset_y(), 0);
     auto visionInitTransform = cTurn90DegsAroundZAxisMat.PostTranslated(initVisionOffset); // Rotate, and then translate
 
@@ -239,40 +230,34 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
             toHandleOppoChUd = 0;
             selfPositionDiffForOppoChUd = Vec3::sZero();
             newVisionReaction = TARGET_CH_REACTION_UNCHANGED;
-            if (!committedToSkill) {
-                outNextNpcGoal = currNpcGoal;
-                nextChd->set_locking_on_ud(0);
-                onTargetLockReleased(nextChd);
-                baseBattleFilter->markAimingRayWanted(selfUd, false);
-            }
-        }
-    } else {
-        if (!committedToSkill) {
-            switch (currNpcGoal) {
-            case NpcGoal::NHuntThenIdle:
-                outNextNpcGoal = NpcGoal::NIdle;
-                newVisionReaction = TARGET_CH_REACTION_HUNTING_LOSS;
-                temptingToMove = false;
-                break;
-            case NpcGoal::NHuntThenPatrol:
-                outNextNpcGoal = NpcGoal::NPatrol;
-                newVisionReaction = TARGET_CH_REACTION_HUNTING_LOSS;
-                break;
-            case NpcGoal::NHuntThenPathPatrol:
-                outNextNpcGoal = NpcGoal::NPathPatrol;
-                newVisionReaction = TARGET_CH_REACTION_HUNTING_LOSS;
-                break;
-            case NpcGoal::NHuntThenFollowAlly:
-                outNextNpcGoal = NpcGoal::NFollowAlly;
-                newVisionReaction = TARGET_CH_REACTION_HUNTING_LOSS;
-                break;
-            default:
-                break;
-            }
+            outNextNpcGoal = currNpcGoal;
             nextChd->set_locking_on_ud(0);
             onTargetLockReleased(nextChd);
-            baseBattleFilter->markAimingRayWanted(selfUd, false);
         }
+    } else {
+        switch (currNpcGoal) {
+        case NpcGoal::NHuntThenIdle:
+            outNextNpcGoal = NpcGoal::NIdle;
+            newVisionReaction = TARGET_CH_REACTION_HUNTING_LOSS;
+            temptingToMove = false;
+            break;
+        case NpcGoal::NHuntThenPatrol:
+            outNextNpcGoal = NpcGoal::NPatrol;
+            newVisionReaction = TARGET_CH_REACTION_HUNTING_LOSS;
+            break;
+        case NpcGoal::NHuntThenPathPatrol:
+            outNextNpcGoal = NpcGoal::NPathPatrol;
+            newVisionReaction = TARGET_CH_REACTION_HUNTING_LOSS;
+            break;
+        case NpcGoal::NHuntThenFollowAlly:
+            outNextNpcGoal = NpcGoal::NFollowAlly;
+            newVisionReaction = TARGET_CH_REACTION_HUNTING_LOSS;
+            break;
+        default:
+            break;
+        }
+        nextChd->set_locking_on_ud(0);
+        onTargetLockReleased(nextChd);
         toHandleOppoChUd = 0;
         selfPositionDiffForOppoChUd = Vec3::sZero();
     }

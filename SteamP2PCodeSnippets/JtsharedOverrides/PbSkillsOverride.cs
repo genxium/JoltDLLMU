@@ -412,7 +412,7 @@ namespace JoltCSharp {
             // active, so the startup still reads as a wind-up and the hop lands with the jaws. The X is well under
             // "WOLF1.Speed * 1.2" (2.88 canvases/RDF), i.e. a lunge rather than a dash. The Y is 180 px/s == 5.6
             // world units/s, a ~15 px rise against gravity (0.8*FPS was ~1 px and read as flat).
-            // [Wolf1] A 1-second telegraphed wind-up (StartupFrames == BATTLE_DYNAMICS_FPS) gives the
+            // [Wolf1] A 1-second wind-up (StartupFrames == BATTLE_DYNAMICS_FPS) gives the
             // player time to react; the aggression lives in the snap and the coil the wolf then holds
             // (see the Atk1 clip's post-active poses). Active/cooldown are the BlackSaber1 template's.
             // Voice it as a beast, not a blade.

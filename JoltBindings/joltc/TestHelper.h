@@ -1,4 +1,4 @@
-#ifndef TEST_HELPER_H_
+﻿#ifndef TEST_HELPER_H_
 #define TEST_HELPER_H_ 1
 
 #include "joltc_export.h" // imports the "JOLTC_EXPORT" macro for "serializable_data.pb.h"
@@ -13,10 +13,6 @@ using namespace jtshared;
 
 class TestHelper {
 private:
-    static void ProvisionPreallocatedBullet(Bullet* single, int bulletLocalId, int originatedRenderFrameId, int teamId, BulletState blState, int framesInBlState);
-    static void ProvisionPreallocatedCharacterDownsync(CharacterDownsync* single, int buffCapacity, int debuffCapacity, int inventoryCapacity, int bulletImmuneRecordCapacity);
-    static void ProvisionPreallocatedPlayerCharacterDownsync(PlayerCharacterDownsync* single, int buffCapacity, int debuffCapacity, int inventoryCapacity, int bulletImmuneRecordCapacity);
-    static void ProvisionPreallocatedNpcCharacterDownsync(NpcCharacterDownsync* single, int buffCapacity, int debuffCapacity, int inventoryCapacity, int bulletImmuneRecordCapacity);
 public:
     static RenderFrame* NewPreallocatedRdf(int roomCapacity, int preallocNpcCount, int preallocBulletCount, google::protobuf::Arena* theAllocator);
 

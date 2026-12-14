@@ -1,4 +1,4 @@
-#include "TestHelper.h"
+﻿#include "TestHelper.h"
 #include "DebugLog.h"
 
 #include "FrontendBattle.h"
@@ -356,7 +356,7 @@ RenderFrame* mockSliderTrapTestStartRdf1(google::protobuf::Arena* theAllocator) 
     player2->set_revival_q_z(cTurnbackAroundYAxis.GetZ());
     player2->set_revival_q_w(cTurnbackAroundYAxis.GetW());
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
     ++dynamicTrapCount;
@@ -444,7 +444,7 @@ RenderFrame* mockSliderTrapTestStartRdf2(google::protobuf::Arena* theAllocator) 
     player2->set_revival_q_z(cTurnbackAroundYAxis.GetZ());
     player2->set_revival_q_w(cTurnbackAroundYAxis.GetW());
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
     ++dynamicTrapCount;
@@ -532,12 +532,12 @@ RenderFrame* mockSliderTrapTestStartRdf3(google::protobuf::Arena* theAllocator) 
     player2->set_revival_q_z(cTurnbackAroundYAxis.GetZ());
     player2->set_revival_q_w(cTurnbackAroundYAxis.GetW());
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
     ++dynamicTrapCount;
 
-    auto dynamicTrap2 = startRdf->add_dynamic_traps();
+    auto dynamicTrap2 = startRdf->mutable_dynamic_traps(1);
     dynamicTrap2->set_id(43);
     dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
     ++dynamicTrapCount;
@@ -761,12 +761,12 @@ RenderFrame* mockRollbackChasingAlignTestStartRdf2(google::protobuf::Arena* theA
     startRdf->set_pickable_id_counter(pickableIdCounter);
 
     int dynamicTrapCount = 0;
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
     ++dynamicTrapCount;
 
-    auto dynamicTrap2 = startRdf->add_dynamic_traps();
+    auto dynamicTrap2 = startRdf->mutable_dynamic_traps(1);
     dynamicTrap2->set_id(43);
     dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
     ++dynamicTrapCount;
@@ -1157,7 +1157,7 @@ RenderFrame* mockVictoryRdf(google::protobuf::Arena* theAllocator) {
     npcCh2->set_species_id(npcCh2Species);
     npcCh2->set_bullet_team_id(3);
 
-    auto tr1 = startRdf->add_triggers();
+    auto tr1 = startRdf->mutable_triggers(0);
     tr1->set_id(victoryTriggerId);
     tr1->set_trt(globalPrimitiveConsts->trts().victory());
     ++triggerCount;
@@ -1268,7 +1268,7 @@ RenderFrame* mockNpcSpawnerRdf(google::protobuf::Arena* theAllocator) {
 
     uint32_t movementTriggerId = 42;
 
-    auto tr1 = startRdf->add_triggers();
+    auto tr1 = startRdf->mutable_triggers(0);
     tr1->set_id(movementTriggerId);
     tr1->set_trt(globalPrimitiveConsts->trts().by_movement());
     tr1->set_x(+0);
@@ -1277,7 +1277,7 @@ RenderFrame* mockNpcSpawnerRdf(google::protobuf::Arena* theAllocator) {
 
     uint32_t npcSpawnerTriggerId = 43;
 
-    auto tr2 = startRdf->add_triggers();
+    auto tr2 = startRdf->mutable_triggers(1);
     tr2->set_id(npcSpawnerTriggerId);
     tr2->set_trt(globalPrimitiveConsts->trts().indi_wave_npc_spawner());
     tr2->set_x(+90);
@@ -1287,7 +1287,7 @@ RenderFrame* mockNpcSpawnerRdf(google::protobuf::Arena* theAllocator) {
     ++triggerCount;
 
     uint32_t victoryTriggerId = 44;
-    auto tr3 = startRdf->add_triggers();
+    auto tr3 = startRdf->mutable_triggers(2);
     tr3->set_id(victoryTriggerId);
     tr3->set_trt(globalPrimitiveConsts->trts().victory());
     ++triggerCount;
@@ -1428,7 +1428,7 @@ RenderFrame* mockAimingRayTestRdf(google::protobuf::Arena* theAllocator) {
 
     uint32_t movementTriggerId = 42;
 
-    auto tr1 = startRdf->add_triggers();
+    auto tr1 = startRdf->mutable_triggers(0);
     tr1->set_id(movementTriggerId);
     tr1->set_trt(globalPrimitiveConsts->trts().by_movement());
     tr1->set_x(+0);
@@ -1648,12 +1648,12 @@ RenderFrame* mockConveyorBeltTestStartRdf(google::protobuf::Arena* theAllocator)
     player1->set_revival_q_z(0);
     player1->set_revival_q_w(1);
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().conveyor_belt());
     ++dynamicTrapCount;
 
-    auto dynamicTrap2 = startRdf->add_dynamic_traps();
+    auto dynamicTrap2 = startRdf->mutable_dynamic_traps(1);
     dynamicTrap2->set_id(43);
     dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().rotating_platform());
     ++dynamicTrapCount;
@@ -1736,7 +1736,7 @@ RenderFrame* mockCrouchTestStartRdf(google::protobuf::Arena* theAllocator) {
     npcCh1->set_species_id(npcCh1Species);
     npcCh1->set_bullet_team_id(3);
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
     ++dynamicTrapCount;
@@ -2122,7 +2122,7 @@ RenderFrame* mockNpcSpawnerRdf2(google::protobuf::Arena* theAllocator) {
 
     uint32_t movementTriggerId = 42;
 
-    auto tr1 = startRdf->add_triggers();
+    auto tr1 = startRdf->mutable_triggers(0);
     tr1->set_id(movementTriggerId);
     tr1->set_trt(globalPrimitiveConsts->trts().by_movement());
     tr1->set_x(+0);
@@ -2131,7 +2131,7 @@ RenderFrame* mockNpcSpawnerRdf2(google::protobuf::Arena* theAllocator) {
 
     uint32_t npcSpawnerTriggerId = 43;
 
-    auto tr2 = startRdf->add_triggers();
+    auto tr2 = startRdf->mutable_triggers(1);
     tr2->set_id(npcSpawnerTriggerId);
     tr2->set_trt(globalPrimitiveConsts->trts().indi_wave_npc_spawner());
     tr2->set_x(+90);
@@ -2141,7 +2141,7 @@ RenderFrame* mockNpcSpawnerRdf2(google::protobuf::Arena* theAllocator) {
     ++triggerCount;
 
     uint32_t victoryTriggerId = 44;
-    auto tr3 = startRdf->add_triggers();
+    auto tr3 = startRdf->mutable_triggers(2);
     tr3->set_id(victoryTriggerId);
     tr3->set_trt(globalPrimitiveConsts->trts().victory());
     ++triggerCount;
@@ -2199,7 +2199,7 @@ RenderFrame* mockRotatingPlatformForceCrouchingTestStartRdf(google::protobuf::Ar
     player1->set_revival_q_z(0);
     player1->set_revival_q_w(1);
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rotating_platform());
     ++dynamicTrapCount;
@@ -2257,7 +2257,7 @@ RenderFrame* mockRotatingPlatformForceCrouchingTestStartRdf2(google::protobuf::A
     player1->set_revival_q_z(0);
     player1->set_revival_q_w(1);
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rotating_platform());
     ++dynamicTrapCount;
@@ -2344,7 +2344,7 @@ RenderFrame* mockBtnFTestStartRdf(google::protobuf::Arena* theAllocator) {
 
     uint32_t btnFTriggerId = 42;
 
-    auto tr1 = startRdf->add_triggers();
+    auto tr1 = startRdf->mutable_triggers(0);
     tr1->set_id(btnFTriggerId);
     tr1->set_trt(globalPrimitiveConsts->trts().by_pattern_f());
     tr1->set_x(+20);
@@ -2355,7 +2355,7 @@ RenderFrame* mockBtnFTestStartRdf(google::protobuf::Arena* theAllocator) {
     
     uint32_t pickupSpawnerTrigger1Id = 43;
 
-    auto tr2 = startRdf->add_triggers();
+    auto tr2 = startRdf->mutable_triggers(1);
     tr2->set_id(pickupSpawnerTrigger1Id);
     tr2->set_trt(globalPrimitiveConsts->trts().indi_wave_pickable_spawner());
     tr2->set_x(tr1->x());
@@ -2366,7 +2366,7 @@ RenderFrame* mockBtnFTestStartRdf(google::protobuf::Arena* theAllocator) {
 
     uint32_t pickupSpawnerTrigger2Id = 44;
 
-    auto tr3 = startRdf->add_triggers();
+    auto tr3 = startRdf->mutable_triggers(2);
     tr3->set_id(pickupSpawnerTrigger2Id);
     tr3->set_trt(globalPrimitiveConsts->trts().indi_wave_pickable_spawner());
     tr3->set_x(+200);
@@ -2430,7 +2430,7 @@ RenderFrame* mockTriggerTrapInteractionTestStartRdf(google::protobuf::Arena* the
     player1->set_revival_q_z(0);
     player1->set_revival_q_w(1);
 
-    auto tr1 = startRdf->add_triggers();
+    auto tr1 = startRdf->mutable_triggers(0);
     tr1->set_id(101);
     tr1->set_trt(globalPrimitiveConsts->trts().by_attack());
     tr1->set_x(+100);
@@ -2439,7 +2439,7 @@ RenderFrame* mockTriggerTrapInteractionTestStartRdf(google::protobuf::Arena* the
     tr1->set_state(TriggerState::TrReady);
     ++triggerCount;
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rotating_platform());
     ++dynamicTrapCount;
@@ -2601,32 +2601,6 @@ RenderFrame* mockBat1TestStartRdf(google::protobuf::Arena* theAllocator) {
     npcCh1->set_species_id(npcCh1Species);
     npcCh1->set_bullet_team_id(3);
 
-    /*
-    auto npc2 = startRdf->mutable_npcs(1);
-    npc2->set_id(npcIdCounter++);
-    npc2->set_goal_as_npc(NpcGoal::NPatrol);
-    auto npcCh2 = npc2->mutable_chd();
-    auto npcCh2Species = chSpecies.bat1_test_with_vision();
-    auto npcCc2 = characterConfigs[npcCh2Species];
-    npcCh2->set_x(-400);
-    npcCh2->set_y(450);
-    npcCh2->set_speed(npcCc2.speed());
-    npcCh2->set_ch_state(CharacterState::Walking);
-    npcCh2->set_frames_to_recover(0);
-    npcCh2->set_q_x(0);
-    npcCh2->set_q_y(1);
-    npcCh2->set_q_z(0);
-    npcCh2->set_q_w(0); 
-    npcCh2->set_aiming_q_x(0);
-    npcCh2->set_aiming_q_y(0);
-    npcCh2->set_aiming_q_z(0);
-    npcCh2->set_aiming_q_w(1);
-    npcCh2->set_vel_x(-npcCc2.speed());
-    npcCh2->set_vel_y(+npcCc2.speed());
-    npcCh2->set_hp(npcCc2.hp());
-    npcCh2->set_species_id(npcCh2Species);
-    npcCh2->set_bullet_team_id(3);
-    */
 
     startRdf->set_npc_id_counter(npcIdCounter);
     startRdf->set_npc_count(npcIdCounter-1);
@@ -2817,7 +2791,7 @@ RenderFrame* mockBossRoomStartRdf(google::protobuf::Arena* theAllocator) {
 
     float floorOffsetY = 100.f;
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().boss_door());
     dynamicTrap1->set_x(0);
@@ -2825,7 +2799,7 @@ RenderFrame* mockBossRoomStartRdf(google::protobuf::Arena* theAllocator) {
     dynamicTrap1->set_trap_state(TrapState::TpIdle);
     ++dynamicTrapCount;
 
-    auto dynamicTrap2 = startRdf->add_dynamic_traps();
+    auto dynamicTrap2 = startRdf->mutable_dynamic_traps(1);
     dynamicTrap2->set_id(43);
     dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().boss_door());
     dynamicTrap2->set_x(256);
@@ -2833,7 +2807,7 @@ RenderFrame* mockBossRoomStartRdf(google::protobuf::Arena* theAllocator) {
     dynamicTrap2->set_trap_state(TrapState::TpIdle);
     ++dynamicTrapCount;
 
-    auto tr1 = startRdf->add_triggers(); // Front door open-trigger
+    auto tr1 = startRdf->mutable_triggers(0); // Front door open-trigger
     tr1->set_id(frontTriggerId);
     tr1->set_trt(globalPrimitiveConsts->trts().by_movement());
     tr1->set_x(-20);
@@ -2842,7 +2816,7 @@ RenderFrame* mockBossRoomStartRdf(google::protobuf::Arena* theAllocator) {
     tr1->set_state(TriggerState::TrReady);
     ++triggerCount;
 
-    auto tr2 = startRdf->add_triggers(); // Front door close-trigger
+    auto tr2 = startRdf->mutable_triggers(1); // Front door close-trigger
     tr2->set_id(backTriggerId);
     tr2->set_trt(globalPrimitiveConsts->trts().by_movement());
     tr2->set_x(+40);
@@ -2851,7 +2825,7 @@ RenderFrame* mockBossRoomStartRdf(google::protobuf::Arena* theAllocator) {
     tr2->set_state(TriggerState::TrReady);
     ++triggerCount;
 
-    auto tr3 = startRdf->add_triggers(); // Front door flipflop trigger
+    auto tr3 = startRdf->mutable_triggers(2); // Front door flipflop trigger
     tr3->set_id(flipflopTriggerId);
     tr3->set_trt(globalPrimitiveConsts->trts().flip_flop());
     tr3->set_x(0);
@@ -2860,7 +2834,7 @@ RenderFrame* mockBossRoomStartRdf(google::protobuf::Arena* theAllocator) {
     tr3->set_state(TriggerState::TrReady);
     ++triggerCount;
 
-    auto tr4 = startRdf->add_triggers(); // Back door trigger
+    auto tr4 = startRdf->mutable_triggers(3); // Back door trigger
     tr4->set_id(bossDeadTriggerId);
     tr4->set_trt(globalPrimitiveConsts->trts().save_point());
     tr4->set_x(360);
@@ -2869,7 +2843,7 @@ RenderFrame* mockBossRoomStartRdf(google::protobuf::Arena* theAllocator) {
     tr4->set_state(TriggerState::TrReady);
     ++triggerCount;
 
-    auto tr5 = startRdf->add_triggers(); // Boss awakening trigger
+    auto tr5 = startRdf->mutable_triggers(4); // Boss awakening trigger
     tr5->set_id(bossAwakingTriggerId);
     tr5->set_trt(globalPrimitiveConsts->trts().by_movement());
     tr5->set_x(30);
@@ -3006,34 +2980,19 @@ RenderFrame* mockSpringTrapTestStartRdf(google::protobuf::Arena* theAllocator) {
     player1->set_revival_q_z(0);
     player1->set_revival_q_w(1);
 
-    auto spring = startRdf->add_dynamic_traps();
+    auto spring = startRdf->mutable_dynamic_traps(0);
     spring->set_id(42);
     spring->set_tpt(globalPrimitiveConsts->tpts().spring());
     spring->set_x(0);
     spring->set_y(+116);
     ++dynamicTrapCount;
 
-    auto brick1 = startRdf->add_dynamic_traps();
+    auto brick1 = startRdf->mutable_dynamic_traps(1);
     brick1->set_id(1);
     brick1->set_tpt(globalPrimitiveConsts->tpts().brick());
     brick1->set_x(100);
     brick1->set_y(+116);
     ++dynamicTrapCount;
-    /*
-    auto brick2 = startRdf->add_dynamic_traps();
-    brick2->set_id(2);
-    brick2->set_tpt(globalPrimitiveConsts->tpts().brick());
-    brick2->set_x(116);
-    brick2->set_y(+116);
-    ++dynamicTrapCount;
-
-    auto brick3 = startRdf->add_dynamic_traps();
-    brick3->set_id(3);
-    brick3->set_tpt(globalPrimitiveConsts->tpts().brick());
-    brick3->set_x(108);
-    brick3->set_y(+200);
-    ++dynamicTrapCount;
-    */
     startRdf->set_npc_id_counter(npcIdCounter);
     startRdf->set_npc_count(npcIdCounter-1);
 
@@ -3087,7 +3046,7 @@ RenderFrame* mockTerrainSpikeStartRdf(google::protobuf::Arena* theAllocator) {
     player1->set_revival_q_z(0);
     player1->set_revival_q_w(1);
 
-    auto dynamicTrap1 = startRdf->add_dynamic_traps();
+    auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
     dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
     ++dynamicTrapCount;
@@ -4504,6 +4463,25 @@ void initTest4Data(WsReq* initializerMapData, std::vector<std::vector<float>>& h
         int refRdfId = BaseBattle::ConvertToLastUsedRenderFrameId(receivedEdIfdId - 1) + 1;
         srvDownsyncSnapshot->set_ref_rdf_id(refRdfId);
         srvDownsyncSnapshot->set_allocated_ref_rdf(mockRefRdf(refRdfId, theAllocator));
+        /*
+        A snatched rdf's step result must come from the snapshot too, otherwise the frontend keeps its locally predicted
+        one (a stale aiming ray) while the frame is the host's.
+        */
+        StepResult* refStepResult = srvDownsyncSnapshot->mutable_ref_step_result();
+        refStepResult->set_aiming_ray_count(1);
+        AimingRay* refRay = refStepResult->add_aiming_rays();
+        refRay->set_offender_ud(0x123456789ull);
+        refRay->set_offender_udt(2);
+        refRay->set_st_x(1.5f);
+        refRay->set_st_y(2.25f);
+        refRay->set_ed_x(-3.5f);
+        refRay->set_ed_y(3.75f);
+        Trigger* refFulfilledTrigger = refStepResult->add_fulfilled_triggers();
+        refFulfilledTrigger->set_id(7);
+        refFulfilledTrigger->set_group_id(3);
+        refFulfilledTrigger->set_frames_to_fire(5);
+        refStepResult->set_fulfilled_triggers_cnt(1);
+        refStepResult->add_prepared_trigger_uds(0xFEDCBA987ull);
         incomingDownsyncSnapshots4[receivedTimerRdfId] = srvDownsyncSnapshot;
     }
 }
@@ -7026,33 +7004,6 @@ void initTest43Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled2->set_init_q_y(0);
     trapConfigFromTiled2->set_init_q_z(0);
     trapConfigFromTiled2->set_init_q_w(1);
-    /*
-    auto trapConfigFromTiled3 = initializerMapData->add_trap_config_from_tile_list();
-    trapConfigFromTiled3->set_id(startRdf->dynamic_traps(2).id());
-    trapConfigFromTiled3->set_tpt(startRdf->dynamic_traps(2).tpt());
-    trapConfigFromTiled3->set_hp(30);
-    trapConfigFromTiled3->set_box_half_size_x(16.f);
-    trapConfigFromTiled3->set_box_half_size_y(16.f);
-    trapConfigFromTiled3->set_init_x(startRdf->dynamic_traps(2).x());
-    trapConfigFromTiled3->set_init_y(startRdf->dynamic_traps(2).y());
-    trapConfigFromTiled3->set_init_q_x(0);
-    trapConfigFromTiled3->set_init_q_y(0);
-    trapConfigFromTiled3->set_init_q_z(0);
-    trapConfigFromTiled3->set_init_q_w(1);
-
-    auto trapConfigFromTiled4 = initializerMapData->add_trap_config_from_tile_list();
-    trapConfigFromTiled4->set_id(startRdf->dynamic_traps(3).id());
-    trapConfigFromTiled4->set_tpt(startRdf->dynamic_traps(3).tpt());
-    trapConfigFromTiled4->set_hp(100);
-    trapConfigFromTiled4->set_box_half_size_x(32.f);
-    trapConfigFromTiled4->set_box_half_size_y(32.f);
-    trapConfigFromTiled4->set_init_x(startRdf->dynamic_traps(3).x());
-    trapConfigFromTiled4->set_init_y(startRdf->dynamic_traps(3).y());
-    trapConfigFromTiled4->set_init_q_x(0);
-    trapConfigFromTiled4->set_init_q_y(0);
-    trapConfigFromTiled4->set_init_q_z(0);
-    trapConfigFromTiled4->set_init_q_w(1);
-    */
 }
 
 void initTest44Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
@@ -7559,6 +7510,43 @@ RenderFrame* mockWolverine1SummonStartRdf(google::protobuf::Arena* theAllocator)
     player1->set_revival_q_z(0);
     player1->set_revival_q_w(1);
 
+    /*
+    [REMINDER] A passive enemy-team NPC standing on the retreat path: the windup bullet's near-point hitbox (kept at the caster's
+    origin) sweeps through its capsule while the windup is Active, and a character contact must NOT force-vanish the windup
+    (otherwise "MhType == FromPrevHitAnyway" spawns the carriers mid-retreat instead of at the wall). "Blacksaber1TestNoVision"
+    has no vision reaction, so it neither moves nor attacks and cannot disturb the geometry.
+    */
+    auto npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(npcIdCounter++);
+    npc1->set_goal_as_npc(NpcGoal::NIdle);
+    auto npcCh1 = npc1->mutable_chd();
+    auto npcCh1Species = chSpecies.blacksaber1_test_no_vision();
+    auto npcCc1 = characterConfigs[npcCh1Species];
+    npcCh1->set_x(-80);
+    npcCh1->set_y(100);
+    npcCh1->set_speed(npcCc1.speed());
+    npcCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    npcCh1->set_frames_to_recover(0);
+    npcCh1->set_q_x(0);
+    npcCh1->set_q_y(0);
+    npcCh1->set_q_z(0);
+    npcCh1->set_q_w(1);
+    npcCh1->set_aiming_q_x(0);
+    npcCh1->set_aiming_q_y(0);
+    npcCh1->set_aiming_q_z(0);
+    npcCh1->set_aiming_q_w(1);
+    npcCh1->set_vel_x(0);
+    npcCh1->set_vel_y(0);
+    npcCh1->set_hp(npcCc1.hp());
+    npcCh1->set_species_id(npcCh1Species);
+    npcCh1->set_bullet_team_id(2);
+    /*
+    [REMINDER] "frames_to_omit_soft_pushback" is set on the NPC so the caster's body cannot push it out of the windup bullet's
+    path; the bullet-vs-character contact (the one under test) is still accepted because "validateLhsCharacterContact(chd, bullet)"
+    does not consult that field.
+    */
+    npcCh1->set_frames_to_omit_soft_pushback(100000);
+
     startRdf->set_npc_id_counter(npcIdCounter);
     startRdf->set_npc_count(npcIdCounter-1);
 
@@ -7639,6 +7627,24 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT((summonSkill->hits(2).startup_frames() - summonSkill->hits(1).startup_frames()) == (summonSkill->hits(3).startup_frames() - summonSkill->hits(2).startup_frames()));
     JPH_ASSERT(summonSkill->hits(1).hitbox_offset_x() < summonSkill->hits(2).hitbox_offset_x());
     JPH_ASSERT(summonSkill->hits(2).hitbox_offset_x() < summonSkill->hits(3).hitbox_offset_x());
+    JPH_ASSERT(windupBc.remains_upon_hit()); /* a character standing in the retreat path must not vanish the windup bullet */
+
+    /*
+    The passive enemy-team NPC placed on the retreat path by "mockWolverine1SummonStartRdf": its capsule radius is read from the
+    config (iterated, not "at()", see the warning in "TestCase47") to judge when the windup bullet is overlapping its body.
+    */
+    const uint32_t passiveNpcSpeciesId = globalPrimitiveConsts->ch_species().blacksaber1_test_no_vision();
+    float passiveNpcCapsuleRadius = 0;
+    for (auto& kv : globalConfigConsts->character_configs()) {
+        if (kv.first == passiveNpcSpeciesId) {
+            passiveNpcCapsuleRadius = kv.second.capsule_radius();
+            break;
+        }
+    }
+    if (0 >= passiveNpcCapsuleRadius) {
+        std::cerr << "TestCase46/No character config for the passive NPC species" << std::endl;
+        exit(1);
+    }
 
     int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
     const int castRdfId = outerTimerRdfId + 10;
@@ -7660,6 +7666,7 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     std::vector<int> npcSpawnRdfIds; // the rdf at which npc_count reached 1, 2 and 3 respectively
     std::vector<int> carrierFirstVanishingRdfIds; // the rdf at which each carrier was first seen in "Vanishing"
     int carrierCntAtWindupReap = 0;
+    int windupOverlapNpcRdfId = 0, passedNpcRdfId = 0;
 
     while (loopRdfCnt > outerTimerRdfId) {
         uint64_t inSingleInput = 0;
@@ -7722,7 +7729,21 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             } else if (BulletState::Active == bl0->bl_state() && 0 == windupActiveFirstRdfId) {
                 windupActiveFirstRdfId = outerTimerRdfId;
             }
-        } else if (0 == windupFirstRdfId && 0 < outerTimerRdf->bullet_count()) {
+            /*
+            The windup bullet itself (not just the caster) must go through the passive NPC's body: the hitbox is a 1x1 near-point
+            at the caster's origin, which trails the caster by one rdf while the retreat is driven by the character step.
+            */
+            if (nullptr != bl0 && BulletState::Active == bl0->bl_state() && 0 == windupOverlapNpcRdfId && 0 < outerTimerRdf->npc_count()) {
+                const auto& passiveNpcChd = outerTimerRdf->npcs(0).chd();
+                if (std::abs(bl0->x() - passiveNpcChd.x()) <= passiveNpcCapsuleRadius + windupBc.hitbox_half_size_x()) {
+                    windupOverlapNpcRdfId = outerTimerRdfId;
+                }
+            }
+        }
+        if (0 == passedNpcRdfId && 0 < outerTimerRdf->npc_count() && p1Chd.x() < outerTimerRdf->npcs(0).chd().x()) {
+            passedNpcRdfId = outerTimerRdfId;
+        }
+        if (0 == windupFirstRdfId && 0 < outerTimerRdf->bullet_count()) {
             for (int bi = 0; bi < outerTimerRdf->bullet_count(); bi++) {
                 const auto& cand = outerTimerRdf->bullets(bi);
                 if (globalPrimitiveConsts->terminating_bullet_id() == cand.id()) break;
@@ -7730,10 +7751,10 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             }
         }
 
-        if (0 == firstSummonRdfId && 1 <= outerTimerRdf->npc_count()) {
+        if (0 == firstSummonRdfId && 2 <= outerTimerRdf->npc_count()) {
             firstSummonRdfId = outerTimerRdfId;
         }
-        if ((int)npcSpawnRdfIds.size() < outerTimerRdf->npc_count()) {
+        if ((int)npcSpawnRdfIds.size() < outerTimerRdf->npc_count() - 1) {
             npcSpawnRdfIds.push_back(outerTimerRdfId);
         }
         /*
@@ -7749,7 +7770,7 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         }
 
         // The three carrier hits each spawn one NPC, staggered by their active/startup frames.
-        if (0 == summonRdfId && expectedSpawnCnt <= outerTimerRdf->npc_count()) {
+        if (0 == summonRdfId && (1 + expectedSpawnCnt) <= outerTimerRdf->npc_count()) {
             summonRdfId = outerTimerRdfId;
             xAtSummon = p1Chd.x();
             yAtSummon = p1Chd.y();
@@ -7757,7 +7778,7 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             npcIdCounterAfterSummon = outerTimerRdf->npc_id_counter();
             npcCntAfterSummon = outerTimerRdf->npc_count();
             for (int i = 0; i < expectedSpawnCnt; i++) {
-                const auto& candChd = outerTimerRdf->npcs(i).chd();
+                const auto& candChd = outerTimerRdf->npcs(1 + i).chd();
                 spawnedSpecies.push_back(candChd.species_id());
             }
         }
@@ -7772,11 +7793,16 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 != windupFirstRdfId);
     JPH_ASSERT(castRdfId == windupFirstRdfId);
     /*
-    [REMINDER] In this setup the retreat reaches the wall DURING startup, hence the windup bullet is truncated before ever becoming "Active" -- that IS the intended gameplay path, thus "windupActiveFirstRdfId" is allowed to remain 0.
+    [REMINDER] The retreat starts on the first ACTIVE frame, so the windup becomes "Active" 10 rdfs after the cast and the
+    passive NPC on the retreat path is met while the windup bullet is Active.
     */
-    if (0 != windupActiveFirstRdfId) {
-        JPH_ASSERT(windupFirstRdfId + windupBc.startup_frames() + 1 == windupActiveFirstRdfId);
-    }
+    JPH_ASSERT(0 != windupActiveFirstRdfId);
+    JPH_ASSERT(windupFirstRdfId + windupBc.startup_frames() + 1 == windupActiveFirstRdfId);
+    JPH_ASSERT(0 != windupOverlapNpcRdfId);
+    JPH_ASSERT(windupActiveFirstRdfId < windupOverlapNpcRdfId);
+    JPH_ASSERT(0 != passedNpcRdfId);
+    JPH_ASSERT(windupOverlapNpcRdfId < passedNpcRdfId);
+    JPH_ASSERT(passedNpcRdfId < windupReapedRdfId); /* the character contact did not reap the windup: "RemainsUponHit" holds it until the wall impact ends the skill */
     JPH_ASSERT(0 != windupReapedRdfId && windupReapedRdfId < secondCastRdfId);
     JPH_ASSERT(1 == gaugeQuotaBeforeCast);
     JPH_ASSERT(0 == gaugeQuotaAtCast);
@@ -7793,7 +7819,7 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(npcIdCounterBeforeSummon + expectedSpawnCnt == npcIdCounterAfterSummon);
     // [REMINDER] Each of the three invisible carriers consumed exactly ONE bullet id.
     JPH_ASSERT(bulletIdCounterBeforeSummon + expectedSpawnCnt == bulletIdCounterAfterSummon);
-    JPH_ASSERT(npcCntAfterSummon == expectedSpawnCnt);
+    JPH_ASSERT(npcCntAfterSummon == (1 + expectedSpawnCnt));
     JPH_ASSERT(expectedSpawnCnt == (int)spawnedSpecies.size());
     JPH_ASSERT(0 != firstSummonRdfId && firstSummonRdfId < summonRdfId);
     for (int k = 0; k < expectedSpawnCnt; k++) {
@@ -7834,7 +7860,7 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 != npcCntAfterSecondCast);
     JPH_ASSERT(npcCntAfterSummon == npcCntAfterSecondCast);
 
-    std::cout << "TestCase46/windupFirst=" << windupFirstRdfId << ", windupActiveFirst=" << windupActiveFirstRdfId << ", windupReaped=" << windupReapedRdfId << ", summon=" << summonRdfId << ", firstSummon=" << firstSummonRdfId << ", xAtCast=" << xAtCast << ", xAtSummon=" << xAtSummon << ", spawnedSpecies=[";
+    std::cout << "TestCase46/windupFirst=" << windupFirstRdfId << ", windupActiveFirst=" << windupActiveFirstRdfId << ", windupOverlapNpc=" << windupOverlapNpcRdfId << ", passedNpc=" << passedNpcRdfId << ", windupReaped=" << windupReapedRdfId << ", summon=" << summonRdfId << ", firstSummon=" << firstSummonRdfId << ", xAtCast=" << xAtCast << ", xAtSummon=" << xAtSummon << ", spawnedSpecies=[";
     for (int k = 0; k < (int)spawnedSpecies.size(); k++) {
         std::cout << (0 == k ? "" : ", ") << spawnedSpecies[k];
     }
@@ -8404,6 +8430,41 @@ bool runTestCase4(FrontendBattle* reusedBattle, std::vector<std::vector<float>>&
             DownsyncSnapshot* srvDownsyncSnapshot = incomingDownsyncSnapshots4[outerTimerRdfId];
             int outPostTimerRdfEvictedCnt = 0, outPostTimerRdfDelayedIfdEvictedCnt = 0;
             bool applied = reusedBattle->OnDownsyncSnapshotReceived(srvDownsyncSnapshot, &outPostTimerRdfEvictedCnt, &outPostTimerRdfDelayedIfdEvictedCnt, &newChaserRdfId, &newLcacIfdId, &newUdpLcacIfdId, &maxPlayerInputFrontId, &minPlayerInputFrontId);
+            if (srvDownsyncSnapshot->has_ref_step_result()) {
+                const StepResult& srcStepResult = srvDownsyncSnapshot->ref_step_result();
+                StepResult* adoptedStepResult = reusedBattle->stepResultBuffer.GetByFrameId(srvDownsyncSnapshot->ref_rdf_id());
+                JPH_ASSERT(nullptr != adoptedStepResult);
+                JPH_ASSERT(1 == adoptedStepResult->aiming_ray_count());
+                JPH_ASSERT(srcStepResult.aiming_rays(0).offender_ud() == adoptedStepResult->aiming_rays(0).offender_ud());
+                JPH_ASSERT(srcStepResult.aiming_rays(0).st_x() == adoptedStepResult->aiming_rays(0).st_x());
+                JPH_ASSERT(srcStepResult.aiming_rays(0).ed_x() == adoptedStepResult->aiming_rays(0).ed_x());
+                JPH_ASSERT(1 == adoptedStepResult->fulfilled_triggers_cnt());
+                JPH_ASSERT(7 == adoptedStepResult->fulfilled_triggers(0).id());
+                JPH_ASSERT(3 == adoptedStepResult->fulfilled_triggers(0).group_id());
+                JPH_ASSERT(1 == adoptedStepResult->prepared_trigger_uds_size());
+                JPH_ASSERT(0xFEDCBA987ull == adoptedStepResult->prepared_trigger_uds(0));
+
+                /*
+                [WARNING] The adopted step result lives on "pbSemiPermAllocator": re-adopting the same snapshot must
+                reuse its arena-backed fields in place, otherwise every snapshot would allocate fresh blocks that are
+                never returned.
+                */
+                const uint64_t spaceBeforeRecopy = reusedBattle->pbSemiPermAllocator.SpaceAllocated();
+                int outPostTimerRdfEvictedCnt2 = 0, outPostTimerRdfDelayedIfdEvictedCnt2 = 0;
+                reusedBattle->OnDownsyncSnapshotReceived(srvDownsyncSnapshot, &outPostTimerRdfEvictedCnt2, &outPostTimerRdfDelayedIfdEvictedCnt2, &newChaserRdfId, &newLcacIfdId, &newUdpLcacIfdId, &maxPlayerInputFrontId, &minPlayerInputFrontId);
+                JPH_ASSERT(spaceBeforeRecopy == reusedBattle->pbSemiPermAllocator.SpaceAllocated());
+                JPH_ASSERT(1 == adoptedStepResult->aiming_ray_count());
+                JPH_ASSERT(1 == adoptedStepResult->fulfilled_triggers_cnt() && 7 == adoptedStepResult->fulfilled_triggers(0).id());
+                JPH_ASSERT(1 == adoptedStepResult->prepared_trigger_uds_size() && 0xFEDCBA987ull == adoptedStepResult->prepared_trigger_uds(0));
+
+                // A snapshot whose step result has no aiming rays and count 0 -> the copied step result gets 0 rays.
+                DownsyncSnapshot dedicatedSnap;
+                dedicatedSnap.CopyFrom(*srvDownsyncSnapshot);
+                dedicatedSnap.mutable_ref_step_result()->clear_aiming_rays();
+                dedicatedSnap.mutable_ref_step_result()->set_aiming_ray_count(0);
+                reusedBattle->OnDownsyncSnapshotReceived(&dedicatedSnap, &outPostTimerRdfEvictedCnt2, &outPostTimerRdfDelayedIfdEvictedCnt2, &newChaserRdfId, &newLcacIfdId, &newUdpLcacIfdId, &maxPlayerInputFrontId, &minPlayerInputFrontId);
+                JPH_ASSERT(0 == adoptedStepResult->aiming_ray_count());
+            }
         }
         uint64_t inSingleInput = getSelfCmdByRdfId(testCmds4, outerTimerRdfId);
         bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId);
@@ -9410,7 +9471,7 @@ bool runTestCase15(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         }
 
         if (182 == outerTimerRdfId) {
-            JPH_ASSERT(0 == stepResult->fulfilled_triggers_size());
+            JPH_ASSERT(0 == stepResult->fulfilled_triggers_cnt());
         }
 
         if (199 == outerTimerRdfId) {
@@ -9420,7 +9481,7 @@ bool runTestCase15(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         }
 
         if (300 == outerTimerRdfId) {
-            JPH_ASSERT(1 == stepResult->fulfilled_triggers_size());
+            JPH_ASSERT(1 == stepResult->fulfilled_triggers_cnt());
             auto& fulfilledTr1 = stepResult->fulfilled_triggers(0);
             JPH_ASSERT(globalPrimitiveConsts->trts().victory() == fulfilledTr1.trt());
         }
@@ -9791,7 +9852,7 @@ bool runTestCase20(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         }
 
         if (shouldPrint) {
-            std::cout << "TestCase20/outerTimerRdfId=" << outerTimerRdfId << "\n\tp1Chd ud=" << p1Ud << ", hp=" << p1Chd.hp() << ", cs=" << p1Chd.ch_state() << ", fc=" << p1Chd.frames_in_ch_state() << ", q=(" << p1Chd.q_x() << ", " << p1Chd.q_y() << ", " << p1Chd.q_z() << ", " << p1Chd.q_w() << "), pos=(" << p1Chd.x() << ", " << p1Chd.y() << ", " << p1Chd.z() << "), vel=(" << p1Chd.vel_x() << ", " << p1Chd.vel_y() << ")" << ", stepResult fulfilled_triggers_size=" << stepResult->fulfilled_triggers_size() << std::endl;
+            std::cout << "TestCase20/outerTimerRdfId=" << outerTimerRdfId << "\n\tp1Chd ud=" << p1Ud << ", hp=" << p1Chd.hp() << ", cs=" << p1Chd.ch_state() << ", fc=" << p1Chd.frames_in_ch_state() << ", q=(" << p1Chd.q_x() << ", " << p1Chd.q_y() << ", " << p1Chd.q_z() << ", " << p1Chd.q_w() << "), pos=(" << p1Chd.x() << ", " << p1Chd.y() << ", " << p1Chd.z() << "), vel=(" << p1Chd.vel_x() << ", " << p1Chd.vel_y() << ")" << ", stepResult fulfilled_triggers_size=" << stepResult->fulfilled_triggers_cnt() << std::endl;
         }
 
         if (1 == outerTimerRdfId) {
@@ -9799,10 +9860,10 @@ bool runTestCase20(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             JPH_ASSERT(3 == tr2.topo_lv());
             JPH_ASSERT(1 == tr3.topo_lv());
         } else if (18 == outerTimerRdfId) {
-            JPH_ASSERT(1 == stepResult->fulfilled_triggers_size());
+            JPH_ASSERT(1 == stepResult->fulfilled_triggers_cnt());
             JPH_ASSERT(42 == stepResult->fulfilled_triggers(0).id());
         } else if (19 == outerTimerRdfId) {
-            JPH_ASSERT(1 == stepResult->fulfilled_triggers_size());
+            JPH_ASSERT(1 == stepResult->fulfilled_triggers_cnt());
             JPH_ASSERT(43 == stepResult->fulfilled_triggers(0).id());
         } else if (50 == outerTimerRdfId) {
             JPH_ASSERT(1 == outerTimerRdf->npc_count());
@@ -9816,7 +9877,7 @@ bool runTestCase20(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
                 JPH_ASSERT(0 == tr2.main_cycle_mask_to_fulfill());
             }
         } else if (250 <= outerTimerRdfId) {
-            if (1 == stepResult->fulfilled_triggers_size()) {
+            if (1 == stepResult->fulfilled_triggers_cnt()) {
                 victoryTriggered = true;
                 auto fulfilledTrigger = stepResult->fulfilled_triggers(0);
                 JPH_ASSERT(44 == fulfilledTrigger.id());
@@ -10735,7 +10796,7 @@ bool runTestCase31(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         auto p1Ud = APP_CalcPlayerUserData(p1.join_index());
 
         auto* stepResult = reusedBattle->stepResultBuffer.GetByFrameId(outerTimerRdfId);
-        int fulfilledTriggersSize = stepResult->fulfilled_triggers_size();
+        int fulfilledTriggersSize = stepResult->fulfilled_triggers_cnt();
         int npcCount = outerTimerRdf->npc_count();
 
         if (180 > outerTimerRdfId) {
@@ -10992,7 +11053,7 @@ bool runTestCase34(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         } else if (132 == outerTimerRdfId) {
             JPH_ASSERT(TriggerState::TrCoolingDown == tr1.state());
             JPH_ASSERT(0 == stepResult->prepared_trigger_uds_size());
-            JPH_ASSERT(1 == stepResult->fulfilled_trigger_ids_size());
+            JPH_ASSERT(1 == stepResult->fulfilled_triggers_cnt());
             JPH_ASSERT(0 == tr1.main_cycle_mask_to_fulfill());
             JPH_ASSERT(1 == tr1.quota());
         } else if (190 == outerTimerRdfId) {
@@ -11781,7 +11842,7 @@ bool runTestCase40(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 != flatToDownstairsTransitRdfId);
     JPH_ASSERT(0 != downstairsToGroundTransitRdfId);
     JPH_ASSERT(0 != groundToStairsPTransitRdfId);
-    JPH_ASSERT(0 != stairsPToFlatTransitRdfId); // [REMINDER] BeforeÂ theÂ fixÂ ofÂ "BaseBattle::rectifyGroundNormal",Â thisÂ seeminglyÂ trivialÂ assertionÂ wouldÂ fail.
+    JPH_ASSERT(0 != stairsPToFlatTransitRdfId); // [REMINDER] BeforeÃ‚Â theÃ‚Â fixÃ‚Â ofÃ‚Â "BaseBattle::rectifyGroundNormal",Ã‚Â thisÃ‚Â seeminglyÃ‚Â trivialÃ‚Â assertionÃ‚Â wouldÃ‚Â fail.
 
     std::cout << "Passed TestCase40: Basic regular slope mechanics\n" << std::endl;
     theAllocator->Reset();
@@ -11849,7 +11910,7 @@ bool runTestCase41(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         auto& tr5 = outerTimerRdf->triggers(4);
         auto tr5Ud = BaseBattleCollisionFilter::calcPlayerUserData(tr5.id());
         
-        if (0 == npcAwakenedRdfId) {
+        if (0 == npcAwakenedRdfId && 0 < outerTimerRdf->npc_count()) {
             if (Dimmed == npcOldChState && Awaking == npc1Chd.ch_state()) {
                 npcAwakenedRdfId = outerTimerRdfId;
             }
@@ -11890,13 +11951,19 @@ bool runTestCase41(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             landingRdfId = outerTimerRdfId;
         }
 
-        if (npcAwakenedRdfId > outerTimerRdfId) {
-            JPH_ASSERT(Dimmed == npc1Chd.ch_state());
-        } else if (0 != npcAwakenedRdfId && npcAwakenedRdfId <= outerTimerRdfId && outerTimerRdfId < 189) {
-            JPH_ASSERT(Awaking == npc1Chd.ch_state());
-            JPH_ASSERT((outerTimerRdfId-npcAwakenedRdfId) == npc1Chd.frames_in_ch_state());
-        } else if (0 != npcAwakenedRdfId && 190 < outerTimerRdfId) {
-            JPH_ASSERT(Dimmed != npc1Chd.ch_state() && Awaking != npc1Chd.ch_state());
+        /*
+        [WARNING] Only assert on "npcs(0)" while it is a LIVE slot ("npc_count" > 0): once the boss dies and is shifted
+        out, slot 0 is only the terminating tail slot whose chd is "don't care" -- its stale content depends on ring reuse.
+        */
+        if (0 < outerTimerRdf->npc_count()) {
+            if (npcAwakenedRdfId > outerTimerRdfId) {
+                JPH_ASSERT(Dimmed == npc1Chd.ch_state());
+            } else if (0 != npcAwakenedRdfId && npcAwakenedRdfId <= outerTimerRdfId && outerTimerRdfId < 189) {
+                JPH_ASSERT(Awaking == npc1Chd.ch_state());
+                JPH_ASSERT((outerTimerRdfId-npcAwakenedRdfId) == npc1Chd.frames_in_ch_state());
+            } else if (0 != npcAwakenedRdfId && 190 < outerTimerRdfId) {
+                JPH_ASSERT(Dimmed != npc1Chd.ch_state() && Awaking != npc1Chd.ch_state());
+            }
         }
 
         if (0 != frontDoorCloseRdfId && frontDoorCloseRdfId <= outerTimerRdfId && (0 == frontDoorOpenAgainRdfId || outerTimerRdfId < frontDoorOpenAgainRdfId)) {
@@ -13781,7 +13848,7 @@ void initTest70Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
 
 /*
 The shooter commits for the pistol's whole 136-rdf recovery (120 of them a held wind-up) while the target keeps
-moving, so this covers the case the client sees: the telegraph ray and the arm must keep showing the direction the
+moving, so this covers the case the client sees: the aiming ray and the arm must keep showing the direction the
 round was launched with, not where the target drifted to. Runs as its own battle because it leaves a shooter mid-
 fight; see the call site for why it is ordered last.
 */
@@ -13808,7 +13875,6 @@ bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     int committedRdfCnt = 0, aimDriftRdfCnt = 0, rayRdfCnt = 0, rayMismatchRdfCnt = 0, rayGapRdfCnt = 0;
     int unlockedNonIdentityAimRdfCnt = 0, spawnAimMismatchRdfCnt = 0, lastNpcLiveRoundRdfId = 0;
     int fleeStampedDuringCommitRdfCnt = 0, rayWithoutIntentRdfCnt = 0, intentLostDuringCommitRdfCnt = 0;
-    bool prevRayIntent = false;
     bool currShotAlive = false;
     bool currRdfHadRay = false;
     float maxTargetAngularTravelDeg = 0;
@@ -13832,6 +13898,60 @@ bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         const CharacterDownsync& npcChd = outerTimerRdf->npcs(0).chd();
         const CharacterDownsync& p1Chd = outerTimerRdf->players(0).chd();
         const uint64_t npcUd = BaseBattleCollisionFilter::calcNpcUserData(outerTimerRdf->npcs(0).id());
+
+        /*
+        Mirrors the aiming-ray gate of "FrontendBattle::postStepSingleChdStateCorrection" for this step result: an
+        active skill still inside its bullet startup window shows the ray unconditionally; otherwise the lock and the
+        goal copied from the previous rdf (the emission runs before the reaction of the same step) plus this rdf's
+        facing and the target's previous-rdf position decide. The facing, hp and ch_state are this rdf's.
+        */
+        bool expectedAimingRayWanted = false;
+        if (0 < npcChd.hp() && CharacterState::Dying != npcChd.ch_state()) {
+            if (globalPrimitiveConsts->no_skill() != npcChd.active_skill_id() && globalPrimitiveConsts->no_skill_hit() != npcChd.active_skill_hit()) {
+                const Skill* activeSkill = nullptr;
+                const BulletConfig* activeBlConfig = nullptr;
+                aimingRayBattle->FindBulletConfig(npcChd.active_skill_id(), npcChd.active_skill_hit(), activeSkill, activeBlConfig, globalConfigConsts->skill_configs());
+                expectedAimingRayWanted = (nullptr != activeBlConfig && npcChd.frames_in_ch_state() <= activeBlConfig->startup_frames());
+            }
+            const RenderFrame* prevRdf = aimingRayBattle->rdfBuffer.GetByFrameId(outerTimerRdfId - 1);
+            if (!expectedAimingRayWanted && nullptr != prevRdf) {
+                const NpcCharacterDownsync& prevNpc = prevRdf->npcs(0);
+                const CharacterDownsync& prevNpcChd = prevNpc.chd();
+                const bool prevGoalIsHunting = (NpcGoal::NHuntThenIdle == prevNpc.goal_as_npc() || NpcGoal::NHuntThenPatrol == prevNpc.goal_as_npc()
+                    || NpcGoal::NHuntThenFollowAlly == prevNpc.goal_as_npc() || NpcGoal::NIdleIfGoHuntingThenPatrol == prevNpc.goal_as_npc()
+                    || NpcGoal::NHuntThenPathPatrol == prevNpc.goal_as_npc() || NpcGoal::NIdleIfGoHuntingThenPathPatrol == prevNpc.goal_as_npc());
+                if (prevGoalIsHunting && 0 != prevNpcChd.locking_on_ud()) {
+                    const CharacterDownsync* lockingOnChd = nullptr;
+                    for (int j = 0; j < prevRdf->players_size(); ++j) {
+                        if (BaseBattleCollisionFilter::calcPlayerUserData(prevRdf->players(j).join_index()) == prevNpcChd.locking_on_ud()) {
+                            lockingOnChd = &(prevRdf->players(j).chd());
+                            break;
+                        }
+                    }
+                    if (nullptr == lockingOnChd) {
+                        for (int j = 0; j < prevRdf->npcs_size(); ++j) {
+                            if (BaseBattleCollisionFilter::calcNpcUserData(prevRdf->npcs(j).id()) == prevNpcChd.locking_on_ud()) {
+                                lockingOnChd = &(prevRdf->npcs(j).chd());
+                                break;
+                            }
+                        }
+                    }
+                    if (nullptr != lockingOnChd) {
+                        Quat nextChdQ;
+                        Vec3 nextChdFacing;
+                        BaseBattleCollisionFilter::calcChdFacing(npcChd, nextChdQ, nextChdFacing);
+                        const Vec3 relativePosToLockingOnUd(lockingOnChd->x() - npcChd.x(), lockingOnChd->y() - npcChd.y(), lockingOnChd->z() - npcChd.z());
+                        expectedAimingRayWanted = (0 < relativePosToLockingOnUd.Dot(nextChdFacing));
+                    }
+                }
+            }
+        }
+        for (int k = 0; k < stepResult->aiming_ray_count(); k++) {
+            if (npcUd != stepResult->aiming_rays(k).offender_ud()) continue;
+            if (!expectedAimingRayWanted) ++rayWithoutIntentRdfCnt;
+        }
+        /* The intent must survive the whole commitment. */
+        if (fired && 0 < npcChd.frames_to_recover() && !expectedAimingRayWanted) ++intentLostDuringCommitRdfCnt;
 
         for (int i = 0; i < outerTimerRdf->bullet_count(); i++) {
             const Bullet& bl = outerTimerRdf->bullets(i);
@@ -13907,7 +14027,7 @@ bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
                 currRdfHadRay = true;
                 if ((dx / len) * shotDirX + (dy / len) * shotDirY < 0.9999f) ++rayMismatchRdfCnt;
             }
-            /* The telegraph belongs to the whole skill: losing sight of the target mid-commitment must not blank it. */
+            /* The aiming ray belongs to the whole skill: losing sight of the target mid-commitment must not blank it. */
             if (!currRdfHadRay) ++rayGapRdfCnt;
         }
 
@@ -13916,17 +14036,6 @@ bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         if (fired && 0 < npcChd.frames_to_recover() && outerTimerRdf->npcs(0).last_fled_rdf_id() == outerTimerRdfId) {
             ++fleeStampedDuringCommitRdfCnt;
         }
-
-        /*
-        A ray is only ever drawn for a shooter whose AI asked for it. The reaction records that intent after the step
-        correction that emits rays, so this rdf's emission sees the previous rdf's value -- compare against that.
-        */
-        for (int k = 0; k < stepResult->aiming_ray_count(); k++) {
-            if (npcUd != stepResult->aiming_rays(k).offender_ud()) continue;
-            if (!prevRayIntent) ++rayWithoutIntentRdfCnt;
-        }
-        prevRayIntent = aimingRayBattle->isAimingRayWanted(npcUd);
-        if (fired && 0 < npcChd.frames_to_recover() && !aimingRayBattle->isAimingRayWanted(npcUd)) ++intentLostDuringCommitRdfCnt;
 
         /* Once the commitment is over and the shooter has no lock, its aim must be back to identity -- a stale
         "aiming_q" would otherwise be inherited by whatever it fires next. */
@@ -13953,12 +14062,12 @@ bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(100 < committedRdfCnt);         /* the pistol's 136-rdf commitment */
     JPH_ASSERT(5 < maxTargetAngularTravelDeg); /* the target really swung through the wind-up */
     JPH_ASSERT(0 == aimDriftRdfCnt);           /* "aiming_q" is latched while committed */
-    JPH_ASSERT(0 < rayRdfCnt);                 /* a telegraph was actually drawn */
+    JPH_ASSERT(0 < rayRdfCnt);                 /* an aiming ray was actually drawn */
     JPH_ASSERT(0 == rayGapRdfCnt);             /* drawn for every committed rdf, even once the target leaves sight */
     JPH_ASSERT(0 == unlockedNonIdentityAimRdfCnt); /* unlocked + recovered + nothing in flight => identity aim */
     JPH_ASSERT(0 == spawnAimMismatchRdfCnt);    /* the reported aim explains the round launched in that frame */
     JPH_ASSERT(0 == fleeStampedDuringCommitRdfCnt); /* a committed shot never declares a flee */
-    JPH_ASSERT(0 == rayWithoutIntentRdfCnt);    /* no ray without the AI asking for it */
+    JPH_ASSERT(0 == rayWithoutIntentRdfCnt);    /* no ray without the aiming-ray gate holding */
     JPH_ASSERT(0 == intentLostDuringCommitRdfCnt); /* and the intent survives the whole commitment */
     JPH_ASSERT(0 == rayMismatchRdfCnt);        /* and it still points along the round that was launched */
 

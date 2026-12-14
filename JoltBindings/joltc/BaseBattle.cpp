@@ -1,4 +1,4 @@
-#include "BaseBattle.h"
+﻿#include "BaseBattle.h"
 #include "NpcReactionConsts.h"
 
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
@@ -74,6 +74,12 @@ JPH::JobHandle createGuardedJob(JPH::JobSystem* inJobSys, const char* inJobName,
         }
     };
     return inJobSys->CreateJob(inJobName, inColor, guarded, inNumDependencies);
+}
+
+// "aiming_ray_at_target" only applies to an ATTACK: a mere lock while idling/patrolling/following must not draw it.
+inline bool isHuntingNpcGoal(const NpcGoal g) {
+    return NHuntThenIdle == g || NHuntThenPatrol == g || NHuntThenFollowAlly == g || NIdleIfGoHuntingThenPatrol == g
+        || NHuntThenPathPatrol == g || NIdleIfGoHuntingThenPathPatrol == g;
 }
 
 } // namespace
@@ -843,6 +849,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
     if (!nextRdf) {
         nextRdf = rdfBuffer.DryPut();
     }
+    preallocateRdfArrays(nextRdf);
 
     CopyRdf(currRdf, nextRdf);
     nextRdf->set_id(currRdfId + 1);
@@ -856,6 +863,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
     mNextRdfNpcIdCounter = nextRdf->npc_id_counter();
     mNextRdfNpcCount = nextRdf->npc_count();
 
+
     mNextRdfPickableIdCounter = nextRdf->pickable_id_counter();
     mNextRdfPickableCount = nextRdf->pickable_count();
 
@@ -867,10 +875,6 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
     // death loop below, so building them at step start keeps that loop free of lazy-build branching and allocation.
     ensureResolvedDropOptions();
 
-    // The AI reactions write the aiming-telegraph intent later in this step, and the ray emission has to observe the
-    // previous rdf's value (see the two-generation comment on "aimingRayWantedByUd").
-    snapshotAimingRayWanted();
-
     batchPutIntoPhySysFromCache(currRdfId, currRdf, nextRdf, dt);
 
     StepResult* stepResult = stepResultBuffer.GetByFrameId(currRdfId + 1);
@@ -879,6 +883,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
     }
     ResetStepResult(stepResult);
     mNextRdfAimingRayCount = 0;
+    mNextRdfFulfilledTriggerCount = 0;
 
     for (int i = 0; i < currRdf->trigger_count(); i++) {
         const Trigger& currTrigger = currRdf->triggers(i);
@@ -1224,9 +1229,11 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
             const bool currIsFlying = (currChd.omit_gravity() || cc->omit_gravity());
 
-            stepSingleChdState(currRdfId, currRdf, nextRdf, dt, ud, UDT_PLAYER, cc, chOverride, single, currChd, currIsFlying, nextChd, groundBodyIsChCollider, isDead, cvOnWall, cvSupported, cvInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, closestOffenderUd, closestOffenderBulletTeamId, closestOffenderScore, closestOffenderPosDiff);
+            Quat nextChdQ;
+            Vec3 nextChdFacing;
+            stepSingleChdState(currRdfId, currRdf, nextRdf, dt, ud, UDT_PLAYER, cc, chOverride, single, currChd, currIsFlying, nextChd, groundBodyIsChCollider, isDead, cvOnWall, cvSupported, cvInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, closestOffenderUd, closestOffenderBulletTeamId, closestOffenderScore, closestOffenderPosDiff, nextChdQ, nextChdFacing);
 
-            postStepSingleChdStateCorrection(currRdfId, UDT_PLAYER, ud, single, currChd, currIsFlying, nextChd, cc, chOverride, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, stepResult);
+            postStepSingleChdStateCorrection(currRdfId, UDT_PLAYER, ud, single, currChd, currIsFlying, nextChd, nextChdQ, nextChdFacing, cc, chOverride, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, stepResult);
 
             if (isDead) {
                 if (CharacterState::Dying != nextChd->ch_state()) {
@@ -1318,12 +1325,11 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
             const bool currIsFlying = (currChd.omit_gravity() || cc->omit_gravity());
 
-            stepSingleChdState(currRdfId, currRdf, nextRdf, dt, ud, UDT_NPC, cc, chOverride, single, currChd, currIsFlying, nextChd, groundBodyIsChCollider, isDead, cvOnWall, cvSupported, cvInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, closestOffenderUd, closestOffenderBulletTeamId, closestOffenderScore, closestOffenderPosDiff);
-            postStepSingleChdStateCorrection(currRdfId, UDT_NPC, ud, single, currChd, currIsFlying, nextChd, cc, chOverride, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, stepResult);
+            Quat nextChdQ;
+            Vec3 nextChdFacing;
+            stepSingleChdState(currRdfId, currRdf, nextRdf, dt, ud, UDT_NPC, cc, chOverride, single, currChd, currIsFlying, nextChd, groundBodyIsChCollider, isDead, cvOnWall, cvSupported, cvInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, closestOffenderUd, closestOffenderBulletTeamId, closestOffenderScore, closestOffenderPosDiff, nextChdQ, nextChdFacing);
 
-            Quat currChdQ;
-            Vec3 currChdFacing;
-            BaseBattleCollisionFilter::calcChdFacing(currChd, currChdQ, currChdFacing);
+            postStepSingleChdStateCorrection(currRdfId, UDT_NPC, ud, single, currChd, currIsFlying, nextChd, nextChdQ, nextChdFacing, cc, chOverride, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, stepResult);
 
             if (isDead) {
                 if (CharacterState::Dying != nextChd->ch_state()) {
@@ -1373,10 +1379,10 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
                                 if (!inputInducedMotion->velCOM.IsNearZero()) {
                                     mvIntentionNorm = inputInducedMotion->velCOM.Normalized();
                                 } else {
-                                    mvIntentionNorm = currChdFacing;
+                                    mvIntentionNorm = nextChdFacing;
                                 }
                             }
-                            npcReaction->postStepDeriveNpcVisionReaction(currRdfId, mvIntentionNorm, antiGravityNorm, gravityMagnitude, transientUdToCurrBl, biNoLock, narrowPhaseQueryNoLock, this, defaultBplf, defaultOlf, nextNpc, single, selfNpcBodyID, ud, currNpcGoal, currNpcCachedCueCmd, currChd, massProps, currChdFacing, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, newGoal, newCmd, newLastFledRdfId);
+                            npcReaction->postStepDeriveNpcVisionReaction(currRdfId, mvIntentionNorm, antiGravityNorm, gravityMagnitude, transientUdToCurrBl, biNoLock, narrowPhaseQueryNoLock, this, defaultBplf, defaultOlf, nextNpc, single, selfNpcBodyID, ud, currNpcGoal, currNpcCachedCueCmd, currChd, massProps, nextChdFacing, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, newGoal, newCmd, newLastFledRdfId);
                             nextNpc->set_goal_as_npc(newGoal);
                             nextNpc->set_cached_cue_cmd(newCmd);
                             nextNpc->set_last_fled_rdf_id(newLastFledRdfId);
@@ -1990,6 +1996,12 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
         applyBeatsCntInc(creditorUd, beatsCntInc.load(std::memory_order_relaxed));
     }
 
+    transientFulfilledTriggerIds.clear();
+    const uint32_t fulfilledTrCnt = std::min(mNextRdfFulfilledTriggerCount.load(), (uint32_t)stepResult->fulfilled_triggers_size());
+    for (uint32_t j = 0; j < fulfilledTrCnt; ++j) {
+        transientFulfilledTriggerIds.insert(stepResult->fulfilled_triggers(j).id());
+    }
+
     // Special handling for triggers that MUST subscribe to its own "publishing_to_trigger_id_upon_exhausted"
     for (int i = 0; i < currRdf->trigger_count(); i++) {
         const Trigger& currTrigger = currRdf->triggers(i);
@@ -2011,7 +2023,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
         if (globalPrimitiveConsts->terminating_trigger_id() == triggerConfigFromTiled->publishing_to_trigger_id_upon_exhausted()) {
             continue;
         }
-        if (!stepResult->fulfilled_trigger_ids().count(triggerConfigFromTiled->publishing_to_trigger_id_upon_exhausted())) {
+        if (!transientFulfilledTriggerIds.contains(triggerConfigFromTiled->publishing_to_trigger_id_upon_exhausted())) {
             continue;
         }
 
@@ -2026,6 +2038,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
     calcFallenDeath(currRdf, nextRdf);
     leftShiftDeadNpcs(currRdfId, nextRdf); // Might change "mNextRdfBulletIdCounter" and "mNextRdfBulletCount", thus put before setting them in "nextRdf"
+
     nextRdf->set_npc_count(mNextRdfNpcCount.load());
     nextRdf->set_npc_id_counter(mNextRdfNpcIdCounter.load());
 
@@ -2044,6 +2057,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
     nextRdf->set_trigger_count(mNextRdfTriggerCount.load());
 
     stepResult->set_aiming_ray_count(mNextRdfAimingRayCount.load());
+    stepResult->set_fulfilled_triggers_cnt(mNextRdfFulfilledTriggerCount.load());
     for (auto preparedTriggerUd : transientPreparedTriggerUds) {
         stepResult->add_prepared_trigger_uds(preparedTriggerUd);
     }
@@ -2058,7 +2072,6 @@ void BaseBattle::Clear() {
     resolvedDropOptionsReady = false;
     resolvedDropBySpecies.clear();
     resolvedDropByUd.clear();
-    clearAimingRayWanted();
 
     if (nullptr == phySys || nullptr == bi) {
         return;
@@ -2593,7 +2606,7 @@ bool BaseBattle::ResetStartRdf(WsReq* initializerMapData) {
 
     topoSortTriggerConfigFromTiledList(initializerMapData);
 
-    for (int i = 0; i < startRdf->dynamic_traps_size(); i++) {
+    for (int i = 0; i < startRdf->dynamic_trap_count(); i++) {
         Trap* tp = startRdf->mutable_dynamic_traps(i);
         if (globalPrimitiveConsts->terminating_trap_id() == tp->id()) break;
         JPH_ASSERT(trapConfigs.count(tp->tpt()));
@@ -2638,12 +2651,15 @@ bool BaseBattle::ResetStartRdf(WsReq* initializerMapData) {
     }
 
     playersCnt = startRdf->players_size();
+    startingTriggerCnt = startRdf->trigger_count();
+    startingTrapCnt = startRdf->dynamic_trap_count();
     allConfirmedMask = (U64_1 << playersCnt) - 1;
 
     auto stRdfId = startRdf->id();
     while (rdfBuffer.EdFrameId <= stRdfId) {
         int gapRdfId = rdfBuffer.EdFrameId;
         RenderFrame* holder = rdfBuffer.DryPut();
+        preallocateRdfArrays(holder);
         CopyRdf(startRdf, holder);
         holder->set_id(gapRdfId);
         initTriggerMainAndSubCycles(holder);
@@ -2805,6 +2821,8 @@ bool BaseBattle::ResetStartRdf(WsReq* initializerMapData) {
         transientSeenPlayerUdsPerPkSlot.resize((size_t)globalPrimitiveConsts->default_prealloc_pickable_capacity());
         for (auto& oneSlotSeenPlayerUds : transientSeenPlayerUdsPerPkSlot) oneSlotSeenPlayerUds.reserve(8); // one entry per player at most
     }
+    transientFulfilledTriggerIds.clear();
+    transientFulfilledTriggerIds.reserve(cPreallocFulfilledTriggerCnt);
 
     safeDeactiviatedPosition = Vec3(65535.0, -65535.0, 0);
 
@@ -2818,7 +2836,7 @@ bool BaseBattle::initTriggerMainAndSubCycles(RenderFrame* startRdf) {
     std::unordered_map<uint32_t, uint64_t> collectedPublishingMaskUponExhausted;
     std::unordered_map<uint32_t, uint64_t> collectedDemandedMask;
 
-    for (int i = 0; i < startRdf->npcs_size(); ++i) {
+    for (int i = 0; i < startRdf->npc_count(); ++i) {
         NpcCharacterDownsync* npc = startRdf->mutable_npcs(i);
         if (globalPrimitiveConsts->terminating_character_id() == npc->id()) break;
         auto targetTriggerId = npc->publishing_to_trigger_id_upon_exhausted();
@@ -2862,7 +2880,7 @@ bool BaseBattle::initTriggerMainAndSubCycles(RenderFrame* startRdf) {
         collectedDemandedMask[targetTriggerId] |= collectedPublishingMaskUponExhausted[targetTriggerId];
     }
     
-    for (int i = 0; i < startRdf->triggers_size(); ++i) {
+    for (int i = 0; i < startRdf->trigger_count(); ++i) {
         Trigger* tr = startRdf->mutable_triggers(i);
         if (globalPrimitiveConsts->terminating_trigger_id() == tr->id()) break;
         tr->set_state(TriggerState::TrReady);
@@ -3488,6 +3506,7 @@ void BaseBattle::processInertiaFlying(const int currRdfId, float dt, const Chara
 bool BaseBattle::addBlHitToNextFrame(const int currRdfId, RenderFrame* nextRdf, const Bullet* referenceBullet, const Vec3& newPos, const int damageDealed) {
     uint32_t oldNextRdfBulletCount = mNextRdfBulletCount.fetch_add(1, std::memory_order_relaxed);
     if (oldNextRdfBulletCount >= globalPrimitiveConsts->default_prealloc_bullet_capacity()) {
+        reportPreallocationOverflow("Bullet");
 #ifndef  NDEBUG
         std::ostringstream oss;
         oss << "@currRdfId=" << currRdfId << ", bulletId=" << referenceBullet->id() << ", oldNextRdfBulletCount=" << oldNextRdfBulletCount << ": bullet overwhelming when adding vanishing#1";
@@ -3544,6 +3563,7 @@ bool BaseBattle::addVfxAsBlHitToNextFrame(const int currRdfId, RenderFrame* next
     }
     uint32_t oldNextRdfBulletCount = mNextRdfBulletCount.fetch_add(1, std::memory_order_relaxed);
     if (oldNextRdfBulletCount >= globalPrimitiveConsts->default_prealloc_bullet_capacity()) {
+        reportPreallocationOverflow("Bullet");
 #ifndef  NDEBUG
         std::ostringstream oss;
         oss << "@currRdfId=" << currRdfId << ", skillId=" << skillId << ", oldNextRdfBulletCount=" << oldNextRdfBulletCount << ": bullet overwhelming when adding vfx#1";
@@ -3607,6 +3627,7 @@ bool BaseBattle::addNewCharacterBulletToNextFrame(const int currRdfId, const Cha
     if (globalPrimitiveConsts->no_skill_hit() == activeSkillHit || activeSkillHit > skillConfig->hits_size()) return false;
     uint32_t oldNextRdfBulletCount = mNextRdfBulletCount.fetch_add(1, std::memory_order_relaxed);
     if (oldNextRdfBulletCount >= globalPrimitiveConsts->default_prealloc_bullet_capacity()) {
+        reportPreallocationOverflow("Bullet");
 #ifndef  NDEBUG
         std::ostringstream oss;
         oss << "addNewCharacterBulletToNextFrame/@currRdfId=" << currRdfId << ", offenderUd=" << offenderUd << ", oldNextRdfBulletCount=" << oldNextRdfBulletCount << ": bullet overwhelming#1";
@@ -3999,6 +4020,7 @@ void BaseBattle::stepHopperMissileHoming(const int currRdfId, const Bullet& curr
 bool BaseBattle::addNewTerrainSpikeToNextFrame(const int currRdfId, const Vec3& pos, const Quat& rot, RenderFrame* nextRdf, const uint64_t offenderUd, const int bulletTeamId) {
     uint32_t oldNextRdfBulletCount = mNextRdfBulletCount.fetch_add(1, std::memory_order_relaxed);
     if (oldNextRdfBulletCount >= globalPrimitiveConsts->default_prealloc_bullet_capacity()) {
+        reportPreallocationOverflow("Bullet");
 #ifndef  NDEBUG
         std::ostringstream oss;
         oss << "addNewTerrainSpikeToNextFrame/@currRdfId=" << currRdfId << ", offenderUd=" << offenderUd << ", oldNextRdfBulletCount=" << oldNextRdfBulletCount << ": bullet overwhelming#1";
@@ -4080,7 +4102,9 @@ void BaseBattle::summonNpc(const int currRdfId, const Bullet& bl, const uint32_t
 
 bool BaseBattle::addNewNpcToNextFrame(int currRdfId, float x, float y, float qx, float qy, float qz, float qw, uint32_t chSpeciesId, int teamId, NpcGoal initGoal, int initFramesToRecover, RenderFrame* nextRdf, uint32_t publishingToTriggerIdUponExhausted, uint64_t waveNpcKilledMaskCounter, uint32_t subscribesToTriggerId, const uint64_t dropPktSpawnKey, const uint32_t prevFrameNpcCount) {
     uint32_t oldNextRdfNpcCount = mNextRdfNpcCount.fetch_add(1, std::memory_order_relaxed);
+
     if (oldNextRdfNpcCount >= globalPrimitiveConsts->default_prealloc_npc_capacity()) {
+        reportPreallocationOverflow("Npc");
 #ifndef  NDEBUG
         std::ostringstream oss;
         oss << "@currRdfId=" << currRdfId << ", oldNextRdfNpcCount=" << oldNextRdfNpcCount << ": npc overwhelming#1";
@@ -4093,6 +4117,7 @@ bool BaseBattle::addNewNpcToNextFrame(int currRdfId, float x, float y, float qx,
     CharacterState initChState = chConfig->omit_gravity() ? Walking : Idle1;
     int oldNextRdfNpcIdCounter = mNextRdfNpcIdCounter.fetch_add(1, std::memory_order_relaxed);
     auto nextNpc = mutablePreallocatedSlot(nextRdf->mutable_npcs(), oldNextRdfNpcCount);
+
     if (nullptr == nextNpc) {
         --mNextRdfNpcCount;
         return false;
@@ -4103,6 +4128,7 @@ bool BaseBattle::addNewNpcToNextFrame(int currRdfId, float x, float y, float qx,
     CharacterDownsync* nextChd = nextNpc->mutable_chd();
     
     nextNpc->set_id(oldNextRdfNpcIdCounter);
+
     nextNpc->set_activated_rdf_id(currRdfId);
     nextNpc->set_goal_as_npc(initGoal);
     nextNpc->set_publishing_to_trigger_id_upon_exhausted(publishingToTriggerIdUponExhausted);
@@ -4186,6 +4212,7 @@ bool BaseBattle::addNewNpcToNextFrame(int currRdfId, float x, float y, float qx,
 int BaseBattle::addPkConsumedToNextFrame(const int currRdfId, RenderFrame* nextRdf, const Pickable* referencePk, const uint64_t pickerUd) {
     uint32_t oldNextRdfPickableCount = mNextRdfPickableCount.fetch_add(1, std::memory_order_relaxed);
     if (oldNextRdfPickableCount >= globalPrimitiveConsts->default_prealloc_pickable_capacity()) {
+        reportPreallocationOverflow("Pickable");
 #ifndef  NDEBUG
         std::ostringstream oss;
         oss << "addPkConsumedToNextFrame/@currRdfId=" << currRdfId << ", pickableId=" << referencePk->id() << ", oldNextRdfPickableCount=" << oldNextRdfPickableCount << ": pickable overwhelming when adding consumed#1";
@@ -4228,6 +4255,7 @@ int BaseBattle::addPkConsumedToNextFrame(const int currRdfId, RenderFrame* nextR
 int BaseBattle::addNewPickableToNextFrame(const int currRdfId, RenderFrame* nextRdf, const uint32_t pType, const Vec3& newPos, const Vec3& newVel, const int quota, const int lifetimeRdfCount) {
     uint32_t oldNextRdfPickableCount = mNextRdfPickableCount.fetch_add(1, std::memory_order_relaxed);
     if (oldNextRdfPickableCount >= globalPrimitiveConsts->default_prealloc_pickable_capacity()) {
+        reportPreallocationOverflow("Pickable");
 #ifndef  NDEBUG
         std::ostringstream oss;
         oss << "addNewPickableToNextFrame/@currRdfId=" << currRdfId << ", oldNextRdfPickableCount=" << oldNextRdfPickableCount << ": pickable overwhelming#1";
@@ -4430,7 +4458,7 @@ void BaseBattle::elapse1RdfForChd(const int currRdfId, const uint64_t ud, Charac
 
     cd->set_flying_rdf_countdown((globalPrimitiveConsts->max_flying_rdf_cnt() == cc->flying_quota_rdf_cnt() ? globalPrimitiveConsts->max_flying_rdf_cnt() : (0 < cd->flying_rdf_countdown() ? cd->flying_rdf_countdown() - 1 : 0)));
  
-    for (int i = 0; i < cd->bullet_immune_records_size(); ++i) {
+    for (int i = 0; i < cd->bir_count(); ++i) {
         auto cand = cd->mutable_bullet_immune_records(i);
         if (globalPrimitiveConsts->terminating_bullet_id() == cand->bullet_id()) break;
         if (0 >= cand->remaining_lifetime_rdf_count()) {
@@ -4459,7 +4487,7 @@ void BaseBattle::elapse1RdfForChd(const int currRdfId, const uint64_t ud, Charac
 
     Moreover "ivs_count" can exceed either config array (see "FillInventoryFromConfig"), hence the per-index fallback below.
     */
-    for (int i = 0; i < cd->inventory_slots_size(); ++i) {
+    for (int i = 0; i < cd->ivs_count(); ++i) {
         InventorySlot* cand = cd->mutable_inventory_slots(i);
         if (InventorySlotStockType::NoneIv == cand->stock_type()) continue;
         const InventorySlotConfig* ivsConfig = nullptr;
@@ -5744,6 +5772,7 @@ void BaseBattle::batchRemoveFromPhySysAndCache(const int currRdfId, const Render
     mNextRdfDynamicTrapCount = 0;
 
     mNextRdfAimingRayCount = 0;
+    mNextRdfFulfilledTriggerCount = 0;
 }
 
 void BaseBattle::deriveCharacterOpPattern(const int currRdfId, const CharacterDownsync& currChd, const Vec3& currChdFacing, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CharacterDownsync* nextChd, bool currEffInAir, bool notDashing, const InputFrameDecoded& ifDecoded, int& outPatternId, int& outEffDx, int& outEffDy) {
@@ -5887,7 +5916,7 @@ void BaseBattle::processSingleCharacterInput(const int currRdfId, float dt, int 
         nextChd->set_flying_rdf_countdown(cc->flying_quota_rdf_cnt());
     }
 
-    if (0 < currChd.debuff_list_size()) {
+    if (0 < currChd.debuff_count()) {
         auto existingDebuff = currChd.debuff_list(globalPrimitiveConsts->debuff_array_idx_elemental());
         if (globalPrimitiveConsts->terminating_debuff_species_id() != existingDebuff.species_id()) {
             auto existingDebufConfig = globalConfigConsts->debuff_configs().at(existingDebuff.species_id());
@@ -6126,7 +6155,7 @@ void BaseBattle::processDelayedBulletSelfVel(const int currRdfId, const Characte
     }
 }
 
-void BaseBattle::postStepSingleChdStateCorrection(const int currRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult) {
+void BaseBattle::postStepSingleChdStateCorrection(const int currRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const Quat nextChdQ, const Vec3 nextChdFacing, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult) {
 
     /*
     Claim-keyed slots are re-materialized here rather than in "elapse1RdfForChd": this runs per character AFTER the
@@ -6491,12 +6520,16 @@ void BaseBattle::postStepSingleChdStateCorrection(const int currRdfId, const uin
         }
     }
 
+
+    calcAimingRay(udt, ud, *nextChd, nextChdFacing, chCollider->GetBodyID(), stepResult);
 #ifndef NDEBUG
+    /*
     if (UDT_TRAP == nextChd->ground_ud()) {
         std::ostringstream oss1;
         oss1 << "@currRdfId=" << currRdfId << ", postStepSingleChdStateCorrection/ud=" << ud << ", set nextVel=(" << nextChd->vel_x() << "," << nextChd->vel_y() << "), groundVel=(" << nextChd->ground_vel_x() << "," << nextChd->ground_vel_y() << "), nextCs = " << nextChd->ch_state() << " and nextFc = " << nextChd->frames_in_ch_state() << "; while oldNextCs = " << oldNextChState << ", oldNextEffInAir = " << oldNextEffInAir << ", cvInAir = " << cvInAir << ", currGroundUd = " << currChd.ground_ud() << ", nextGroundUd = " << nextChd->ground_ud();
         Debug::Log(oss1.str(), DColor::Orange);
     }
+    */
     /*
     if (InAirIdle1BySlipJump == oldNextChState) {
         std::ostringstream oss1;
@@ -6544,6 +6577,7 @@ void BaseBattle::leftShiftDeadNpcs(const int currRdfId, RenderFrame* nextRdf) {
     auto& characterConfigs = globalConfigConsts->character_configs();
     auto& triggerConfigs = globalConfigConsts->trigger_configs();
     int mNextRdfNpcCountVal = mNextRdfNpcCount.load();
+
     while (candI < mNextRdfNpcCountVal) {
         const NpcCharacterDownsync* candidate = &(nextRdf->npcs(candI));
         if (globalPrimitiveConsts->terminating_character_id() == candidate->id()) break;
@@ -6604,6 +6638,7 @@ void BaseBattle::leftShiftDeadNpcs(const int currRdfId, RenderFrame* nextRdf) {
         auto terminatingCand = nextRdf->mutable_npcs(aliveI);
         terminatingCand->set_id(globalPrimitiveConsts->terminating_character_id());
     }
+
     mNextRdfNpcCount = aliveI;
 }
 
@@ -6874,7 +6909,7 @@ void BaseBattle::leftShiftDeadTriggers(const int currRdfId, RenderFrame* nextRdf
 
 void BaseBattle::leftShiftDeadBlImmuneRecords(int currRdfId, CharacterDownsync* nextChd) {
     int aliveI = 0, candI = 0;
-    while (candI < nextChd->bullet_immune_records_size()) {
+    while (candI < nextChd->bir_count()) {
         const BulletImmuneRecord* cand = &(nextChd->bullet_immune_records(candI));
         if (globalPrimitiveConsts->terminating_bullet_id() == cand->bullet_id()) {
             break;
@@ -6883,11 +6918,11 @@ void BaseBattle::leftShiftDeadBlImmuneRecords(int currRdfId, CharacterDownsync* 
         while (globalPrimitiveConsts->terminating_bullet_id() != cand->bullet_id() && 0 >= cand->remaining_lifetime_rdf_count()) {
             // meets a dead "BulletImmuneRecord", moves to next
             candI++;
-            if (candI >= nextChd->bullet_immune_records_size()) break;
+            if (candI >= nextChd->bir_count()) break;
             cand = &(nextChd->bullet_immune_records(candI));
         }
 
-        if (candI >= nextChd->bullet_immune_records_size() || globalPrimitiveConsts->terminating_bullet_id() == nextChd->bullet_immune_records(candI).bullet_id()) {
+        if (candI >= nextChd->bir_count() || globalPrimitiveConsts->terminating_bullet_id() == nextChd->bullet_immune_records(candI).bullet_id()) {
             break;
         }
 
@@ -6910,7 +6945,7 @@ void BaseBattle::leftShiftDeadBlImmuneRecords(int currRdfId, CharacterDownsync* 
 
 void BaseBattle::leftShiftDeadBuffs(const int currRdfId, CharacterDownsync* nextChd) {
     int aliveI = 0, candI = 0;
-    while (candI < nextChd->buff_list_size()) {
+    while (candI < nextChd->buff_count()) {
         const Buff* cand = &(nextChd->buff_list(candI));
         if (globalPrimitiveConsts->terminating_buff_species_id() == cand->species_id()) {
             break;
@@ -6918,11 +6953,11 @@ void BaseBattle::leftShiftDeadBuffs(const int currRdfId, CharacterDownsync* next
 
         while (globalPrimitiveConsts->terminating_buff_species_id() != cand->species_id() && 0 >= cand->stock()) {
             candI++;
-            if (candI >= nextChd->buff_list_size()) break;
+            if (candI >= nextChd->buff_count()) break;
             cand = &(nextChd->buff_list(candI));
         }
 
-        if (candI >= nextChd->buff_list_size() || globalPrimitiveConsts->terminating_buff_species_id() == nextChd->buff_list(candI).species_id()) {
+        if (candI >= nextChd->buff_count() || globalPrimitiveConsts->terminating_buff_species_id() == nextChd->buff_list(candI).species_id()) {
             break;
         }
 
@@ -6946,7 +6981,7 @@ void BaseBattle::leftShiftDeadBuffs(const int currRdfId, CharacterDownsync* next
 
 void BaseBattle::leftShiftDeadDebuffs(const int currRdfId, CharacterDownsync* nextChd) {
     int aliveI = 0, candI = 0;
-    while (candI < nextChd->debuff_list_size()) {
+    while (candI < nextChd->debuff_count()) {
         const Debuff* cand = &(nextChd->debuff_list(candI));
         if (globalPrimitiveConsts->terminating_debuff_species_id() == cand->species_id()) {
             break;
@@ -6954,11 +6989,11 @@ void BaseBattle::leftShiftDeadDebuffs(const int currRdfId, CharacterDownsync* ne
 
         while (globalPrimitiveConsts->terminating_debuff_species_id() != cand->species_id() && 0 >= cand->stock()) {
             candI++;
-            if (candI >= nextChd->debuff_list_size()) break;
+            if (candI >= nextChd->debuff_count()) break;
             cand = &(nextChd->debuff_list(candI));
         }
 
-        if (candI >= nextChd->debuff_list_size() || globalPrimitiveConsts->terminating_debuff_species_id() == nextChd->debuff_list(candI).species_id()) {
+        if (candI >= nextChd->debuff_count() || globalPrimitiveConsts->terminating_debuff_species_id() == nextChd->debuff_list(candI).species_id()) {
             break;
         }
 
@@ -7252,7 +7287,7 @@ void BaseBattle::CopyRdf(const RenderFrame* from, RenderFrame* to) {
     
     for (int i = 0; i < from->players_size(); i++) {
         const PlayerCharacterDownsync* fromSingle = &(from->players(i));
-        PlayerCharacterDownsync * toSingle = i < to->players_size() ? to->mutable_players(i) : to->add_players();
+        PlayerCharacterDownsync * toSingle = to->mutable_players(i);
         CopyPlayerChd(fromSingle, toSingle);
     }
     if (from->players_size() < to->players_size()) {
@@ -7260,9 +7295,10 @@ void BaseBattle::CopyRdf(const RenderFrame* from, RenderFrame* to) {
         toSingle->set_join_index(globalPrimitiveConsts->magic_join_index_invalid());
     }
 
-    for (int i = 0; i < from->npcs_size(); i++) {
+    if (from->npc_count() > to->npcs_size()) { reportPreallocationOverflow("Npc"); }
+    for (int i = 0; i < from->npc_count() && i < to->npcs_size(); i++) {
         const NpcCharacterDownsync* fromSingle = &(from->npcs(i));
-        NpcCharacterDownsync* toSingle = i < to->npcs_size() ? to->mutable_npcs(i) : to->add_npcs();
+        NpcCharacterDownsync* toSingle = to->mutable_npcs(i);
         CopyNpcChd(fromSingle, toSingle);
     }
     if (to->npc_count() < to->npcs_size()) {
@@ -7270,9 +7306,10 @@ void BaseBattle::CopyRdf(const RenderFrame* from, RenderFrame* to) {
         toSingle->set_id(globalPrimitiveConsts->terminating_character_id());
     }
 
-    for (int i = 0; i < from->bullets_size(); i++) {
+    if (from->bullet_count() > to->bullets_size()) { reportPreallocationOverflow("Bullet"); }
+    for (int i = 0; i < from->bullet_count() && i < to->bullets_size(); i++) {
         const Bullet* fromSingle = &(from->bullets(i));
-        Bullet* toSingle = i < to->bullets_size() ? to->mutable_bullets(i) : to->add_bullets();
+        Bullet* toSingle = to->mutable_bullets(i);
         CopyBullet(fromSingle, toSingle);
     }
     if (to->bullet_count() < to->bullets_size()) {
@@ -7280,9 +7317,10 @@ void BaseBattle::CopyRdf(const RenderFrame* from, RenderFrame* to) {
         toSingle->set_id(globalPrimitiveConsts->terminating_bullet_id());
     }
 
-    for (int i = 0; i < from->dynamic_traps_size(); i++) {
+    if (from->dynamic_trap_count() > to->dynamic_traps_size()) { reportPreallocationOverflow("Trap"); }
+    for (int i = 0; i < from->dynamic_trap_count() && i < to->dynamic_traps_size(); i++) {
         const Trap* fromSingle = &(from->dynamic_traps(i));
-        Trap* toSingle = i < to->dynamic_traps_size() ? to->mutable_dynamic_traps(i) : to->add_dynamic_traps();
+        Trap* toSingle = to->mutable_dynamic_traps(i);
         CopyTrap(fromSingle, toSingle);
     }
     if (to->dynamic_trap_count() < to->dynamic_traps_size()) {
@@ -7290,9 +7328,10 @@ void BaseBattle::CopyRdf(const RenderFrame* from, RenderFrame* to) {
         toSingle->set_id(globalPrimitiveConsts->terminating_trap_id());
     }
 
-    for (int i = 0; i < from->triggers_size(); i++) {
+    if (from->trigger_count() > to->triggers_size()) { reportPreallocationOverflow("Trigger"); }
+    for (int i = 0; i < from->trigger_count() && i < to->triggers_size(); i++) {
         const Trigger* fromSingle = &(from->triggers(i));
-        Trigger* toSingle = i < to->triggers_size() ? to->mutable_triggers(i) : to->add_triggers();
+        Trigger* toSingle = to->mutable_triggers(i);
         CopyTrigger(fromSingle, toSingle);
     }
     if (to->trigger_count() < to->triggers_size()) {
@@ -7300,9 +7339,10 @@ void BaseBattle::CopyRdf(const RenderFrame* from, RenderFrame* to) {
         toSingle->set_id(globalPrimitiveConsts->terminating_trigger_id());
     }
 
-    for (int i = 0; i < from->pickables_size(); i++) {
+    if (from->pickable_count() > to->pickables_size()) { reportPreallocationOverflow("Pickable"); }
+    for (int i = 0; i < from->pickable_count() && i < to->pickables_size(); i++) {
         const Pickable* fromSingle = &(from->pickables(i));
-        Pickable* toSingle = i < to->pickables_size() ? to->mutable_pickables(i) : to->add_pickables();
+        Pickable* toSingle = to->mutable_pickables(i);
         CopyPickable(fromSingle, toSingle);
     }
     if (to->pickable_count() < to->pickables_size()) {
@@ -7366,7 +7406,7 @@ void BaseBattle::CopyChd(const CharacterDownsync* from, CharacterDownsync* to) {
 
     // Buff list
     to->set_buff_count(from->buff_count());
-    for (int i = 0; i < from->buff_list_size(); i++) {
+    for (int i = 0; i < from->buff_count(); i++) {
         const Buff* fromSingle = &(from->buff_list(i));
         Buff* toSingle = i < to->buff_list_size() ? to->mutable_buff_list(i) : to->add_buff_list();
         toSingle->CopyFrom(*fromSingle); // All primitive types, no memory alloc/free would happen
@@ -7378,7 +7418,7 @@ void BaseBattle::CopyChd(const CharacterDownsync* from, CharacterDownsync* to) {
 
     // Debuff list
     to->set_debuff_count(from->debuff_count());
-    for (int i = 0; i < from->debuff_list_size(); i++) {
+    for (int i = 0; i < from->debuff_count(); i++) {
         const Debuff* fromSingle = &(from->debuff_list(i));
         Debuff* toSingle = i < to->debuff_list_size() ? to->mutable_debuff_list(i) : to->add_debuff_list();
         toSingle->CopyFrom(*fromSingle); // All primitive types, no memory alloc/free would happen
@@ -7397,29 +7437,34 @@ void BaseBattle::CopyChd(const CharacterDownsync* from, CharacterDownsync* to) {
         ClearInventorySlot(to->mutable_atk1_magazine());
     }
     if (from->has_atk1_magazine()) {
-        to->mutable_atk1_magazine()->MergeFrom(from->atk1_magazine());
+        to->mutable_atk1_magazine()->CopyFrom(from->atk1_magazine());
     }
 
     if (to->has_super_atk_gauge()) {
         ClearInventorySlot(to->mutable_super_atk_gauge());
     }
     if (from->has_super_atk_gauge()) {
-        to->mutable_super_atk_gauge()->MergeFrom(from->super_atk_gauge());
+        to->mutable_super_atk_gauge()->CopyFrom(from->super_atk_gauge());
     }
 
     to->set_ivs_count(from->ivs_count());
-    for (int i = 0; i < from->inventory_slots_size(); i++) {
+    for (int i = 0; i < from->ivs_count(); i++) {
         const InventorySlot* fromSingle = &(from->inventory_slots(i));
         InventorySlot* toSingle = i < to->inventory_slots_size() ? to->mutable_inventory_slots(i) : to->add_inventory_slots();
         toSingle->CopyFrom(*fromSingle); // All primitive types, no memory alloc/free would happen
     }
     /*
-    [REMINDER] No tail cleanup is needed here -- "FillInventoryFromConfig" guarantees "ivs_count == inventory_slots_size()" by trimming trailing "NoneIv" slots, and "inventory_slots" is never left-shifted (each slot keeps its fixed index for the whole battle).
+    [REMINDER] Reads are bounded by "ivs_count"; the destination's tail beyond the count is capacity and is kept, but the
+    slot AT "ivs_count" is cleared to "NoneIv" as the terminator (frame-log cross-check convention, same as
+    "buff_list"/"debuff_list"/"bullet_immune_records"), and "inventory_slots" is never left-shifted.
     */
+    if (0 < to->inventory_slots_size() && to->ivs_count() < to->inventory_slots_size()) {
+        ClearInventorySlot(to->mutable_inventory_slots(to->ivs_count()));
+    }
 
     // Bullet immune records
     to->set_bir_count(from->bir_count());
-    for (int i = 0; i < from->bullet_immune_records_size(); i++) {
+    for (int i = 0; i < from->bir_count(); i++) {
         const BulletImmuneRecord* fromSingle = &(from->bullet_immune_records(i));
         BulletImmuneRecord* toSingle = i < to->bullet_immune_records_size() ? to->mutable_bullet_immune_records(i) : to->add_bullet_immune_records();
         toSingle->CopyFrom(*fromSingle);  // All primitive types, no memory alloc/free would happen
@@ -7601,7 +7646,7 @@ bool BaseBattle::FillInventoryFromConfig(const CharacterConfig* chConfig, Charac
 
     1. "effSlotCnt" is capped by the count of addressable slots, i.e. "inputPatternToSlotIndex.size()", so that no slot could exist without a way to activate it.
     2. The base "CharacterConfig.init_inventory_slots" is applied first, then "CharacterBattleSpecificConfig.init_inventory_slots" overrides it PER INDEX. A "NoneIv" override entry at an index means "override delete", i.e. that index becomes unusable.
-    3. Trailing "NoneIv" slots are trimmed afterwards, hence an index deleted by the override can NEVER be used during the whole battle, while "NoneIv" slots in the MIDDLE keep occupying their fixed index.
+    3. Trailing "NoneIv" slots are excluded from "ivs_count" afterwards (they stay in "inventory_slots" as cleared capacity), hence an index deleted by the override can NEVER be used during the whole battle, while "NoneIv" slots in the MIDDLE keep occupying their fixed index.
 
     See "elapse1RdfForChd" for the matching per-index config fallback.
     */
@@ -7634,20 +7679,35 @@ bool BaseBattle::FillInventoryFromConfig(const CharacterConfig* chConfig, Charac
         }
     }
 
-    // Trim trailing "NoneIv" slots, then derive "ivs_count" -- kindly note that "NoneIv" slots in the middle are kept as-is.
+    /*
+    [REMINDER] Only the prefix [0, effSlotCnt) was cleared & filled by this call. The slots at [effSlotCnt,
+    inventory_slots_size()) are untouched CAPACITY (possibly stale non-"NoneIv" content from a larger previous
+    occupant/count or a "grantAdhocSkillToInventory" bump) and must not feed the count: scan the prepared prefix only,
+    and note that "NoneIv" slots in the middle of it are kept as-is.
+    */
     int lastNonEmptySlotIdx = -1;
-    for (int k = mutableChd->inventory_slots_size() - 1; k >= 0; k--) {
+    for (int k = effSlotCnt - 1; k >= 0; k--) {
         if (InventorySlotStockType::NoneIv != mutableChd->inventory_slots(k).stock_type()) {
             lastNonEmptySlotIdx = k;
             break;
         }
     }
     const int newSlotCnt = (lastNonEmptySlotIdx + 1);
-    while (newSlotCnt < mutableChd->inventory_slots_size()) {
-        // [REMINDER] Protobuf C++ generates no "remove_<repeated>(idx)"; "RemoveLast()" is the exact equivalent for the trailing element.
-        mutableChd->mutable_inventory_slots()->RemoveLast();
-    }
+    /*
+    [WARNING] Derive "ivs_count" only; DO NOT "RemoveLast()" the trailing "NoneIv" slots. They are cleared capacity: trimming
+    makes a ring cell's "inventory_slots_size()" a function of its history (a cell trimmed by 2 slots then gets rotated back
+    to hold a larger inventory, so the copy from the previous rdf has to re-grow it via "add_inventory_slots()", allocating
+    new slot objects on the arena every rotation). Keep the tail as capacity like the other nested arrays.
+    */
     mutableChd->set_ivs_count(newSlotCnt);
+    /*
+    [REMINDER] Redundant boundary marker for the frame-log cross-check: the slot at "newSlotCnt" (when the array has
+    capacity beyond the count) is cleared to "NoneIv", the same terminator convention as "buff_list"/"debuff_list"/
+    "bullet_immune_records". It is capacity, not content.
+    */
+    if (newSlotCnt < mutableChd->inventory_slots_size()) {
+        ClearInventorySlot(mutableChd->mutable_inventory_slots(newSlotCnt));
+    }
 
     return true;
 }
@@ -7660,7 +7720,7 @@ void BaseBattle::CopyBullet(const Bullet* from, Bullet* to) {
 void BaseBattle::CopyTrap(const Trap* from, Trap* to) {
     // Bullet immune records
     to->set_bir_count(from->bir_count());
-    for (int i = 0; i < from->bullet_immune_records_size(); i++) {
+    for (int i = 0; i < from->bir_count(); i++) {
         const BulletImmuneRecord* fromSingle = &(from->bullet_immune_records(i));
         BulletImmuneRecord* toSingle = i < to->bullet_immune_records_size() ? to->mutable_bullet_immune_records(i) : to->add_bullet_immune_records();
         toSingle->CopyFrom(*fromSingle);  // All primitive types, no memory alloc/free would happen
@@ -7710,6 +7770,35 @@ void BaseBattle::CopyTrigger(const Trigger* from, Trigger* to) {
 void BaseBattle::CopyPickable(const Pickable* from, Pickable* to) {
     // All primitive
     to->CopyFrom(*from);
+}
+
+void BaseBattle::copyStepResult(const StepResult* from, StepResult* to) {
+    /*
+    [WARNING] "aiming_rays" and "fulfilled_triggers" are preallocated arrays (see "FrontendBattle::ArenaAllocStepResult"
+    and "BackendBattle::ArenaAllocStepResult") whose lengths are reported by "aiming_ray_count"/"fulfilled_triggers_cnt",
+    so they are copied by slot & count -- "clear_*"/"add_*" would grow the repeated fields instead. All "AimingRay" and
+    "Trigger" fields are primitive. The counts are clamped to the source/destination slot capacities so an oversized
+    snapshot truncates instead of writing out of bounds when JPH_ASSERT is compiled out.
+    [WARNING] "prepared_trigger_uds" is cleared and refilled in place because "to" lives on an arena ("pbSemiPermAllocator"
+    for the stepResultBuffer): RepeatedField::Clear keeps the capacity, whereas freeing and regrowing would allocate
+    fresh arena memory on every copy and never hand the old blocks back.
+    */
+    const uint32_t rayCount = std::min(from->aiming_ray_count(), (uint32_t)to->aiming_rays_size());
+    to->set_aiming_ray_count(rayCount);
+    for (uint32_t k = 0; k < rayCount; ++k) {
+        to->mutable_aiming_rays(k)->CopyFrom(from->aiming_rays(k));
+    }
+
+    const uint32_t fromTrCnt = std::min(from->fulfilled_triggers_cnt(), (uint32_t)to->fulfilled_triggers_size());
+    to->set_fulfilled_triggers_cnt(fromTrCnt);
+    for (uint32_t i = 0; i < fromTrCnt; ++i) {
+        CopyTrigger(&(from->fulfilled_triggers(i)), to->mutable_fulfilled_triggers(i));
+    }
+
+    to->clear_prepared_trigger_uds(); // [WARNING] RepeatedField::Clear keeps the capacity
+    for (int i = 0; i < from->prepared_trigger_uds_size(); ++i) {
+        to->add_prepared_trigger_uds(from->prepared_trigger_uds(i));
+    }
 }
 
 const google::protobuf::Map<int32_t, uint32_t>* BaseBattle::effectiveInitSkillTransit(const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride) const {
@@ -8037,7 +8126,7 @@ bool BaseBattle::useInventorySlot(const int currRdfId, RenderFrame* nextRdf, con
     outSkill = nullptr;
     outPivotBc = nullptr;
 
-    if (0 > slotArrIdx || slotArrIdx >= currChd.inventory_slots_size()) return false;
+    if (0 > slotArrIdx || slotArrIdx >= currChd.ivs_count()) return false;
 
     const InventorySlot& currSlot = currChd.inventory_slots(slotArrIdx);
     if (InventorySlotStockType::NoneIv == currSlot.stock_type()) return false;
@@ -8069,7 +8158,13 @@ bool BaseBattle::grantAdhocSkillToInventory(const uint32_t adhocSkillId, const i
     const int slotArrIdx = slotIdxIt->second;
 
     while (nextChd->inventory_slots_size() <= slotArrIdx) nextChd->add_inventory_slots();
-    if (nextChd->ivs_count() <= slotArrIdx) nextChd->set_ivs_count(slotArrIdx + 1);
+    if (nextChd->ivs_count() <= slotArrIdx) {
+        nextChd->set_ivs_count(slotArrIdx + 1);
+        // [REMINDER] Redundant "NoneIv" terminator at the new count (frame-log cross-check convention).
+        if (nextChd->ivs_count() < nextChd->inventory_slots_size()) {
+            ClearInventorySlot(nextChd->mutable_inventory_slots(nextChd->ivs_count()));
+        }
+    }
 
     InventorySlot* slot = nextChd->mutable_inventory_slots(slotArrIdx);
     if (InventorySlotStockType::NoneIv == slot->stock_type()) {
@@ -8354,7 +8449,7 @@ void BaseBattle::calcChdShapeByChState(const CharacterState chState, const uint6
     }
 }
 
-void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, const float dt, const uint64_t ud, const uint64_t udt, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CH_COLLIDER_T* single, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, bool& groundBodyIsChCollider, bool& isDead, bool& cvOnWall, bool& cvSupported, bool& cvInAir, bool& inJumpStartupOrJustEnded, CharacterBase::EGroundState& cvGroundState, InputInducedMotion* inputInducedMotion, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff) {
+void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, const float dt, const uint64_t ud, const uint64_t udt, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CH_COLLIDER_T* single, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, bool& groundBodyIsChCollider, bool& isDead, bool& cvOnWall, bool& cvSupported, bool& cvInAir, bool& inJumpStartupOrJustEnded, CharacterBase::EGroundState& cvGroundState, InputInducedMotion* inputInducedMotion, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff, Quat& outNextChdQ, Vec3& outNextChdFacing) {
     const BodyID bodyID = single->GetBodyID();
 
     RVec3 newPos;
@@ -8362,14 +8457,9 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
     single->GetPositionAndRotation(newPos, newRot, false);
     auto newOverallVel = single->GetLinearVelocity(false);
 
-    /*
-    [TODO] For damage taking, calculate all "hurtboxUds (by BaseBattleCollisionFilter::calcXxxHurtboxUserData)" and "sheldboxUds (by BaseBattleCollisionFilter::calcXxxShieldboxUserData)", then traverse and aggregate over "transientUdToCollisionUdHolder[each hurtboxUd/shieldboxUd]".
-    */
-    Quat nextChdQ;
-    Vec3 nextChdFacing;
-    calcChdFacing(*nextChd, nextChdQ, nextChdFacing);
+    calcChdFacing(*nextChd, outNextChdQ, outNextChdFacing);
 
-    CharacterContactPushbackCollector collector(currRdfId, nextRdf, biNoLock, ud, udt, bodyID, &currChd, cc, nextChd, single->GetUp(), newPos, this, inputInducedMotion, currIsFlying, nextChdFacing); // Aggregates "CharacterBase.mGroundXxx" properties in a same "KernelThread"
+    CharacterContactPushbackCollector collector(currRdfId, nextRdf, biNoLock, ud, udt, bodyID, &currChd, cc, nextChd, single->GetUp(), newPos, this, inputInducedMotion, currIsFlying, outNextChdFacing); // Aggregates "CharacterBase.mGroundXxx" properties in a same "KernelThread"
     
     bool inJumpStartup = isInJumpStartup(*nextChd, cc);
     bool inBlownUpStartup = isInBlownUpStartup(currChd, cc);
@@ -8544,7 +8634,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
 
                     }
                 }
-            } else if (UDT_PICKABLE == udtRhs) {
+            } else if (UDT_PICKABLE == udtRhs && CharacterState::Dying != nextChd->ch_state()) {
                 const Pickable* currPk = transientUdToCurrPickable.at(udRhs);
                 // [WARNING] Decrement of "quota" will be done in "pickable-post-physics-update" for thread-safety
                 int newPickableId = addPkConsumedToNextFrame(currRdfId, nextRdf, currPk, ud);
@@ -8653,7 +8743,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
             holder->GetUd_NotThreadSafe(blVerdictFirstJs[m], udRhs, contactPointsLhs, worldSpaceNormIntoPeer, peerBodyID, peerSubShapeID, selfSubShapeID);
             bool shouldSkipGroundServing = true;
             bool shouldSkipWallServing = true;
-            handleLhsCharacterCollisionWithRhsBullet(currRdfId, nextRdf, ud, udt, &currChd, currIsFlying, nextChd, nextChdFacing,
+            handleLhsCharacterCollisionWithRhsBullet(currRdfId, nextRdf, ud, udt, &currChd, currIsFlying, nextChd, outNextChdFacing,
                 blVerdictUds[m], UDT_BL, contactPointsLhs, blVerdictYields[m], blVerdictAbsorbs[m],
                 newEffDebuffSpeciesId, newEffDamage, newEffAtked, newEffBlownUp, newEffFramesToRecover, newEffDef1QuotaReduction, newEffPushbackVelX, newEffPushbackVelY, outClosestOffenderUd, outClosestOffenderBulletTeamId, outClosestOffenderScore, outClosestOffenderPosDiff, shouldSkipGroundServing, shouldSkipWallServing);
             if (!shouldSkipGroundServing || !shouldSkipWallServing) {
@@ -8711,7 +8801,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
     groundBodyIsChCollider = transientUdToChCollider.count(newGroundUd);
     if (!collector.mWallBodyID.IsInvalid() && !transientSpringUds.count(collector.mWallUd) && !transientSlipJumpableUds.count(collector.mWallUd) && !transientUdToStairsP.count(collector.mWallUd) && !transientUdToStairsN.count(collector.mWallUd) && !transientWallGrabProhibitingUds.count(collector.mWallUd)) {
         // Possibly on wall
-        float wallNormalAlignment = nextChdFacing.Dot(collector.mWallNormal);
+        float wallNormalAlignment = outNextChdFacing.Dot(collector.mWallNormal);
         if (groundBodyIsChCollider) {
             cvOnWall = (0 > wallNormalAlignment);
         } else {
@@ -9028,7 +9118,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
 
     const bool isSingleCapsule = (0 == cc->parts_size());
     if (isSingleCapsule && !isDead && cc->crouching_enabled() && cvSupported && isCrouching(currChd.ch_state(), cc) && !isCrouching(oldNextChState, cc)) {
-        CharacterContactPushbackCollector crouchCollector(currRdfId, nextRdf, biNoLock, ud, udt, bodyID, &currChd, cc, nextChd, single->GetUp(), newPos, this, inputInducedMotion, currIsFlying, nextChdFacing);
+        CharacterContactPushbackCollector crouchCollector(currRdfId, nextRdf, biNoLock, ud, udt, bodyID, &currChd, cc, nextChd, single->GetUp(), newPos, this, inputInducedMotion, currIsFlying, outNextChdFacing);
         const RotatedTranslatedShape* currShape = static_cast<const RotatedTranslatedShape*>(single->GetShape());
         const CapsuleShape* currInnerShape = static_cast<const CapsuleShape*>(currShape->GetInnerShape());
 
@@ -9205,10 +9295,7 @@ void BaseBattle::stepOtherSingleTriggerState(const int currRdfId, const Trigger&
 
         nextTrigger->set_frames_in_state(0);
 
-        auto* fulfilledTrigger = stepResult->add_fulfilled_triggers();
-        CopyTrigger(&currTrigger, fulfilledTrigger);
-        auto mutableFulfilledTriggerIds = stepResult->mutable_fulfilled_trigger_ids();
-        mutableFulfilledTriggerIds->insert({ steppingTriggerId, true});
+        recordFulfilledTrigger(stepResult, &currTrigger);
 
         if (globalPrimitiveConsts->trts().flip_flop() == currTrigger.trt()) {
             nextTrigger->set_main_cycle_mask_to_fulfill(1);
@@ -9338,10 +9425,7 @@ void BaseBattle::stepSingleIndiWavePickableSpawner(const int currRdfId, const Tr
         Debug::Log(oss.str(), DColor::Orange);
 #endif
 
-        Trigger* fulfilledTrigger = stepResult->add_fulfilled_triggers();
-        CopyTrigger(&currTrigger, fulfilledTrigger); 
-        auto mutableFulfilledTriggerIds = stepResult->mutable_fulfilled_trigger_ids();
-        mutableFulfilledTriggerIds->insert({steppingTriggerId, true});
+        recordFulfilledTrigger(stepResult, &currTrigger); 
     } else if (mainCycleFulfilled) {
         int newQuota = oldQuota - 1;
         if (0 > newQuota) {
@@ -9362,10 +9446,7 @@ void BaseBattle::stepSingleIndiWavePickableSpawner(const int currRdfId, const Tr
         Debug::Log(oss.str(), DColor::Orange);
 #endif
 
-        Trigger* fulfilledTrigger = stepResult->add_fulfilled_triggers();
-        CopyTrigger(&currTrigger, fulfilledTrigger); 
-        auto mutableFulfilledTriggerIds = stepResult->mutable_fulfilled_trigger_ids();
-        mutableFulfilledTriggerIds->insert({steppingTriggerId, true});
+        recordFulfilledTrigger(stepResult, &currTrigger); 
     } else if (subCycleCooledDown) {
         nextTrigger->set_state(TriggerState::TrSubCycleReady);
         nextTrigger->set_frames_in_state(0);
@@ -9476,10 +9557,7 @@ void BaseBattle::stepSingleIndiWaveNpcSpawner(const int currRdfId, const Trigger
         Debug::Log(oss.str(), DColor::Orange);
 #endif
 
-        Trigger* fulfilledTrigger = stepResult->add_fulfilled_triggers();
-        CopyTrigger(&currTrigger, fulfilledTrigger); 
-        auto mutableFulfilledTriggerIds = stepResult->mutable_fulfilled_trigger_ids();
-        mutableFulfilledTriggerIds->insert({steppingTriggerId, true});
+        recordFulfilledTrigger(stepResult, &currTrigger); 
     } else if (mainCycleFulfilled) {
         int newQuota = oldQuota - 1;
         if (0 > newQuota) {
@@ -9501,10 +9579,7 @@ void BaseBattle::stepSingleIndiWaveNpcSpawner(const int currRdfId, const Trigger
         Debug::Log(oss.str(), DColor::Orange);
 #endif
 
-        Trigger* fulfilledTrigger = stepResult->add_fulfilled_triggers();
-        CopyTrigger(&currTrigger, fulfilledTrigger); 
-        auto mutableFulfilledTriggerIds = stepResult->mutable_fulfilled_trigger_ids();
-        mutableFulfilledTriggerIds->insert({steppingTriggerId, true});
+        recordFulfilledTrigger(stepResult, &currTrigger); 
     } else if (subCycleCooledDown) {
         nextTrigger->set_state(TriggerState::TrSubCycleReady);
         nextTrigger->set_frames_in_state(0);
@@ -9973,3 +10048,91 @@ void BaseBattle::FindBulletConfig(const uint32_t skillId, const uint32_t skillHi
     const BulletConfig& targetBlConfig = outSkill->hits(skillHit - 1);
     outBulletConfig = &targetBlConfig;
 }
+
+void BaseBattle::calcAimingRay(const uint64_t udt, const uint64_t ud, const CharacterDownsync& nextChd, const Vec3 nextChdFacing, const BodyID& selfBodyID, StepResult* stepResult) {
+    const CharacterConfig* cc = getCc(nextChd.species_id());
+    const CharacterBattleSpecificConfig* chOverride = getChOverride(ud);
+    bool aimingRayWanted = false;
+    if (nullptr != stepResult && cc->aiming_ray_at_target()) {
+        if (globalPrimitiveConsts->no_skill() != nextChd.active_skill_id() && globalPrimitiveConsts->no_skill_hit() != nextChd.active_skill_hit()) {
+            const Skill* activeSkill = nullptr;
+            const BulletConfig* activeBlConfig = nullptr;
+            FindBulletConfig(nextChd.active_skill_id(), nextChd.active_skill_hit(), activeSkill, activeBlConfig, globalConfigConsts->skill_configs());
+            aimingRayWanted = (nullptr != activeBlConfig && nextChd.frames_in_ch_state() <= activeBlConfig->startup_frames());
+        }
+
+        if (!aimingRayWanted && 0 != nextChd.locking_on_ud()) {
+            auto nextNpcIt = transientUdToNextNpc.find(ud);
+            if (nextNpcIt != transientUdToNextNpc.end() && isHuntingNpcGoal(nextNpcIt->second->goal_as_npc())) {
+                const CharacterDownsync* lockingOnChd = immutableCurrChdPtrFromUd(nextChd.locking_on_ud());
+                if (nullptr != lockingOnChd) {
+                    const Vec3 relativePosToLockingOnUd(lockingOnChd->x() - nextChd.x(), lockingOnChd->y() - nextChd.y(), lockingOnChd->z() - nextChd.z());
+                    aimingRayWanted = (0 < relativePosToLockingOnUd.Dot(nextChdFacing));
+                }
+            }
+        }
+    }
+    /*
+    A dead or dying character cannot fire, so it needs no aiming ray -- and skipping it here avoids the raycast entirely.
+    "hp" is checked as well because a corpse spends a few RDFs in "Atked1"/"InAirAtked1" before "Dying" starts.
+    */
+    if (nullptr != stepResult && 0 < nextChd.hp() && CharacterState::Dying != nextChd.ch_state() && (((cc->has_btn_b_charging() && globalPrimitiveConsts->btn_b_holding_rdf_cnt_threshold_2() < nextChd.btn_b_holding_rdf_cnt())) || aimingRayWanted)) {
+        auto nextChState = nextChd.ch_state();
+        bool nextNotDashing = BaseBattleCollisionFilter::chIsNotDashing(nextChd);
+        bool nextDashing = !nextNotDashing;
+        bool nextWalking = walkingSet.count(nextChState);
+        bool nextEffInAir = isEffInAir(nextChd, nextNotDashing);
+        bool nextOnWall = onWallSet.count(nextChState);
+        bool nextCrouching = isCrouching(nextChState, cc);
+        // Preview the skill the next "useSkill" would fire: per-ud override first, then the skill-tree ladder on top,
+        // so a cell that only the mask supplies still gets its aiming ray instead of silently skipping it.
+        int potentialEncodedPattern = (int)EncodePatternForInitSkill(globalPrimitiveConsts->pattern_released_b(), nextEffInAir, nextCrouching, nextOnWall, nextDashing, nextWalking, false, false, false);
+        const auto* initSkillDict = effectiveInitSkillTransit(cc, chOverride);
+
+        // [AIMING RAY] An NPC never releases "PatternB", so the "PatternReleasedB" preview above always misses his
+        // transit map (which only carries "PatternB" keys) and would skip the ray entirely. Fall back to the PatternB skill.
+        if (cc->aiming_ray_at_target() && !initSkillDict->count(potentialEncodedPattern)) {
+            potentialEncodedPattern = (int)EncodePatternForInitSkill(globalPrimitiveConsts->pattern_b(), nextEffInAir, nextCrouching, nextOnWall, nextDashing, nextWalking, false, false, false);
+        }
+
+        const auto potentialIt = initSkillDict->find(potentialEncodedPattern);
+        const int potentialBaseSkillId = (potentialIt == initSkillDict->end() ? static_cast<int>(globalPrimitiveConsts->no_skill()) : static_cast<int>(potentialIt->second));
+        const uint32_t potentialSkillId = static_cast<uint32_t>(skillTreeLookup(cc, nextChd.skill_tree_state(), potentialEncodedPattern, potentialBaseSkillId));
+        if (globalConfigConsts->skill_configs().count(potentialSkillId)) {
+            const Skill& potentialSkillConfig = globalConfigConsts->skill_configs().at(potentialSkillId);
+            const BulletConfig& potentialBulletConfig = potentialSkillConfig.hits(0);
+            AimingRayBodyFilter aimingRayCastBodyFilter(((const CharacterDownsync*)&nextChd), (const CharacterDownsync*)&nextChd, selfBodyID, ud, udt, this);
+
+            JPH::Quat offenderEffQ = 0 < nextChdFacing.GetX() ? cIdentityQ : cTurnbackAroundYAxis;
+            if (OnWallAtk1 == potentialSkillConfig.bound_ch_state()) {
+                offenderEffQ = cTurnbackAroundYAxis * offenderEffQ;
+            }
+            JPH::Quat offenderEffAimingQ = JPH::Quat(nextChd.aiming_q_x(), nextChd.aiming_q_y(), nextChd.aiming_q_z(), nextChd.aiming_q_w()) * offenderEffQ;
+
+            Vec3 blInitOffset(potentialBulletConfig.hitbox_offset_x(), potentialBulletConfig.hitbox_offset_y(), 0);
+            Vec3 blEffOffset = offenderEffAimingQ * blInitOffset;
+
+            RVec3 potentialBulletStPos(nextChd.x() + blEffOffset.GetX(), nextChd.y() + blEffOffset.GetY(), nextChd.z());
+            Vec3 blEffAiming = offenderEffAimingQ * cXAxis;
+            RVec3 potentialAimingRayFacingVec = globalPrimitiveConsts->default_aiming_ray_length() * blEffAiming;
+            RRayCast ray(potentialBulletStPos, potentialAimingRayFacingVec);
+            RayCastResult rcResult;
+            narrowPhaseQueryNoLock->CastRay(ray, rcResult, {}, {}, aimingRayCastBodyFilter); // [REMINDER] "RayCast direction" MUST come with a magnitude, i.e. DON'T just use a normalized vector!
+            const uint32_t slotIdx = mNextRdfAimingRayCount.fetch_add(1, std::memory_order_relaxed);
+            AimingRay* newAimingRay = mutablePreallocatedSlot(stepResult->mutable_aiming_rays(), slotIdx);
+            if (nullptr != newAimingRay) {
+                newAimingRay->set_offender_ud(ud);
+                newAimingRay->set_offender_udt(udt);
+                newAimingRay->set_st_x(potentialBulletStPos.GetX());
+                newAimingRay->set_st_y(potentialBulletStPos.GetY());
+                newAimingRay->set_st_z(potentialBulletStPos.GetZ());
+                newAimingRay->set_ed_x(potentialBulletStPos.GetX()+rcResult.mFraction*potentialAimingRayFacingVec.GetX());
+                newAimingRay->set_ed_y(potentialBulletStPos.GetY()+rcResult.mFraction*potentialAimingRayFacingVec.GetY());
+                newAimingRay->set_ed_z(potentialBulletStPos.GetZ()+rcResult.mFraction*potentialAimingRayFacingVec.GetZ());
+            } else {
+                --mNextRdfAimingRayCount;
+            }
+        }
+    }
+}
+

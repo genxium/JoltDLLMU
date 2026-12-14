@@ -1,4 +1,4 @@
-#include "BackendBattle.h"
+﻿#include "BackendBattle.h"
 
 bool BackendBattle::ResetStartRdf(char* inBytes, int inBytesCnt) {
     bool res = BaseBattle::ResetStartRdf(inBytes, inBytesCnt);
@@ -32,6 +32,17 @@ void BackendBattle::produceDownsyncSnapshot(uint64_t unconfirmedMask, int stIfdI
             downsyncSnapshotHolder->set_ref_rdf_id(dynamicsRdfId); // [WARNING] Unlike [DLLMU-v2.3.4](https://github.com/genxium/DelayNoMoreUnity/blob/v2.3.4/backend/Battle/Room.cs#L1248), we're only sure that "dynamicsRdfId" exists in "rdfBuffer" in the extreme case of "StFrameId eviction upon DryPut()". Moreover the use of "DownsyncSnapshot.ref_rdf" is de-coupled from "DownsyncSnapshot.ifd_batch", i.e. no need to guarantee that "DownsyncSnapshot.ref_rdf" is using one of "DownsyncSnapshot.ifd_batch" for frontend. 
 
             downsyncSnapshotHolder->unsafe_arena_set_allocated_ref_rdf(refRdf); // [WARNING] Intentionally avoids memory copy in all possible cases.
+
+            /*
+            [WARNING] The step result is the transition INTO "dynamicsRdfId" (trigger reports and aiming rays: the
+            authoritative side computes them too, see "BackendBattle::ArenaAllocStepResult"). A frontend that only
+            takes "ref_rdf" keeps its own locally predicted step result for that rdf, which is stale for trigger
+            reports.
+            */
+            StepResult* refStepResult = stepResultBuffer.GetByFrameId(dynamicsRdfId);
+            JPH_ASSERT(nullptr != refStepResult);
+            JPH_ASSERT(!downsyncSnapshotHolder->has_ref_step_result()); // [WARNING] Must have been released by far
+            downsyncSnapshotHolder->unsafe_arena_set_allocated_ref_step_result(refStepResult);
         }
         *pOutResult = downsyncSnapshotHolder; 
     }
@@ -45,6 +56,9 @@ void BackendBattle::produceDownsyncSnapshot(uint64_t unconfirmedMask, int stIfdI
 void BackendBattle::releaseDownsyncSnapshotArenaOwnership(DownsyncSnapshot* downsyncSnapshot) {
     if (downsyncSnapshot->has_ref_rdf()) {
         downsyncSnapshot->unsafe_arena_release_ref_rdf(); // There's no need to duplicate just for returning an unused local variable, I have the pointer I need in "rdfBuffer"
+    }
+    if (downsyncSnapshot->has_ref_step_result()) {
+        downsyncSnapshot->unsafe_arena_release_ref_step_result(); // [WARNING] Same borrowing rule as "ref_rdf"
     }
     google::protobuf::RepeatedPtrField<InputFrameDownsync>* mutableIfdBatch = downsyncSnapshot->mutable_ifd_batch();
     while (!mutableIfdBatch->empty()) {

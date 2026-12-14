@@ -1,4 +1,4 @@
-#include "FrontendBattle.h"
+﻿#include "FrontendBattle.h"
 
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
@@ -108,6 +108,7 @@ bool FrontendBattle::OnDownsyncSnapshotReceived(const DownsyncSnapshot* downsync
             while (rdfBuffer.EdFrameId <= refRdfId) {
                 int gapRdfId = rdfBuffer.EdFrameId; 
                 RenderFrame* holder = rdfBuffer.DryPut();
+                preallocateRdfArrays(holder);
                 holder->set_id(gapRdfId);
             }
 
@@ -118,6 +119,19 @@ bool FrontendBattle::OnDownsyncSnapshotReceived(const DownsyncSnapshot* downsync
             RenderFrame* targetHolder = rdfBuffer.GetByFrameId(refRdfId);
             JPH_ASSERT(nullptr != targetHolder, "RenderFrame* targetHolder not found for refRdfId=" + refRdfId);
             CopyRdf(&refRdf, targetHolder);
+            if (downsyncSnapshot->has_ref_step_result()) {
+                /*
+                [WARNING] Replace the locally predicted step result of the snatched rdf, otherwise it keeps describing
+                the discarded prediction (stale fulfilled/prepared triggers) while the frame is the host's confirmed
+                one. Aiming rays are computed in "BaseBattle::calcAimingRay" on BOTH engines ("BackendBattle" included),
+                so "copyStepResult" copies the host's rays by slot/count too; on snatch they replace the local prediction.
+                */
+                StepResult* targetStepResultHolder = stepResultBuffer.GetByFrameId(refRdfId);
+                JPH_ASSERT(nullptr != targetStepResultHolder, "StepResult* targetStepResultHolder not found for refRdfId=" + refRdfId);
+                if (nullptr != targetStepResultHolder) {
+                    copyStepResult(&(downsyncSnapshot->ref_step_result()), targetStepResultHolder);
+                }
+            }
 
             chaserRdfId = refRdfId;
             chaserRdfIdLowerBound = refRdfId;
@@ -736,100 +750,4 @@ bool FrontendBattle::ResetStartRdf(WsReq* initializerMapData, const uint32_t inS
     chaserRdfId = chaserRdfIdLowerBound = timerRdfId;
     
     return res;
-}
-
-namespace {
-    // "aiming_ray_at_target" only telegraphs an ATTACK: a mere lock while idling/patrolling/following must not draw it.
-    inline bool isHuntingNpcGoal(const NpcGoal g) {
-        return NHuntThenIdle == g || NHuntThenPatrol == g || NHuntThenFollowAlly == g || NIdleIfGoHuntingThenPatrol == g
-            || NHuntThenPathPatrol == g || NIdleIfGoHuntingThenPathPatrol == g;
-    }
-}
-void FrontendBattle::postStepSingleChdStateCorrection(const int steppingRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult) {
-    BaseBattle::postStepSingleChdStateCorrection(steppingRdfId, udt, ud, chCollider, currChd, currIsFlying, nextChd, cc, chOverride, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, stepResult);
-
-    bool aimingRayWanted = false;
-    if (nullptr != stepResult && cc->aiming_ray_at_target() && 0 != nextChd->locking_on_ud()) {
-        auto nextNpcIt = transientUdToNextNpc.find(ud);
-        aimingRayWanted = (nextNpcIt != transientUdToNextNpc.end()) && isHuntingNpcGoal(nextNpcIt->second->goal_as_npc())
-            && isAimingRayWanted(ud);
-    }
-    /*
-    A dead or dying character cannot fire, so it needs no telegraph -- and skipping it here avoids the raycast entirely.
-    "hp" is checked as well because a corpse spends a few RDFs in "Atked1"/"InAirAtked1" before "Dying" starts.
-    */
-    if (nullptr != stepResult && 0 < nextChd->hp() && CharacterState::Dying != nextChd->ch_state() && (((cc->has_btn_b_charging() && globalPrimitiveConsts->btn_b_holding_rdf_cnt_threshold_2() < nextChd->btn_b_holding_rdf_cnt())) || aimingRayWanted)) {
-        auto nextChState = nextChd->ch_state();
-        bool nextNotDashing = BaseBattleCollisionFilter::chIsNotDashing(*nextChd);
-        bool nextDashing = !nextNotDashing;
-        bool nextWalking = walkingSet.count(nextChState);
-        bool nextEffInAir = isEffInAir(*nextChd, nextNotDashing);
-        bool nextOnWall = onWallSet.count(nextChState);
-        bool nextCrouching = isCrouching(nextChState, cc);
-        // Preview the skill the next "useSkill" would fire: per-ud override first, then the skill-tree ladder on top,
-        // so a cell that only the mask supplies still gets its aiming ray instead of silently skipping it.
-        int potentialEncodedPattern = (int)EncodePatternForInitSkill(globalPrimitiveConsts->pattern_released_b(), nextEffInAir, nextCrouching, nextOnWall, nextDashing, nextWalking, false, false, false);
-        const auto* initSkillDict = effectiveInitSkillTransit(cc, chOverride);
-
-        // [AIMING RAY] An NPC never releases "PatternB", so the "PatternReleasedB" preview above always misses his
-        // transit map (which only carries "PatternB" keys) and would skip the ray entirely. Fall back to the PatternB skill.
-        if (cc->aiming_ray_at_target() && !initSkillDict->count(potentialEncodedPattern)) {
-            potentialEncodedPattern = (int)EncodePatternForInitSkill(globalPrimitiveConsts->pattern_b(), nextEffInAir, nextCrouching, nextOnWall, nextDashing, nextWalking, false, false, false);
-        }
-
-        const auto potentialIt = initSkillDict->find(potentialEncodedPattern);
-        const int potentialBaseSkillId = (potentialIt == initSkillDict->end() ? static_cast<int>(globalPrimitiveConsts->no_skill()) : static_cast<int>(potentialIt->second));
-        const uint32_t potentialSkillId = static_cast<uint32_t>(skillTreeLookup(cc, nextChd->skill_tree_state(), potentialEncodedPattern, potentialBaseSkillId));
-        if (globalConfigConsts->skill_configs().count(potentialSkillId)) {
-            const Skill& potentialSkillConfig = globalConfigConsts->skill_configs().at(potentialSkillId);
-            const BulletConfig& potentialBulletConfig = potentialSkillConfig.hits(0);
-            BodyID bodyID = chCollider->GetBodyID();
-            AimingRayBodyFilter aimingRayCastBodyFilter(((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, bodyID, ud, udt, this);
-
-            JPH::Quat nextChdQ;
-            Vec3 nextChdFacing;
-            calcChdFacing(*nextChd, nextChdQ, nextChdFacing);
-
-            JPH::Quat offenderEffQ = 0 < nextChdFacing.GetX() ? cIdentityQ : cTurnbackAroundYAxis;
-            if (OnWallAtk1 == potentialSkillConfig.bound_ch_state()) {
-                offenderEffQ = cTurnbackAroundYAxis * offenderEffQ;
-            }
-            JPH::Quat offenderEffAimingQ = JPH::Quat(nextChd->aiming_q_x(), nextChd->aiming_q_y(), nextChd->aiming_q_z(), nextChd->aiming_q_w()) * offenderEffQ;
-
-            Vec3 blInitOffset(potentialBulletConfig.hitbox_offset_x(), potentialBulletConfig.hitbox_offset_y(), 0);
-            Vec3 blEffOffset = offenderEffAimingQ * blInitOffset;
-
-            RVec3 potentialBulletStPos(nextChd->x() + blEffOffset.GetX(), nextChd->y() + blEffOffset.GetY(), nextChd->z());
-            Vec3 blEffAiming = offenderEffAimingQ * cXAxis;
-            RVec3 potentialAimingRayFacingVec = globalPrimitiveConsts->default_aiming_ray_length() * blEffAiming;
-            RRayCast ray(potentialBulletStPos, potentialAimingRayFacingVec);
-            bool rayTestPassed = false;
-            RayCastResult rcResult;
-            narrowPhaseQueryNoLock->CastRay(ray, rcResult, {}, {}, aimingRayCastBodyFilter); // [REMINDER] "RayCast direction" MUST come with a magnitude, i.e. DON'T just use a normalized vector!
-            uint32_t oldAimingRayCount = mNextRdfAimingRayCount.fetch_add(1);
-            AimingRay* newAimingRay = stepResult->mutable_aiming_rays(oldAimingRayCount);
-            newAimingRay->set_offender_ud(ud);
-            newAimingRay->set_offender_udt(udt);
-            newAimingRay->set_st_x(potentialBulletStPos.GetX());
-            newAimingRay->set_st_y(potentialBulletStPos.GetY());
-            newAimingRay->set_st_z(potentialBulletStPos.GetZ());
-            newAimingRay->set_ed_x(potentialBulletStPos.GetX()+rcResult.mFraction*potentialAimingRayFacingVec.GetX());
-            newAimingRay->set_ed_y(potentialBulletStPos.GetY()+rcResult.mFraction*potentialAimingRayFacingVec.GetY());
-            newAimingRay->set_ed_z(potentialBulletStPos.GetZ()+rcResult.mFraction*potentialAimingRayFacingVec.GetZ());
-        }
-    }
-/*
-#ifndef NDEBUG
-    auto udPayload = getUDPayload(ud);
-    if (udt == UDT_PLAYER && udPayload == selfJoinIndex && CrouchIdle1 == currChd.ch_state() && CrouchIdle1 != nextChd->ch_state()) {
-        std::ostringstream oss;
-        int localToGenIfdId = ConvertToGeneratingIfdId(timerRdfId);
-        int localRequiredIfdId = ConvertToDelayedInputFrameId(steppingRdfId);
-        oss << "@timerRdfId=" << timerRdfId << ", @localToGenIfdId=" << localToGenIfdId << ", @steppingRdfId=" << steppingRdfId << ", @localRequiredIfdId=" << localRequiredIfdId << ", @maxPlayerInputFrontId=" << *playerInputFrontIdsSorted.rbegin() << ", @minPlayerInputFrontId=" << *playerInputFrontIdsSorted.begin() << ", self character at(" << currChd.x() << ", " << currChd.y() << ") w / frames_in_ch_state = " << currChd.frames_in_ch_state() << ", vel = (" << currChd.vel_x() << ", " << currChd.vel_y() << ") revoked from " << currChd.ch_state() << " to " << nextChd->ch_state() << ", nextVel = (" << nextChd->vel_x() << ", " << nextChd->vel_y() << ")" << ", cvSupported = " << cvSupported << ", cvOnWall = " << cvOnWall << ", cvInAir = " << cvInAir << ", cvGroundState = " << (int)cvGroundState << " | self ifdBuffer = \n";
-
-        stringifyPlayerInputsInIfdBuffer(oss, selfJoinIndexArrIdx);
-        Debug::Log(oss.str(), DColor::Orange);
-    }
-#endif
-*/
 }

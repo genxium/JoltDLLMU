@@ -1067,9 +1067,9 @@ namespace JoltCSharp {
                               SelfLockVelY = primitiveConsts.NoLockVel,
                               SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
                               /*
-                              [REMINDER] This bullet exists ONLY as the "FromPrevHitAnyway" chain source: its real termination is the OWNER's skill ending (wall impact -> "CooldownFrames" -> state end), not a hit.
+                              [REMINDER] This bullet exists ONLY as the "FromPrevHitAnyway" chain source: its real termination is the OWNER's skill ending (wall impact -> "CooldownFrames" -> state end), not a hit. "RemainsUponHit" below keeps that true even when the near-point hitbox overlaps a character on the retreat path.
 
-                              Hence its hitbox is a near-point placed exactly at Wolverine1's origin ("offset 0, 1x1 pre-PPU pixels", i.e. ~0.06x0.06 world units after "rectifyByPPU"), so that the player standing right next to him -- the AI only casts below 10% HP, i.e. in melee range -- is NOT inside it on the first active frame. Otherwise the very first contact force-vanishes this bullet and "MhType == FromPrevHitAnyway" spawns the carrier mid-retreat instead of at the wall.
+                              The hitbox is a near-point placed exactly at Wolverine1's origin ("offset 0, 1x1 pre-PPU pixels", i.e. ~0.06x0.06 world units after "rectifyByPPU"), so that the player standing right next to him -- the AI only casts below 10% HP, i.e. in melee range -- is NOT inside it on the first active frame and the 0-damage melee registers no hit before the chain is due.
                               */
                               HitboxOffsetX = 0f,
                               HitboxOffsetY = 0f,
@@ -1078,6 +1078,7 @@ namespace JoltCSharp {
                               BType = BulletType.Melee,
                               MhType = MultiHitType.FromPrevHitAnyway,
                               Hardness = 999,
+                              RemainsUponHit = true, /* The near-point hitbox still sweeps the whole retreat path, so any character (not just the player) that happens to be behind Wolverine1 would force-vanish the bullet and spawn the carriers mid-retreat; the windup is meant to end only when the owner's skill ends after the wall impact. */
                               WallImpactMeleeCollision = true,
                               GroundImpactMeleeCollision = false,
                               AllowsWalking = false,

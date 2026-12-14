@@ -358,49 +358,7 @@ public:
 
     std::atomic<uint32_t>       mNextRdfAimingRayCount = 0;
 
-    /*
-    Which characters intend to fire, i.e. what the frontend draws an aiming ray from. It is derived by the AI reaction that
-    owns the telegraph (a shooter that cannot pay for its shot stops telegraphing while its lock stays), read by
-    "FrontendBattle" in the step that emits rays, and deliberately NOT part of the downsync message: it is cosmetic
-    intent, not simulation state, so it must not ride in every rdf's character snapshot nor be copied field-by-field.
-
-    Two generations on purpose. The reactions run AFTER the step correction that emits rays, so the emission has always
-    seen the PREVIOUS rdf's intent -- that lag is what "rayWithoutIntentRdfCnt" in TestCase70 pins. A single table would let
-    the emission read the current rdf's write instead, which flips the ray one rdf early.
-    */
-    mutable std::vector<std::pair<uint64_t, bool>> aimingRayWantedByUd;
-    mutable std::vector<std::pair<uint64_t, bool>> aimingRayWantedAsOfLastRdf;
-
-    BaseBattleCollisionFilter() {
-        aimingRayWantedByUd.reserve(16);
-        aimingRayWantedAsOfLastRdf.reserve(16);
-    }
-
-    inline void markAimingRayWanted(const uint64_t ud, const bool wanted) const {
-        if (0 == ud) return;
-        for (auto& kv : aimingRayWantedByUd) {
-            if (kv.first == ud) {
-                kv.second = wanted;
-                return;
-            }
-        }
-        if (wanted) {
-            aimingRayWantedByUd.emplace_back(ud, true);
-        }
-    }
-    inline void snapshotAimingRayWanted() const {
-        aimingRayWantedAsOfLastRdf = aimingRayWantedByUd;
-    }
-    inline bool isAimingRayWanted(const uint64_t ud) const {
-        for (const auto& kv : aimingRayWantedAsOfLastRdf) {
-            if (kv.first == ud) return kv.second;
-        }
-        return false;
-    }
-    inline void clearAimingRayWanted() const {
-        aimingRayWantedByUd.clear();
-        aimingRayWantedAsOfLastRdf.clear();
-    }
+    std::atomic<uint32_t>       mNextRdfFulfilledTriggerCount = 0;
 
     virtual bool shouldCharacterSeeTrap(const uint64_t udLhs, const uint64_t udtLhs, const CharacterDownsync* lhsCurrChd, const uint64_t udRhs, const Body& rhs) const = 0;
     virtual bool canForceCrouching(const uint64_t udLhs, const uint64_t udtLhs, const CharacterDownsync* lhsCurrChd, const uint64_t udRhs) const = 0;
