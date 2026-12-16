@@ -820,7 +820,7 @@ namespace JoltCSharp {
 
             "AimingRayAtTarget" is deliberately left at its default "false": the tower's attack covers a cone
             (a damaging centre line plus weaker side lobes), so a single aiming ray would misrepresent its reach.
-            The aim is telegraphed by the tilted emitter sprite instead, which is driven by "aiming_q" alone --
+            The aim is shown by the tilted emitter sprite instead, which is driven by "aiming_q" alone --
             see "BlackShooter2NpcReaction" and "JoltCharacterAnimController.syncAimingArm".
             */
             CharacterConfig DEFENSE_TOWER1 = new CharacterConfig {

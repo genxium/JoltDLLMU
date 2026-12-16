@@ -45,6 +45,7 @@ public class SteamP2PSessionManager {
 
     public void CreateLobby(in ELobbyType lobbyType, in int maxParticipantCount, in string motivation) {
         Debug.Log($"Creating lobby with lobbyType={lobbyType}, maxParticipantCount={maxParticipantCount} due to motivation={motivation}...");
+        createLobbyPending = true;
         SteamMatchmaking.CreateLobby(lobbyType, maxParticipantCount);
     }
 
@@ -78,11 +79,14 @@ public class SteamP2PSessionManager {
         }
 
         Debug.Log($"Joining targetLobbyId={targetLobbyId} with motivation={motivation}...");
+        lastJoinTargetLobbyId = targetLobbyId;
         SteamMatchmaking.JoinLobby(targetLobbyId);
         return true;
     }
 
     public void LeaveCurrentLobbyReentrantSafe() {
+        lastJoinTargetLobbyId = CSteamID.Nil;
+        createLobbyPending = false;
         if (CSteamID.Nil == m_currentLobbyId) {
             return;
         }
@@ -174,6 +178,8 @@ public class SteamP2PSessionManager {
         closeSessionsWithLockedLobbyMembers($"ResetP2PSession/{motivation}"); // [REMINDER] Such that there's no backlogged messages upon network switch
         clearPassiveCallbacks();
         m_currentLobbyId = CSteamID.Nil;
+        lastJoinTargetLobbyId = CSteamID.Nil;
+        createLobbyPending = false;
         m_currentLobbyOwnerId = CSteamID.Nil;
         m_isCurrentLobbyOwner = false;
         m_lobbyMemberBindings = null;
@@ -225,6 +231,8 @@ public class SteamP2PSessionManager {
     protected Callback<SteamNetConnectionStatusChangedCallback_t> m_connectionStatusChangedCallback;
 
     protected CSteamID m_currentLobbyId = CSteamID.Nil;
+    protected CSteamID lastJoinTargetLobbyId = CSteamID.Nil; // the pending "JoinLobby" target, cleared when "LobbyEnter_t" consumes it (success or failure) or the attempt is abandoned (leave/reset), so a stale callback can be told apart from the current attempt
+    protected bool createLobbyPending = false; // a "CreateLobby" is in flight: its self-enter "LobbyEnter_t" may arrive before "onLobbyCreated"
     protected CSteamID m_currentLobbyOwnerId = CSteamID.Nil;
     protected bool m_isCurrentLobbyOwner = false;
     protected string GDK_HOST_PLAYER_NAME = "HPN";
@@ -404,7 +412,21 @@ public class SteamP2PSessionManager {
         var battleState = map.GetBattleState();
         CSteamID targetLobbyId = new CSteamID(callback.m_ulSteamIDLobby);
         if (EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess == resp) {
+            bool isPendingJoinSuccess = (CSteamID.Nil != lastJoinTargetLobbyId) && (lastJoinTargetLobbyId == targetLobbyId);
+            bool isPendingCreateEnter = (CSteamID.Nil == lastJoinTargetLobbyId) && createLobbyPending && (m_currentLobbyId != targetLobbyId);
+            bool isCurrentLobbyEnter = (CSteamID.Nil == lastJoinTargetLobbyId) && (m_currentLobbyId == targetLobbyId);
+            if (!isPendingJoinSuccess && !isPendingCreateEnter && !isCurrentLobbyEnter) {
+                // "LobbyEnter_t" carries no request id: a late success for a lobby we no longer target must not switch the
+                // session to it. A self-created lobby is the exception, only when no join is pending: its id is unknown
+                // until "onLobbyCreated", so a pending create may accept its enter before that.
+                Debug.LogWarning($"###Ignoring stale LobbyEnter_t success for targetLobbyId={targetLobbyId} at battleState={battleState}, latest requested={lastJoinTargetLobbyId}, currentLobbyId={m_currentLobbyId}###");
+                return;
+            }
             m_currentLobbyId = targetLobbyId;
+            lastJoinTargetLobbyId = CSteamID.Nil;
+            if (isPendingCreateEnter) {
+                createLobbyPending = false;
+            }
 
             // Hand off to your underlying P2P Network Transport layer here
             // The host's SteamID can be discovered by querying the lobby owner
@@ -423,16 +445,23 @@ public class SteamP2PSessionManager {
             disconnectedPeerJoinIndices.Clear();
             suspectedDisconnectingSinceTick.Clear();
             map.OnLobbyEntered();
+        } else if (lastJoinTargetLobbyId != targetLobbyId) {
+            // "LobbyEnter_t" carries no request id: a late failure for a join we no longer target must not end the
+            // room/battle the client is legitimately in now.
+            Debug.LogWarning($"###Ignoring stale LobbyEnter_t for targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}, latest requested={lastJoinTargetLobbyId}###");
         } else if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING == battleState) {
             // A rejoin targets one specific, already-existing battle lobby: a fallback lobby here would look like a
             // successful rejoin while containing none of that battle.
             Debug.LogWarning($"###Failed to re-enter targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}, NOT creating a fallback lobby###");
+            lastJoinTargetLobbyId = CSteamID.Nil;
             map.OnRejoinFailed(PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING);
         } else if (PbPrimitivesOverride.ROOM_STATE_IDLE >= battleState) {
             // The only case that fabricates a lobby: a stale room id picked while this client is in no room and no
             // battle, where there is nothing else to fall back to.
+            lastJoinTargetLobbyId = CSteamID.Nil;
             CreateLobby(ELobbyType.k_ELobbyTypePublic, lobbyCapacity, $"###Failed to enter targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}###");
         } else {
+            lastJoinTargetLobbyId = CSteamID.Nil;
             map.OnLobbyEnterUnavailable(targetLobbyId, battleState, resp);
         }
     }
@@ -742,6 +771,7 @@ public class SteamP2PSessionManager {
     }
 
     protected void onLobbyCreated(LobbyCreated_t callback) {
+        createLobbyPending = false;
         if (callback.m_eResult == EResult.k_EResultOK) {
             m_currentLobbyId = new CSteamID(callback.m_ulSteamIDLobby);
             m_currentLobbyOwnerId = SteamUser.GetSteamID();

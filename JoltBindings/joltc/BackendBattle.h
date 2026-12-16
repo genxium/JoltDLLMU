@@ -74,7 +74,14 @@ public:
 
     static inline StepResult* ArenaAllocStepResult(google::protobuf::Arena* theAllocator) {
         auto* stepResult = google::protobuf::Arena::Create<StepResult>(theAllocator);
-        // Don't preallocate aiming rays for backend
+        // Preallocate aiming rays: the authoritative side computes them too ("BaseBattle::calcAimingRay").
+        while (stepResult->aiming_rays_size() < globalPrimitiveConsts->default_prealloc_bullet_capacity()) {
+            stepResult->add_aiming_rays();
+        }
+        while (stepResult->fulfilled_triggers_size() < cPreallocFulfilledTriggerCnt) {
+            stepResult->add_fulfilled_triggers();
+        }
+        stepResult->set_fulfilled_triggers_cnt(0);
         return stepResult;
     }
 

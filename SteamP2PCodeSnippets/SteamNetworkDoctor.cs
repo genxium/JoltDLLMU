@@ -69,7 +69,7 @@ public class SteamNetworkDoctor {
         localRequiredIfdId = 0;
         immediateRollbackFrames = 0;
         ifdFrontLockedStepsCnt = 0;
-        inputRateThreshold = (PbPrimitivesOverride.BATTLE_DYNAMICS_FPS - 8.0f) / (1 << PbPrimitivesOverride.INPUT_SCALE_FRAMES);
+        inputRateThreshold = (PbPrimitivesOverride.BATTLE_DYNAMICS_FPS - 8.0f) / (1 << PbPrimitivesOverride.Instance.getUnderlying().InputScaleFrames);
 
         chasedToPlayerRdfIdIndicatorCountdown = 0;
         forceResyncImmediatePumpIndicatorCountdown = 0;

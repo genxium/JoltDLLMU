@@ -107,19 +107,28 @@ public:
         while (stepResult->aiming_rays_size() < globalPrimitiveConsts->default_prealloc_bullet_capacity()) {
             stepResult->add_aiming_rays();
         }
+        /*
+        "fulfilled_triggers" is count-driven like "aiming_rays": the slots are preallocated so a fulfilled trigger is
+        written in place instead of growing the repeated field (see "BaseBattle::stepOtherSingleTriggerState" and
+        friends, and "BaseBattle::copyStepResult").
+        */
+        while (stepResult->fulfilled_triggers_size() < cPreallocFulfilledTriggerCnt) {
+            stepResult->add_fulfilled_triggers();
+        }
+        stepResult->set_fulfilled_triggers_cnt(0);
         return stepResult;
     }
 
 protected:
     bool onlineArenaMode = false;
 
+
+
     void regulateCmdBeforeRender(const int currRdfId, const int delayedIfdId, InputFrameDownsync* delayedIfd); // [WARNING] Implicitly calls "handleIncorrectlyRenderedPrediction" if needed
 
     void handleIncorrectlyRenderedPrediction(int inputFrameId, bool fromSelf, bool fromUdp, bool fromRegulateBeforeRender);
 
     int moveForwardUdpLastConsecutivelyAllConfirmedIfdId(int proposedIfdEdFrameId, uint64_t skippableJoinMask = 0);
-
-    virtual void postStepSingleChdStateCorrection(const int currRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult);
 
     DownsyncSnapshot* downsyncSnapshotHolder = nullptr;
     WsReq* peerUpsyncSnapshotHolder = nullptr;

@@ -1,4 +1,4 @@
-using AOT;
+﻿using AOT;
 using Assets.Scripts.MapParser;
 using Google.Protobuf;
 using Google.Protobuf.Collections;
@@ -646,7 +646,17 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                             continue;
                         }
                         var (trap, configFromTiled) = parseTrap(trapChild);
-                        startRdf.DynamicTraps.Add(trap);
+                        /*
+                        [REMINDER] "NewPreallocatedRdf" preallocates "DefaultPreallocTrapCapacity" trap slots (each
+                        carrying the terminating id), so a map-placed trap overwrites its slot instead of appending
+                        with "Add" -- otherwise "DynamicTrapCount" would count from index 0 while the slots 0..N-1
+                        stay "terminating". Overflowing the preallocated capacity appends (parse-time, single-threaded).
+                        */
+                        if ((int)dynamicTrapCount < startRdf.DynamicTraps.Count) {
+                            startRdf.DynamicTraps[(int)dynamicTrapCount] = trap;
+                        } else {
+                            startRdf.DynamicTraps.Add(trap);
+                        }
                         result.TrapConfigFromTileList.Add(configFromTiled);
                         var ud = APP_CalcTrapUserData(trap.Id);
                         trapUdToConfigFromTiled[ud] = configFromTiled;
@@ -669,8 +679,9 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                         (each carrying the terminating id), so a map-placed pickable MUST overwrite its slot instead
                         of appending with "Add" -- otherwise the array grows past the prealloc'd region while
                         "PickableCount" still counts from index 0, and index 0..N-1 would stay "terminating".
-                        Overflowing the prealloc'd capacity falls back to appending, exactly like the engine's own
-                        spawn path does when "default_prealloc_pickable_capacity()" is exceeded.
+                        Overflowing the preallocated capacity falls back to appending at parse time (single-threaded);
+                        the ring frames are sized from the start rdf's counts in "preallocateRdfArrays", so the copy
+                        keeps the excess too. The per-rdf spawn path never appends: it reports an overflow instead.
                         */
                         int pickableArrIdx = (int)(pickableIdCounter - 1);
                         var builtPickable = pickablePlaceholder.BuildPickable(pickableIdCounter++);
@@ -693,7 +704,12 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                             continue;
                         }
                         var (trigger, configFromTiled) = parseTrigger(triggerChild);
-                        startRdf.Triggers.Add(trigger);
+                        // [REMINDER] Same slot-overwrite rule as the trap layer and the pickables above.
+                        if ((int)triggerCount < startRdf.Triggers.Count) {
+                            startRdf.Triggers[(int)triggerCount] = trigger;
+                        } else {
+                            startRdf.Triggers.Add(trigger);
+                        }
                         result.TriggerConfigFromTileList.Add(configFromTiled);
                         var ud = APP_CalcTriggerUserData(trigger.Id);
                         triggerUdToConfigFromTiled[ud] = configFromTiled;
@@ -1624,14 +1640,14 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             for (int k = 0; k < stepResultHolder.AimingRayCount; k++) {
                 var aimingRay = stepResultHolder.AimingRays[k];
 
-                // A dead or dying character has no telegraph to show. Skipping its update also lets "HideInactiveAnimNodes"
+                // A dead or dying character has no aiming ray to show. Skipping its update also lets "HideInactiveAnimNodes"
                 // park (and recycle) the ray's node instead of leaving its last segment on screen.
                 CharacterDownsync rayOffenderChd = null;
                 bool rayOffenderPresent = activeChdDictionary.TryGetValue(aimingRay.OffenderUd, out rayOffenderChd);
                 if (!rayOffenderPresent || JoltCharacterAnimController.isDeadOrDying(rayOffenderChd)
                     || JoltCharacterAnimController.isRetiredDeadNpc(aimingRay.OffenderUd)) {
                     // No live body to attach it to (already retired from the frame) or a body already known dead:
-                    // nothing to telegraph. The retirement set also covers a frame that still carries the corpse alive.
+                    // no aiming ray to show. The retirement set also covers a frame that still carries the corpse alive.
                     AimTrace.noteSuppressedRay(rdfId, aimingRay.OffenderUd, rayOffenderChd);
                     continue;
                 }
@@ -1767,7 +1783,8 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected bool isBattleResultSet(StepResult stepResult) {
         if (null == stepResult) return false;
         if (null == stepResult.FulfilledTriggers) return false;
-        foreach (var fulfilledTrigger in stepResult.FulfilledTriggers) {
+        for (int i = 0; i < stepResult.FulfilledTriggersCnt; i++) {
+            var fulfilledTrigger = stepResult.FulfilledTriggers[i];
             if (PbPrimitivesOverride.Instance.getUnderlying().Trts.Victory == fulfilledTrigger.Trt) {
                 return true;
             }

@@ -41,9 +41,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected int frozenGracingRdfCnt = 0;
     protected const int frozenRdfCountLimit = (PbPrimitivesOverride.BATTLE_DYNAMICS_FPS) + (PbPrimitivesOverride.BATTLE_DYNAMICS_FPS >> 1);
     protected const int frozenRdfCountDaRegularBroadcastingThreshold = (frozenRdfCountLimit * 1 / 2);
-    // Fixed release window for the legacy ifd-lag freeze. After "frozenRdfCountLimit" frozen rdf a peer is
-    // let through for this long, so two mutually-stalled peers cannot deadlock, and a stall that keeps recurring gets
-    // the same relief every cycle.
+    // Fixed release window for the legacy ifd-lag freeze. "frozenRdfCount" counts consecutive frozen rdf only (it is
+    // zeroed on every step outside a frozen grace period), so after "frozenRdfCountLimit" frozen rdf a peer is let
+    // through for this long, so two mutually-stalled peers cannot deadlock.
     protected const int frozenGracePeriodRdfCount = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
 
     /*
@@ -73,7 +73,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     making progress (its own force-confirm machinery already unbrakes it).
     */
     protected const int RESYNC_ENGAGE_RDF = 2 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
-    protected const int RESYNC_BRAKE_MAX_RDF = 20 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // [WARNING] Safety valve, a stuck resync must never freeze the match forever
+    protected const int RESYNC_BRAKE_MAX_RDF = 20 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // [WARNING] Safety valve, a brake on for this long gives up, so a stuck resync cannot freeze the match forever; a rejoin, or an ownership change after the give-up, re-arms it
     protected const int RESYNC_RETRANSMIT_INTERVAL_RDF = 8;
     protected const int RESYNC_RETRANSMIT_MIN_FROZEN_RDF = 8; // Only repair holes after ~133ms of being stuck
     protected const int RESYNC_WAIT_LOG_INTERVAL_RDF = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // ~1s between "[RESYNC-WAIT]" heartbeat lines
@@ -871,6 +871,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
         acknowledgePrompt.SetCallbacks(() => {
             acknowledgePrompt.gameObject.SetActive(false);
+            DisposeRejoinTimer("OnLobbyEnterUnavailable/Acknowledge");
             OnBattleStopped("Exit from LobbyEnterUnavailable");
             showCharacterSelection();
         });
@@ -1127,9 +1128,13 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     byte selfIsOwnerAsByte = (byte)(resyncSelfIsOwner ? 1 : 0);
                     if (resyncLastObservedSelfIsOwner != selfIsOwnerAsByte) {
                         if (255 != resyncLastObservedSelfIsOwner) {
-                            Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC] lobby ownership changed (selfIsOwner={resyncSelfIsOwner}): re-arming the clock-gap brake, it had given up after resyncBrakeRdfCnt={resyncBrakeRdfCnt} rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
-                            resyncBrakeGaveUp = false;
-                            resyncBrakeRdfCnt = 0;
+                            if (resyncBrakeGaveUp) {
+                                Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC] lobby ownership changed (selfIsOwner={resyncSelfIsOwner}): re-arming the clock-gap brake after it had given up at resyncBrakeRdfCnt={resyncBrakeRdfCnt} rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
+                                resyncBrakeGaveUp = false;
+                                resyncBrakeRdfCnt = 0;
+                            } else if (resyncLogEnabled) {
+                                Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC] lobby ownership changed (selfIsOwner={resyncSelfIsOwner}): keeping the clock-gap brake state (braking={resyncTimerGapBrake}, resyncBrakeRdfCnt={resyncBrakeRdfCnt} rdf)");
+                            }
                         }
                         resyncLastObservedSelfIsOwner = selfIsOwnerAsByte;
                     }

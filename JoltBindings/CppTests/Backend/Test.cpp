@@ -1,4 +1,4 @@
-#include "TestHelper.h"
+﻿#include "TestHelper.h"
 #include "DebugLog.h"
 
 #include "BackendBattle.h"
@@ -521,12 +521,15 @@ bool runTestCase7(BackendBattle* reusedBattle, WsReq* initializerMapData) {
     const int dynRdfId = reusedBattle->dynamicsRdfId;
     const RenderFrame* borrowedRdf = reusedBattle->rdfBuffer.GetByFrameId(dynRdfId);
     check(nullptr != borrowedRdf, "rdfBuffer holds the dynamics rdf");
+    const StepResult* borrowedStepResult = reusedBattle->stepResultBuffer.GetByFrameId(dynRdfId);
+    check(nullptr != borrowedStepResult, "stepResultBuffer holds the dynamics rdf's step result");
 
     DownsyncSnapshot* snap = nullptr;
     reusedBattle->produceDownsyncSnapshotForTest(0u, ifdSt, ifdEd, true, &snap);
     check(holder == snap, "produce reuses the single snapshot holder");
     check(snap->has_ref_rdf() && borrowedRdf == &snap->ref_rdf(), "rdf was borrowed, not copied");
     check(1 == snap->ifd_batch_size() && borrowedIfd == &snap->ifd_batch(0), "ifd was borrowed, not copied");
+    check(snap->has_ref_step_result() && borrowedStepResult == &snap->ref_step_result(), "step result was borrowed, not copied");
 
     // A sentinel written AFTER the produce: had "release" deleted the borrowed row, this value would be gone.
     borrowedIfd->set_input_count(0x5A5A);
@@ -534,17 +537,19 @@ bool runTestCase7(BackendBattle* reusedBattle, WsReq* initializerMapData) {
     reusedBattle->releaseDownsyncSnapshotArenaOwnershipForTest(snap);
     check(!snap->has_ref_rdf(), "release detached ref_rdf");
     check(0 == snap->ifd_batch_size(), "release detached the borrowed ifd");
+    check(!snap->has_ref_step_result(), "release detached ref_step_result");
     check(0x5A5A == borrowedIfd->input_count(), "borrowed ifd survived the release (no delete)");
     check(borrowedIfd == reusedBattle->ifdBuffer.GetByFrameId(ifdSt), "ifdBuffer still holds that row");
     check(borrowedRdfId == borrowedRdf->id(), "borrowed rdf survived the release (no delete)");
     check(borrowedRdf == reusedBattle->rdfBuffer.GetByFrameId(dynRdfId), "rdfBuffer still holds that rdf");
+    check(borrowedStepResult == reusedBattle->stepResultBuffer.GetByFrameId(dynRdfId), "stepResultBuffer still holds that step result (no delete)");
 
     // The same holder must be immediately reusable, i.e. the previous release left nothing behind.
     DownsyncSnapshot* snap2 = nullptr;
     reusedBattle->produceDownsyncSnapshotForTest(0u, ifdSt, ifdEd, true, &snap2);
-    check(holder == snap2 && snap2->has_ref_rdf(), "second produce reuses the holder and borrows again");
+    check(holder == snap2 && snap2->has_ref_rdf() && snap2->has_ref_step_result(), "second produce reuses the holder and borrows again");
     reusedBattle->releaseDownsyncSnapshotArenaOwnershipForTest(snap2);
-    check(!snap2->has_ref_rdf() && 0 == snap2->ifd_batch_size(), "second release detaches again");
+    check(!snap2->has_ref_rdf() && !snap2->has_ref_step_result() && 0 == snap2->ifd_batch_size(), "second release detaches again");
     check(0x5A5A == borrowedIfd->input_count(), "borrowed ifd survived the second release too");
 
     // [F1] The snapshot must not allocate on the battle-lifetime arena, and "Clear()" must recycle the snapshot
@@ -576,6 +581,85 @@ bool runTestCase7(BackendBattle* reusedBattle, WsReq* initializerMapData) {
     check(nullptr != holderAfterClear && !holderAfterClear->has_ref_rdf() && 0 == holderAfterClear->ifd_batch_size(), "re-created holder is empty");
 
     std::cout << (ok ? "Passed TestCase7: snapshot borrow/release keeps ring-buffer objects alive, and the snapshot arena is battle-scoped" : "FAILED TestCase7: snapshot borrow/release contract violated") << std::endl;
+    return ok;
+}
+
+// The authoritative side computes aiming rays too: "BaseBattle::calcAimingRay" is shared by both engines and
+// "BackendBattle::ArenaAllocStepResult" preallocates "aiming_rays" like the frontend, so the backend's step results
+// (and the snapshot's "ref_step_result") carry the rays a frontend adopts on snatch.
+bool runTestCase8(BackendBattle* reusedBattle, WsReq* initializerMapData) {
+    reusedBattle->ResetStartRdf(initializerMapData);
+    int maxPlayerInputFrontId = 0, minPlayerInputFrontId = 0;
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cout << "  FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    const int startRdfId = reusedBattle->dynamicsRdfId;
+    auto reqA = google::protobuf::Arena::Create<WsReq>(&pbTestCaseDataAllocator);
+    reqA->set_join_index(1);
+    auto a = reqA->mutable_upsync_snapshot();
+    a->set_st_ifd_id(0);
+    for (int ifdId = 0; ifdId <= 150; ifdId++) {
+        a->add_cmd_list(32); // BtnB hold (BountyHunter charges past btn_b_holding_rdf_cnt_threshold_2 = 90)
+    }
+    long outBytesCnt = pbBufferSizeLimit;
+    memset(downsyncSnapshotByteBuffer, 0, sizeof(downsyncSnapshotByteBuffer));
+    reusedBattle->OnUpsyncSnapshotReceived(reqA->join_index(), reqA->upsync_snapshot(), false, true, downsyncSnapshotByteBuffer, &outBytesCnt, &forceConfirmedStEvictedCnt, &oldLcacIfdId, &newLcacIfdId, &oldDynamicsRdfId, &newDynamicsRdfId, &maxPlayerInputFrontId, &minPlayerInputFrontId);
+
+    auto reqB = google::protobuf::Arena::Create<WsReq>(&pbTestCaseDataAllocator);
+    reqB->set_join_index(2);
+    auto b = reqB->mutable_upsync_snapshot();
+    b->set_st_ifd_id(0);
+    for (int ifdId = 0; ifdId <= 150; ifdId++) {
+        b->add_cmd_list(0);
+    }
+    outBytesCnt = pbBufferSizeLimit;
+    memset(downsyncSnapshotByteBuffer, 0, sizeof(downsyncSnapshotByteBuffer));
+    reusedBattle->OnUpsyncSnapshotReceived(reqB->join_index(), reqB->upsync_snapshot(), true, false, downsyncSnapshotByteBuffer, &outBytesCnt, &forceConfirmedStEvictedCnt, &oldLcacIfdId, &newLcacIfdId, &oldDynamicsRdfId, &newDynamicsRdfId, &maxPlayerInputFrontId, &minPlayerInputFrontId);
+
+    outBytesCnt = pbBufferSizeLimit;
+    memset(downsyncSnapshotByteBuffer, 0, sizeof(downsyncSnapshotByteBuffer));
+    bool stepped = reusedBattle->MoveForwardLcacIfdIdAndStep(true, &oldLcacIfdId, &newLcacIfdId, &oldDynamicsRdfId, &newDynamicsRdfId, downsyncSnapshotByteBuffer, &outBytesCnt);
+    check(stepped, "MoveForwardLcacIfdIdAndStep advances dynamicsRdfId");
+
+    const int endRdfId = reusedBattle->dynamicsRdfId;
+    check(globalPrimitiveConsts->btn_b_holding_rdf_cnt_threshold_2() < endRdfId - startRdfId, "stepped past the BtnB charge threshold");
+    const RenderFrame* endRdf = reusedBattle->rdfBuffer.GetByFrameId(endRdfId);
+    check(nullptr != endRdf && globalPrimitiveConsts->btn_b_holding_rdf_cnt_threshold_2() < endRdf->players(0).chd().btn_b_holding_rdf_cnt(), "player 1 charged BtnB on backend");
+
+    bool sawStepResult = false;
+    bool sawAimingRay = false;
+    const int preallocAimingRaySlots = globalPrimitiveConsts->default_prealloc_bullet_capacity();
+    for (int fid = startRdfId + 1; fid <= endRdfId; ++fid) {
+        const StepResult* sr = reusedBattle->stepResultBuffer.GetByFrameId(fid);
+        if (nullptr == sr) continue;
+        sawStepResult = true;
+        if (preallocAimingRaySlots != sr->aiming_rays_size()) {
+            check(false, "backend step result preallocates aiming_rays slots");
+            break;
+        }
+        if (sr->aiming_ray_count() > static_cast<uint32_t>(preallocAimingRaySlots)) {
+            check(false, "backend aiming_ray_count stays within the preallocated slots");
+            break;
+        }
+        if (0 < sr->aiming_ray_count()) sawAimingRay = true;
+    }
+    check(sawStepResult, "backend produced step results");
+    check(sawAimingRay, "backend computed the BtnB charging aiming ray");
+
+    DownsyncSnapshot* snap = nullptr;
+    const int ifdSt = reusedBattle->ifdBuffer.StFrameId;
+    reusedBattle->produceDownsyncSnapshotForTest(0u, ifdSt, ifdSt + 1, true, &snap);
+    check(snap->has_ref_step_result() && preallocAimingRaySlots == snap->ref_step_result().aiming_rays_size(), "snapshot ref_step_result carries the preallocated aiming_rays slots");
+    check(snap->ref_step_result().aiming_ray_count() <= static_cast<uint32_t>(preallocAimingRaySlots), "snapshot ref_step_result aiming_ray_count stays within the preallocated slots");
+    reusedBattle->releaseDownsyncSnapshotArenaOwnershipForTest(snap);
+
+    std::cout << (ok ? "Passed TestCase8: backend computes aiming rays and replicates them in the snapshot's ref_step_result" : "FAILED TestCase8: backend aiming-ray contract violated") << std::endl;
+    reusedBattle->Clear();
     return ok;
 }
 
@@ -650,13 +734,22 @@ int main(int argc, char** argv)
     google::protobuf::Arena* arenaToVerify = initializerMapData->GetArena();
     JPH_ASSERT(arenaToVerify == &pbTestCaseDataAllocator);
 
-    runTestCase1(battle, initializerMapData);
-    runTestCase2(battle, initializerMapData);
-    runTestCase3(battle, initializerMapData);
-    runTestCase4(battle, initializerMapData);
-    runTestCase5(battle, initializerMapData);
-    runTestCase6(battle, initializerMapData);
-    runTestCase7(battle, initializerMapData);
+    /*
+    [WARNING] Every "runTestCaseX" prints "Passed"/"FAILED TestCaseN" and returns "ok"; ignoring the returns made a
+    failing case look like a passing run (exit code 0). Collect them and exit non-zero if any case failed.
+    */
+    bool allPassed = true;
+    allPassed = runTestCase1(battle, initializerMapData) && allPassed;
+    allPassed = runTestCase2(battle, initializerMapData) && allPassed;
+    allPassed = runTestCase3(battle, initializerMapData) && allPassed;
+    allPassed = runTestCase4(battle, initializerMapData) && allPassed;
+    allPassed = runTestCase5(battle, initializerMapData) && allPassed;
+    allPassed = runTestCase6(battle, initializerMapData) && allPassed;
+    allPassed = runTestCase7(battle, initializerMapData) && allPassed;
+    allPassed = runTestCase8(battle, initializerMapData) && allPassed;
+    if (!allPassed) {
+        std::cerr << "Aborting: at least one Backend test case FAILED" << std::endl;
+    }
     
     initializerMapData->Clear();
     pbTestCaseDataAllocator.Reset();
@@ -667,7 +760,7 @@ int main(int argc, char** argv)
     std::cout << "APP_DestroyBattle result=" << destroyRes << std::endl;
     
     JPH_Shutdown();
-	return 0;
+    return allPassed ? 0 : 1;
 }
 
 #ifdef _WIN32

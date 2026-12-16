@@ -1,4 +1,4 @@
-#ifndef BASE_BATTLE_H_
+﻿#ifndef BASE_BATTLE_H_
 #define BASE_BATTLE_H_ 1
 
 #include "BaseBattleCollisionFilter.h"
@@ -22,9 +22,7 @@
 #include <string>
 #include <mutex>
 
-#ifndef NDEBUG
 #include "DebugLog.h"
-#endif
 
 /*
 [REMINDER] 
@@ -65,13 +63,129 @@ public:
 
     bool frameLogEnabled = false;
     int playersCnt;
+    int startingTriggerCnt = 0;
+    int startingTrapCnt = 0;
     uint64_t allConfirmedMask;
     atomic<uint64_t> inactiveJoinMask; // realtime information
     int battleDurationFrames;
     FrameRingBuffer<RenderFrame, google::protobuf::Arena> rdfBuffer;
 
     static inline RenderFrame* ArenaAllocRdf(google::protobuf::Arena* theAllocator) {
-        return google::protobuf::Arena::Create<RenderFrame>(theAllocator);
+        RenderFrame* rdf = google::protobuf::Arena::Create<RenderFrame>(theAllocator);
+        /*
+        [WARNING] Preallocate the top-level arrays at frame creation: the parallel spawners write preallocated slots via
+        "mutablePreallocatedSlot" and the per-rdf copy routines copy by the count bookkeeper without growing any field.
+        "players" (room capacity), "triggers" and "dynamic_traps" (level data) are preallocated separately in
+        "preallocateRdfArrays" once the start rdf is parsed.
+        */
+        while (rdf->npcs_size() < globalPrimitiveConsts->default_prealloc_npc_capacity()) {
+            auto* single = rdf->add_npcs();
+            single->set_id(globalPrimitiveConsts->terminating_character_id());
+            provisionPreallocatedCharacterDownsync(single->mutable_chd());
+        }
+        while (rdf->bullets_size() < globalPrimitiveConsts->default_prealloc_bullet_capacity()) {
+            auto* single = rdf->add_bullets();
+            single->set_id(globalPrimitiveConsts->terminating_bullet_id());
+            single->set_bl_state(BulletState::StartUp);
+            single->set_q_x(0);
+            single->set_q_y(0);
+            single->set_q_z(0);
+            single->set_q_w(1);
+        }
+        while (rdf->pickables_size() < globalPrimitiveConsts->default_prealloc_pickable_capacity()) {
+            auto* single = rdf->add_pickables();
+            single->set_id(globalPrimitiveConsts->terminating_pickable_id());
+        }
+        while (rdf->dynamic_traps_size() < globalPrimitiveConsts->default_prealloc_trap_capacity()) {
+            auto* single = rdf->add_dynamic_traps();
+            single->set_id(globalPrimitiveConsts->terminating_trap_id());
+            while (single->bullet_immune_records_size() < globalPrimitiveConsts->default_per_character_immune_bullet_record_capacity()) {
+                auto* rec = single->add_bullet_immune_records();
+                rec->set_bullet_id(globalPrimitiveConsts->terminating_bullet_id());
+                rec->set_remaining_lifetime_rdf_count(0);
+            }
+        }
+        while (rdf->triggers_size() < globalPrimitiveConsts->default_prealloc_trigger_capacity()) {
+            auto* single = rdf->add_triggers();
+            single->set_id(globalPrimitiveConsts->terminating_trigger_id());
+        }
+        return rdf;
+    }
+
+    /*
+    [WARNING] Preallocation is the ONLY place that grows a repeated field. Every RenderFrame's top-level arrays and
+    per-character nested arrays are provisioned at frame creation (single-threaded, before any step job); the parallel
+    spawners write preallocated slots via "mutablePreallocatedSlot" and the per-rdf copy routines copy by the count
+    bookkeeper without ever calling "add_xxx()".
+    */
+    static inline void reportPreallocationOverflow(const char* what) {
+        std::ostringstream oss;
+        oss << "Preallocation capacity exceeded for " << what << " -- Increase your preallocation size to allow more Player/NPC/Bullet/Trap/Pickable/Trigger!";
+        Debug::Log(oss.str(), DColor::Red);
+        JPH_ASSERT(false, oss.str().c_str());
+    }
+
+    static inline void provisionPreallocatedCharacterDownsync(CharacterDownsync* chd) {
+        chd->set_q_x(0);
+        chd->set_q_y(0);
+        chd->set_q_z(0);
+        chd->set_q_w(1);
+        chd->set_aiming_q_x(0);
+        chd->set_aiming_q_y(0);
+        chd->set_aiming_q_z(0);
+        chd->set_aiming_q_w(1);
+        chd->set_last_damaged_by_ud(0);
+        chd->set_last_damaged_by_bullet_team_id(globalPrimitiveConsts->terminating_bullet_team_id());
+
+        while (chd->buff_list_size() < globalPrimitiveConsts->default_per_character_buff_capacity()) {
+            Buff* singleBuff = chd->add_buff_list();
+            singleBuff->set_species_id(globalPrimitiveConsts->terminating_buff_species_id());
+            singleBuff->set_originated_render_frame_id(globalPrimitiveConsts->terminating_render_frame_id());
+            singleBuff->set_orig_ch_species_id(globalPrimitiveConsts->ch_species().none());
+        }
+        while (chd->debuff_list_size() < globalPrimitiveConsts->default_per_character_debuff_capacity()) {
+            Debuff* singleDebuff = chd->add_debuff_list();
+            singleDebuff->set_species_id(globalPrimitiveConsts->terminating_debuff_species_id());
+        }
+        while (chd->inventory_slots_size() < globalPrimitiveConsts->default_per_character_inventory_capacity()) {
+            InventorySlot* singleSlot = chd->add_inventory_slots();
+            singleSlot->set_stock_type(InventorySlotStockType::NoneIv);
+        }
+        while (chd->bullet_immune_records_size() < globalPrimitiveConsts->default_per_character_immune_bullet_record_capacity()) {
+            BulletImmuneRecord* singleRecord = chd->add_bullet_immune_records();
+            singleRecord->set_bullet_id(globalPrimitiveConsts->terminating_bullet_id());
+            singleRecord->set_remaining_lifetime_rdf_count(0);
+        }
+        while (chd->kinematic_knobs_size() < cMaxCharacterParts * PART_KNOB_STRIDE) {
+            chd->add_kinematic_knobs(0.0f);
+        }
+    }
+
+    void preallocateRdfArrays(RenderFrame* rdf) {
+        while (rdf->players_size() < playersCnt) {
+            auto* single = rdf->add_players();
+            single->set_join_index(globalPrimitiveConsts->magic_join_index_invalid());
+            provisionPreallocatedCharacterDownsync(single->mutable_chd());
+        }
+        /*
+        [WARNING] "triggers" and "dynamic_traps" are level data: their capacity follows the START RDF's counts, just
+        like "players" follows the room capacity ("ArenaAllocRdf" only preallocates the "*_prealloc_*_capacity()"
+        floor). Without this, a map with more than "default_prealloc_trigger_capacity()" triggers (or
+        "default_prealloc_trap_capacity()" traps) would lose the excess in "CopyRdf".
+        */
+        while (rdf->triggers_size() < startingTriggerCnt) {
+            auto* single = rdf->add_triggers();
+            single->set_id(globalPrimitiveConsts->terminating_trigger_id());
+        }
+        while (rdf->dynamic_traps_size() < startingTrapCnt) {
+            auto* single = rdf->add_dynamic_traps();
+            single->set_id(globalPrimitiveConsts->terminating_trap_id());
+            while (single->bullet_immune_records_size() < globalPrimitiveConsts->default_per_character_immune_bullet_record_capacity()) {
+                auto* rec = single->add_bullet_immune_records();
+                rec->set_bullet_id(globalPrimitiveConsts->terminating_bullet_id());
+                rec->set_remaining_lifetime_rdf_count(0);
+            }
+        }
     }
 
     static inline void ArenaFreeRdf(RenderFrame* val, google::protobuf::Arena* theAllocator) {
@@ -112,9 +226,7 @@ public:
 
     static inline void ResetStepResult(StepResult* stepResult) {
         stepResult->set_aiming_ray_count(0); // [WARNING] Don't call "clear_aiming_rays" which is designed to be used in a multi-threaded context.
-        stepResult->clear_fulfilled_triggers();
-        stepResult->clear_fulfilled_trigger_ids();
-        stepResult->clear_fulfilled_trigger_group_ids();
+        stepResult->set_fulfilled_triggers_cnt(0); // [WARNING] "fulfilled_triggers" is preallocated & count-driven like "aiming_rays", don't call "clear_fulfilled_triggers".
 
         stepResult->clear_prepared_trigger_uds();
     }
@@ -527,22 +639,15 @@ public:
         JPH_ASSERT(lhs->pickable_count() == rhs->pickable_count());
         JPH_ASSERT(lhs->trigger_count() == rhs->trigger_count());
         
-        for (int i = 0; i < lhs->npcs_size(); i++) {
+        for (int i = 0; i < lhs->npc_count(); i++) {
             auto lhsCh = lhs->npcs(i);
             if (globalPrimitiveConsts->terminating_character_id() == lhsCh.id()) break;
             auto rhsCh = rhs->npcs(i);
             BaseBattle::AssertNearlySame(lhsCh, rhsCh);
         }
-        /*
-        for (int i = 0; i < lhs->bullets_size(); i++) {
-            auto lhsB = lhs->bullets(i);
-            if (globalPrimitiveConsts->terminating_bullet_id() == lhsB.id()) break;
-            auto rhsB = rhs->bullets(i);
-            BaseBattle::AssertNearlySame(lhsB, rhsB);
-        }
-        */
+
         JPH_ASSERT(lhs->dynamic_trap_count() == rhs->dynamic_trap_count());
-        for (int i = 0; i < lhs->dynamic_traps_size(); i++) {
+        for (int i = 0; i < lhs->dynamic_trap_count(); i++) {
             auto lhsTp = lhs->dynamic_traps(i);
             if (globalPrimitiveConsts->terminating_trap_id() == lhsTp.id()) break;
             auto rhsTp = rhs->dynamic_traps(i);
@@ -753,6 +858,10 @@ protected:
     // would otherwise decrement "remaining_recur_quota" once per part. Cleared for every rdf in "batchPutIntoPhySysFromCache" and
     // for every battle in "Clear()"; "clear()" keeps the tables (capacity < 128 never deallocates), so steady state is alloc-free.
     std::vector<absl::flat_hash_set<uint64_t>> transientSeenPlayerUdsPerPkSlot;
+
+    // Rebuilt from "StepResult.fulfilled_triggers" in "CalcSingleStep" for the trigger-subscription check;
+    // reserved once in "ResetStartRdf" and cleared per rdf so steady state does not allocate.
+    absl::flat_hash_set<uint32_t> transientFulfilledTriggerIds;
 
     std::unordered_map<uint64_t, atomic<int>> transientOffenderUdToSuperAtkGaugeInc;
     std::unordered_map<uint64_t, atomic<int>> transientOffenderUdToBeatsCntInc;
@@ -1158,10 +1267,13 @@ protected:
     /*
     ============================== PREALLOCATED SLOT SPAWNING ==============================
 
-    Every TOP-LEVEL "RenderFrame" array ("players", "npcs", "bullets", "pickables") is PREALLOCATED by the frame
-    factory ("JoltCSharpBindings.NewPreallocatedRdf" / "TestHelper::NewPreallocatedRdf") to at least the matching
-    "*_prealloc_*_capacity()" constant, and "CopyRdf" preserves those sizes. A per-rdf spawner therefore takes its
-    slot like this:
+    Every TOP-LEVEL "RenderFrame" array ("players", "npcs", "bullets", "pickables", "dynamic_traps", "triggers") is
+    PREALLOCATED at frame creation: "ArenaAllocRdf" adds the ring frames' arrays at the matching
+    "*_prealloc_*_capacity()" constant, "preallocateRdfArrays" adds the room-capacity "players" and the start rdf's
+    "triggers"/"dynamic_traps" at reset/step, and the start rdf comes from the factory
+    ("JoltCSharpBindings.NewPreallocatedRdf" / "TestHelper::NewPreallocatedRdf").
+    "CopyRdf" copies by the count bookkeeper with plain "mutable_xxx(i)" and never grows an array; a per-rdf spawner
+    therefore takes its slot like this:
 
         auto slotIdx = mNextRdfXxxCount.fetch_add(1, std::memory_order_relaxed);   // atomic: disjoint indices
         if (slotIdx >= globalPrimitiveConsts->*_capacity()) { --mNextRdfXxxCount; return ...; }
@@ -1175,8 +1287,11 @@ protected:
     crash caused by two NPCs dropping pickables in the same rdf. Index writes are safe instead because they read the
     (unchanged) element array and touch only the caller's own message.
 
-    "add_xxx()" stays legitimate ONLY where a single thread owns the whole frame: "CopyRdf" (called before the jobs)
-    and per-character nested arrays ("inventory_slots"/"buff_list"/...) that exactly one job owns at a time.
+    "add_xxx()" is legitimate ONLY in the preallocation sites ("ArenaAllocRdf"/"preallocateRdfArrays"/the frame
+    factories) and on the per-character / per-trap nested arrays ("inventory_slots"/"buff_list"/...) that exactly one
+    job owns at a time; "CopyRdf" itself must not grow any top-level array. When a spawn capacity is exceeded, call
+    "reportPreallocationOverflow(...)" so the runtime logs "Increase your preallocation size to allow more
+    Player/NPC/Bullet/Trap/Pickable/Trigger" and asserts.
     =======================================================================================
     */
     template <typename MsgT>
@@ -1248,9 +1363,11 @@ protected:
 
     void processDelayedBulletSelfVel(const int currRdfId, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, const bool currParalyzed, const bool nextEffInAir, InputInducedMotion* ioInputInducedMotion);
 
-    virtual void stepSingleChdState(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, const float dt, const uint64_t ud, const uint64_t udt, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CH_COLLIDER_T* single, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, bool& groundBodyIsChCollider, bool& isDead, bool& cvOnWall, bool& cvSupported, bool& cvInAir, bool& inJumpStartupOrJustEnded, CharacterBase::EGroundState& cvGroundState, InputInducedMotion* inputInducedMotion, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff);
+    virtual void stepSingleChdState(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, const float dt, const uint64_t ud, const uint64_t udt, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CH_COLLIDER_T* single, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, bool& groundBodyIsChCollider, bool& isDead, bool& cvOnWall, bool& cvSupported, bool& cvInAir, bool& inJumpStartupOrJustEnded, CharacterBase::EGroundState& cvGroundState, InputInducedMotion* inputInducedMotion, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff, Quat& outNextChdQ, Vec3& outNextChdFacing);
 
-    virtual void postStepSingleChdStateCorrection(const int currRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult);
+    virtual void postStepSingleChdStateCorrection(const int currRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const Quat nextChdQ, const Vec3 nextChdFacing, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult);
+
+    void calcAimingRay(const uint64_t udt, const uint64_t ud, const CharacterDownsync& nextChd, const Vec3 nextChdFacing, const BodyID& selfBodyID, StepResult* stepResult);
 
     virtual void topoSortTriggerConfigFromTiledList(WsReq* initializerMapData);
     virtual void stepOtherSingleTriggerState(const int currRdfId, const Trigger& currTrigger, Trigger* nextTrigger, RenderFrame* nextRdf, StepResult* stepResult);
@@ -1301,7 +1418,7 @@ protected:
         /*
         [REMINDER]
         - Traverse by the LOGICAL count "ivs_count" rather than by the physical "inventory_slots_size()", and DO NOT shrink "inventory_slots" here -- each slot keeps its FIXED index for the whole battle.
-        - "ivs_count" is maintained as "<= inventory_slots_size()" by "FillInventoryFromConfig" (which trims trailing "NoneIv" slots); the clamp below only keeps "mutable_inventory_slots(k)" in range should that invariant ever be violated.
+        - "ivs_count" is maintained as "<= inventory_slots_size()" by "FillInventoryFromConfig" (which excludes trailing "NoneIv" slots from the count but keeps them as capacity); the clamp below only keeps "mutable_inventory_slots(k)" in range should that invariant ever be violated.
         */
         const int physicalSlotCnt = mutableChd->inventory_slots_size();
         const int effSlotCnt = (mutableChd->ivs_count() < physicalSlotCnt ? mutableChd->ivs_count() : physicalSlotCnt);
@@ -1375,6 +1492,7 @@ protected:
     void CopyTrap(const Trap* from, Trap* to);
     void CopyTrigger(const Trigger* from, Trigger* to);
     void CopyPickable(const Pickable* from, Pickable* to);
+    void copyStepResult(const StepResult* from, StepResult* to);
 
     bool FillInventorySlotFromConfig(const InventorySlotConfig* from, InventorySlot* to);
     bool FillInventoryFromConfig(const CharacterConfig* chConfig, CharacterDownsync* mutableChd, const CharacterBattleSpecificConfig* ccOverride);
@@ -1611,13 +1729,29 @@ protected:
     }
 
     inline bool isBattleSettled(const StepResult* stepResult) const {
-        for (int i = 0; i < stepResult->fulfilled_triggers_size(); i++) {
+        for (uint32_t i = 0; i < stepResult->fulfilled_triggers_cnt(); i++) {
             auto& fulfilledTrigger = stepResult->fulfilled_triggers(i);
             if (globalPrimitiveConsts->trts().victory() == fulfilledTrigger.trt()) {
                 return true;
             }
         }
         return false;
+    }
+
+    /*
+    [WARNING] The trigger steps are not assumed to be single-threaded: "mNextRdfFulfilledTriggerCount" is atomic and
+    "fulfilled_triggers" is preallocated, so this follows the PREALLOCATED SLOT SPAWNING rule -- an index write into
+    the caller's own slot, never "add_fulfilled_triggers()". Past the preallocated capacity the report is dropped
+    (with the cursor rolled back) instead of growing the repeated field.
+    */
+    inline void recordFulfilledTrigger(StepResult* stepResult, const Trigger* currTrigger) {
+        const uint32_t slotIdx = mNextRdfFulfilledTriggerCount.fetch_add(1, std::memory_order_relaxed);
+        Trigger* slot = mutablePreallocatedSlot(stepResult->mutable_fulfilled_triggers(), slotIdx);
+        if (nullptr == slot) {
+            --mNextRdfFulfilledTriggerCount;
+            return;
+        }
+        CopyTrigger(currTrigger, slot);
     }
     
     virtual bool allocPhySys() = 0;
