@@ -8973,24 +8973,26 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
         nextChd->set_ground_norm_y(newGroundNormal.GetY());
         nextChd->set_ground_norm_z(newGroundNormal.GetZ());
 
-        if (BlownUp1 == currChd.ch_state()) {
-            nextChd->set_ch_state(LayDown1);
-            nextChd->set_frames_in_ch_state(0);
-            newEffFramesToRecover = cc->lay_down_frames_to_recover();
-            nextChd->set_vel_x(newGroundVel.GetX());
-            nextChd->set_vel_y(newGroundVel.GetY());
-            nextChd->set_vel_z(0);
-        } else if (LayDown1 == currChd.ch_state()) {
-            if (0 >= currChd.frames_to_recover()) {
-                nextChd->set_ch_state(GetUp1);
+        if (currChd.ch_state() == nextChd->ch_state()) {
+            if (BlownUp1 == currChd.ch_state()) {
+                nextChd->set_ch_state(LayDown1);
                 nextChd->set_frames_in_ch_state(0);
-                newEffFramesToRecover = cc->get_up_frames_to_recover();
-            }
-        } else if (GetUp1 == currChd.ch_state()) {
-            if (0 >= currChd.frames_to_recover()) {
-                nextChd->set_ch_state(Idle1);
-                nextChd->set_frames_in_ch_state(0);
-                nextChd->set_frames_invincible(cc->get_up_invincible_frames());
+                newEffFramesToRecover = cc->lay_down_frames_to_recover();
+                nextChd->set_vel_x(newGroundVel.GetX());
+                nextChd->set_vel_y(newGroundVel.GetY());
+                nextChd->set_vel_z(0);
+            } else if (LayDown1 == currChd.ch_state()) {
+                if (0 >= currChd.frames_to_recover()) {
+                    nextChd->set_ch_state(GetUp1);
+                    nextChd->set_frames_in_ch_state(0);
+                    newEffFramesToRecover = cc->get_up_frames_to_recover();
+                }
+            } else if (GetUp1 == currChd.ch_state()) {
+                if (0 >= currChd.frames_to_recover()) {
+                    nextChd->set_ch_state(Idle1);
+                    nextChd->set_frames_in_ch_state(0);
+                    nextChd->set_frames_invincible(cc->get_up_invincible_frames());
+                }
             }
         }
     } else {

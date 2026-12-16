@@ -269,6 +269,11 @@ bool APP_GetFrameLog(void* inBattle, int inRdfId, char* outBytesPreallocatedStar
     BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
     if (nullptr == battle) return false;
     FrameLog* frameLog = battle->frameLogBuffer.GetByFrameId(inRdfId);
+    if (nullptr != frameLog && (!frameLog->has_rdf() || frameLog->rdf().id() != inRdfId)) {
+        // Placeholder slot (e.g. a frame id skipped by a snatch) or a pre-start padding entry;
+        // it does not describe inRdfId, so never serialize it under that request id.
+        frameLog = nullptr;
+    }
     if (nullptr == frameLog) {
 #ifndef NDEBUG
         std::ostringstream oss;
@@ -479,6 +484,12 @@ bool FRONTEND_OnDownsyncSnapshotReceived(void* inBattle, char* inBytes, int inBy
     auto frontendBattle = static_cast<FrontendBattle*>(inBattle);
     if (nullptr == frontendBattle) return false;
     return frontendBattle->OnDownsyncSnapshotReceived(inBytes, inBytesCnt, outPostTimerRdfEvictedCnt, outPostTimerRdfDelayedIfdEvictedCnt, outChaserRdfId, outLcacIfdId, outUdpLcacIfdId, outMaxPlayerInputFrontId, outMinPlayerInputFrontId);
+}
+
+bool FRONTEND_ProduceDownsyncSnapshot(void* inBattle, char* outBytesPreallocatedStart, long* outBytesCntLimit, int* outRefRdfId) {
+    auto frontendBattle = static_cast<FrontendBattle*>(inBattle);
+    if (nullptr == frontendBattle) return false;
+    return frontendBattle->ProduceDownsyncSnapshot(outBytesPreallocatedStart, outBytesCntLimit, outRefRdfId);
 }
 
 bool FRONTEND_Step(void* inBattle) {

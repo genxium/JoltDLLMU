@@ -207,6 +207,28 @@ public:
         val->Clear();
     } 
 
+    /*
+    [WARNING] "frameLogBuffer" is addressed by "frameId - StFrameId", so every frame id must
+    own a slot even when the step that produced it was skipped by a snatch (timerRdfId jumping
+    forward). Otherwise the next "DryPut()" files that frame's log under the skipped id's slot,
+    and "APP_GetFrameLog(requestId)" hands out a FrameLog whose Rdf.Id != requestId.
+    Pads the skipped ids with empty FrameLogs (no rdf) and returns the slot for "targetRdfId",
+    or nullptr when that id has already been evicted.
+    */
+    inline FrameLog* ensureFrameLogSlotForWrite(int targetRdfId) {
+        if (targetRdfId < frameLogBuffer.StFrameId) {
+            return nullptr;
+        }
+        while (frameLogBuffer.EdFrameId <= targetRdfId) {
+            FrameLog* holder = frameLogBuffer.DryPut();
+            if (nullptr == holder) {
+                return nullptr;
+            }
+            ArenaFreeFrameLog(holder, &pbTempAllocator);
+        }
+        return frameLogBuffer.GetByFrameId(targetRdfId);
+    }
+
     FrameRingBuffer<InputFrameDownsync, google::protobuf::Arena> ifdBuffer;
     static inline InputFrameDownsync* ArenaAllocIfd(google::protobuf::Arena* theAllocator) {
         return google::protobuf::Arena::Create<InputFrameDownsync>(theAllocator);

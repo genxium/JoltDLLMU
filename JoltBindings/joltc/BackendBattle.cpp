@@ -244,9 +244,9 @@ bool BackendBattle::OnUpsyncSnapshotReceived(const uint32_t peerJoinIndex, const
 }
 
 bool BackendBattle::WriteSingleStepFrameLog(int currRdfId, RenderFrame* nextRdf, int delayedIfdId, InputFrameDownsync* delayedIfd) {
-    FrameLog* nextFrameLog = frameLogBuffer.GetByFrameId(currRdfId + 1);
-    if (!nextFrameLog) {
-        nextFrameLog = frameLogBuffer.DryPut();
+    FrameLog* nextFrameLog = ensureFrameLogSlotForWrite(currRdfId + 1);
+    if (nullptr == nextFrameLog) {
+        return false;
     }
     if (frameLogBuffer.GetAllocator() == &pbTempAllocator) {
         ArenaFreeFrameLog(nextFrameLog, &pbTempAllocator);

@@ -57,8 +57,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     the frame authority. From then on the existing "ifd lag" brakes are no help:
 
     - they are keyed on the confirmed-ifd lag ("slowDownIfdLagThreshold" = 3 ifd, "freezeIfdLagThreshold" = 9 ifd at
-      the runtime scale), not on the timer difference -- and on a peer that force-confirmed its own front that lag reads
-      near zero even when its "csharpTimerRdfId" is seconds ahead;
+      the runtime scale), not on the timer difference -- and on the peer that used to be the Lobby owner (its own produced
+      DaRegular was adopted by itself via the owner-signal loopback), that lag reads near zero even when its
+      "csharpTimerRdfId" is seconds ahead;
     - the slow-down only halves its rate, and the freeze path releases it through "startFrozenGracePeriod"
       ("frozenRdfCountLimit" = 90 rdf frozen, then "frozenGracePeriodRdfCount" = 60 rdf let through), so a timer skew is
       held at best and widened at worst instead of being closed;
@@ -70,7 +71,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     same tolerance the fast path uses); because the enter and exit thresholds differ, it cannot toggle every tick.
     It NEVER enters a frozen grace period while engaged, so the ahead peer really stays put for the ~3s the host
     needs to catch up. It only ever applies to a non-owner: the lobby owner is the frame authority and must keep
-    making progress (its own force-confirm machinery already unbrakes it).
+    making progress (its own authoritative DaRegular production/adoption already advances its confirmed front).
     */
     protected const int RESYNC_ENGAGE_RDF = 2 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
     protected const int RESYNC_BRAKE_MAX_RDF = 20 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // [WARNING] Safety valve, a brake on for this long gives up, so a stuck resync cannot freeze the match forever; a rejoin, or an ownership change after the give-up, re-arms it
@@ -138,22 +139,15 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected long upsyncSnapshotReqBufferBytesCnt = 0;
     protected int lastSentIfdId = -1, newLcacIfdId = -1, newUdpLcacIfdId = -1, maxPlayerInputFrontId = 0, minPlayerInputFrontId = 0;
 
-    public bool stepShadowBattleAlongWithMainBattle = false;
-    public bool broadcastShadowBattleDownsyncSnapshotAlongWithMainBattle = false;
-    protected byte[] shadowBattleDownsyncSnapshotBytes;
-    protected long shadowBattleDownsyncSnapshotByteCnt = 0;
-    protected int shadowBattleEvictedStCnt = 0, shadowBattleOldLcacIfdId = -1, shadowBattleNewLcacIfdId = -1, shadowBattleOldDynamicsRdfId = 0, shadowBattleNewDynamicsRdfId = 0, shadowBattleMaxPlayerInputFrontId = 0, shadowBattleMinPlayerInputFrontId = 0;
+    protected byte[] outgoingDownsyncSnapshotBytes;
+    protected long outgoingDownsyncSnapshotBytesCnt = 0;
 
     protected int lastSentRefRdfIdAsOwner = -1, lastSentRefRdfAtTimerRdfIdAsOwner = -1;
     protected int REF_RDF_ID_INTERVAL_RDF_CNT = 5 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
 
-    protected ulong allConfirmedMask = 0UL;
-
-    protected UIntPtr shadowBattle = UIntPtr.Zero; // No rollback, only used for "broadcastDaRegularAsOwner(...)"
-
     public SteamOnlineMapController() : base() {
         upsyncSnapshotReqBuffer = new byte[pbBufferSizeLimit];
-        shadowBattleDownsyncSnapshotBytes = new byte[pbBufferSizeLimit];
+        outgoingDownsyncSnapshotBytes = new byte[pbBufferSizeLimit];
     }
 
     protected SteamP2PSessionManager p2pSessionManager;
@@ -357,7 +351,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             ulong joinIndexMask = (1UL << (((int)joinIndex) - 1));
             if (0 == (APP_GetInactiveJoinMask(battle) & joinIndexMask)) {
                 APP_SetPlayerInactive(battle, joinIndex);
-                APP_SetPlayerInactive(shadowBattle, joinIndex);
             }
             return true;
         } else {
@@ -370,7 +363,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             ulong joinIndexMask = (1UL << (((int)joinIndex) - 1));
             if (0 < (APP_GetInactiveJoinMask(battle) & joinIndexMask)) {
                 APP_SetPlayerActive(battle, joinIndex);
-                APP_SetPlayerActive(shadowBattle, joinIndex);
             }
             return true;
         } else {
@@ -394,7 +386,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             resyncBrakeRdfCnt = 0;
         }
         if (isCurrentLobbyOwner) {
-            forceConfirmAndBroadcastDaRegularAsOwner("RejoinRefRdf", true); // [REMINDER] We're sure that by now the rejoined peer can receive LobbyChat.
+            produceAndBroadcastAuthoritativeDaRegularAsOwner("RejoinRefRdf", true); // [REMINDER] We're sure that by now the rejoined peer can receive LobbyChat.
         }
     }
 
@@ -416,7 +408,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 StartCoroutine(delayToShowSettlementPanel());
                 break;
             case DownsyncAct.DaRegular:
-                // [REMINDER] When the "Lobby owner" handles a "DaRegular" (sent from itself) by "FRONTEND_OnDownsyncSnapshotReceived(...)", the fields "lcacIfdId" and "udpLcacIfdId" will be incremented and thus break "lag-induced-freezing".   
+                // [REMINDER] When the "Lobby owner" handles a "DaRegular" (produced by its own frontend and looped back via the owner-signal self-loopback) by "FRONTEND_OnDownsyncSnapshotReceived(...)", the fields "lcacIfdId" and "udpLcacIfdId" will be incremented and thus break "lag-induced-freezing".   
                 var ifdBatch = downsyncSnapshotHolder.IfdBatch;
                 /*
                 if (null != downsyncSnapshotHolder.RefRdf && PbPrimitivesOverride.Instance.getUnderlying().TerminatingRenderFrameId != downsyncSnapshotHolder.RefRdfId) {
@@ -494,26 +486,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         fixed (int* newChaserRdfIdPtr = &newChaserRdfId, newUdpLcacIfdIdPtr = &newUdpLcacIfdId, maxPlayerInputFrontIdPtr = &maxPlayerInputFrontId, minPlayerInputFrontIdPtr = &minPlayerInputFrontId) {
             Bindings.FRONTEND_OnUpsyncSnapshotReqReceived(battle, (char*)pData, bytesCnt, newChaserRdfIdPtr, newUdpLcacIfdIdPtr, maxPlayerInputFrontIdPtr, minPlayerInputFrontIdPtr);
         }
-
-        shadowBattleDownsyncSnapshotByteCnt = pbBufferSizeLimit;
-        fixed (byte* shadowBattleDownsyncSnapshotBytesPtr = shadowBattleDownsyncSnapshotBytes)
-        fixed (long* shadowBattleDownsyncSnapshotByteCntPtr = &shadowBattleDownsyncSnapshotByteCnt)
-        fixed (int* shadowBattleOldLcacIfdIdPtr = &shadowBattleOldLcacIfdId, shadowBattleNewLcacIfdIdPtr = &shadowBattleNewLcacIfdId, shadowBattleOldDynamicsRdfIdPtr = &shadowBattleOldDynamicsRdfId, shadowBattleNewDynamicsRdfIdPtr = &shadowBattleNewDynamicsRdfId, shadowBattleEvictedStCntPtr = &shadowBattleEvictedStCnt, shadowBattleMaxPlayerInputFrontIdPtr = &shadowBattleMaxPlayerInputFrontId, shadowBattleMinPlayerInputFrontIdPtr = &shadowBattleMinPlayerInputFrontId) {
-            Bindings.BACKEND_OnUpsyncSnapshotReqReceived(shadowBattle, (char*)pData, bytesCnt, true, false, (char*)shadowBattleDownsyncSnapshotBytesPtr, shadowBattleDownsyncSnapshotByteCntPtr, shadowBattleEvictedStCntPtr, shadowBattleOldLcacIfdIdPtr, shadowBattleNewLcacIfdIdPtr, shadowBattleOldDynamicsRdfIdPtr, shadowBattleNewDynamicsRdfIdPtr, shadowBattleMaxPlayerInputFrontIdPtr, shadowBattleMinPlayerInputFrontIdPtr);
-            if (p2pSessionManager.GetIsCurrentLobbyOwner() && broadcastShadowBattleDownsyncSnapshotAlongWithMainBattle && 0 < *shadowBattleDownsyncSnapshotByteCntPtr) {
-                byte[] copiedBytes = new byte[(int)(*shadowBattleDownsyncSnapshotByteCntPtr)];
-                Buffer.BlockCopy(shadowBattleDownsyncSnapshotBytes, 0, copiedBytes, 0, copiedBytes.Length);
-                /*
-                    [WARNING]
-                         
-                    The function "BACKEND_OnUpsyncSnapshotReqReceived" MIGHT increment "shadowBattleNewDynamicsRdfId" yet it NEVER produces a "RefRenderFrame" in the output "shadowBattleDownsyncSnapshotBytes" (which contains only "DownsyncSnapshot.st_ifd_id" & "DownsyncSnapshot.ifd_batch").
-                         
-                    Therefore we ALWAYS pass in "refRdfId: lastSentRefRdfIdAsOwner" here to avoid blocking regular broadcasting by "REF_RDF_ID_INTERVAL_RDF_CNT".
-                */
-                //broadcastDaRegularAsOwner(copiedBytes, refRdfId: lastSentRefRdfIdAsOwner, false, "broadcastShadowBattleDownsyncSnapshotAlongWithMainBattle");
-                broadcastDaRegularAsOwner(copiedBytes, refRdfId: lastSentRefRdfIdAsOwner, false, "");
-            }
-        }
     }
 
     protected unsafe void pollAndHandleUdpRecvBuffer(in int oldUdpLcacIfdId) {
@@ -549,7 +521,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     and the other peer's "udpLcacIfdId" would then never advance (the "lag-induced-freezing avalanche").
 
     [WARNING] The window deliberately does NOT start at "newUdpLcacIfdId + 1": on the peer that used to be the
-    lobby owner, "udpLcacIfdId" gets dragged forward to "lcacIfdId" by its own force-confirm DaRegular handling
+    lobby owner, "udpLcacIfdId" gets dragged forward to "lcacIfdId" by its own DaRegular loopback adoption
     (see "if (lcacIfdId > udpLcacIfdId) udpLcacIfdId = lcacIfdId;" in the C++ counterpart), i.e. it sits at our
     front at the moment of the host migration and knows nothing about the older frames the new host still lacks.
     A fixed-width window is therefore the only reliable lower bound available from C#, and the receiver simply skips
@@ -638,7 +610,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         uploadFilteredConfigConsts();
         bindP2PSessionManager();
         roomCapacity = 2; // [TODO] Don't hardcode!
-        allConfirmedMask = ((1UL << roomCapacity) - 1);
         playerWaitingPanel.InitPlayerSlots(this, roomCapacity);
         p2pSessionManager.ResetP2PSession(this, "SteamOnlineMapController init");
         selfPlayerInfo = new PlayerMetaInfo();
@@ -654,7 +625,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
         int rdfBufferSize = 60 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
         battle = Bindings.FRONTEND_CreateBattle(rdfBufferSize, true);
-        shadowBattle = Bindings.BACKEND_CreateBattle(rdfBufferSize);
 
         characterSelectPanel.SetCallbacks(this, uiSoundSource, () => {
             SceneManager.LoadScene(PlayerSettingsManager.Instance.GetLoginSceneName(), LoadSceneMode.Single);
@@ -706,8 +676,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
         /*
         "uploadFilteredConfigConsts" only ships "ConfigConsts" (character configs, skills, drops), which carries no
-        per-character state, so the claim bits are seeded on the start-rdf request instead -- the one both the frontend
-        battle and its shadow backend are reset with, which is what keeps the two in lockstep.
+        per-character state, so the claim bits are seeded on the start-rdf request instead.
         */
         private void seedArenaSkillTreeStates(WsReq req) {
             if (null == req || null == req.SelfParsedRdf || 0 == req.SelfParsedRdf.Players.Count) return;
@@ -739,7 +708,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
         frameLogEnabled = downsyncSnapshotHolder.PrepareInfo.FrameLogEnabled;
         Bindings.APP_SetFrameLogEnabled(battle, frameLogEnabled);
-        Bindings.APP_SetFrameLogEnabled(shadowBattle, frameLogEnabled);
         resetCurrentMatch(downsyncSnapshotHolder.PrepareInfo.StageName);
         preallocateFrontendOnlyHolders();
         calcCameraCaps();
@@ -785,22 +753,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         fixed (byte* bufferPtr = buffer) {
 
             FRONTEND_ResetStartRdf(battle, (char*)bufferPtr, buffer.Length, selfJoinIndex, selfPlayerId, selfCmdAuthKey);
-
-            int shadowBattleBeforeStRdfId = 0, shadowBattleBeforeEdRdfId = 0;
-            Bindings.APP_GetRdfBufferBounds(shadowBattle, &shadowBattleBeforeStRdfId, &shadowBattleBeforeEdRdfId);
-            //Debug.Log($"[DaBattlePrepare] Now shadowBattleBeforeStRdfId={shadowBattleBeforeStRdfId}, shadowBattleBeforeEdRdfId={shadowBattleBeforeEdRdfId}");
-            BACKEND_ResetStartRdf(shadowBattle, (char*)bufferPtr, buffer.Length);
-            int shadowBattleAfterStRdfId = 0, shadowBattleAfterEdRdfId = 0;
-            Bindings.APP_GetRdfBufferBounds(shadowBattle, &shadowBattleAfterStRdfId, &shadowBattleAfterEdRdfId);
-            //Debug.Log($"[DaBattlePrepare] Now shadowBattleAfterStRdfId={shadowBattleAfterStRdfId}, shadowBattleAfterEdRdfId={shadowBattleAfterEdRdfId}");
-
-            shadowBattleEvictedStCnt = 0;
-            shadowBattleOldLcacIfdId = -1;
-            shadowBattleNewLcacIfdId = -1;
-            shadowBattleOldDynamicsRdfId = 0;
-            shadowBattleNewDynamicsRdfId = 0;
-            shadowBattleMaxPlayerInputFrontId = 0;
-            shadowBattleMinPlayerInputFrontId = 0;
 
             newChaserRdfId = 0;
 
@@ -894,25 +846,11 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 Debug.LogError($"Error occurred when wrapUpFrameLogs with battle={battle:X}: {e.StackTrace}");
             }
 
-            try {
-                int stRdfId = 0, edRdfId = 0;
-                Bindings.APP_GetRdfBufferBounds(shadowBattle, &stRdfId, &edRdfId);
-                if (0 < edRdfId) {
-                    FrameLogPrinter.wrapUpFrameLogs(shadowBattle, stRdfId, edRdfId, false, Application.persistentDataPath, $"shadow-p{selfJoinIndex}-jolt-{DateTime.Now.ToString("yyyy_MM_ddTHH_mm_ss")}.log");
-                    Debug.Log($"Shadow frame log written with stRdfId={stRdfId}, edRdfId={edRdfId}");
-                }
-            } catch (Exception e) {
-                Debug.LogError($"Error occurred when wrapUpFrameLogs with shadowBattle={shadowBattle:X}: {e.StackTrace}");
-            }
         }
 
         autoRejoinQuota = DEFAULT_AUTO_REJOIN_QUOTA;
         cleanupNetworkSessionsReentrantSafe(); // Make sure that all resources are properly deallocated
         base.onBattleStopped();
-        if (UIntPtr.Zero != shadowBattle) {
-            APP_ClearBattle(shadowBattle);
-            Debug.LogWarning($"shadowBattle={shadowBattle} cleared.");
-        }
         if (null != readyGoPanel) {
             readyGoPanel.resetCountdown();
         }
@@ -929,26 +867,37 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         Debug.LogWarning($"Ending {GetType()}.OnBattleStopped: thread ud={Thread.CurrentThread.ManagedThreadId}.");
     }
 
-    protected unsafe bool forceConfirmAndBroadcastDaRegularAsOwner(in string motivation, in bool byLobbyChat) {
-        shadowBattleDownsyncSnapshotByteCnt = pbBufferSizeLimit;
-        fixed (byte* shadowBattleDownsyncSnapshotBytesPtr = shadowBattleDownsyncSnapshotBytes)
-        fixed (long* shadowBattleDownsyncSnapshotByteCntPtr = &shadowBattleDownsyncSnapshotByteCnt)
-        fixed (int* shadowBattleOldLcacIfdIdPtr = &shadowBattleOldLcacIfdId, shadowBattleNewLcacIfdIdPtr = &shadowBattleNewLcacIfdId, shadowBattleOldDynamicsRdfIdPtr = &shadowBattleOldDynamicsRdfId, shadowBattleNewDynamicsRdfIdPtr = &shadowBattleNewDynamicsRdfId, shadowBattleEvictedStCntPtr = &shadowBattleEvictedStCnt, shadowBattleMaxPlayerInputFrontIdPtr = &shadowBattleMaxPlayerInputFrontId, shadowBattleMinPlayerInputFrontIdPtr = &shadowBattleMinPlayerInputFrontId) {
-            ulong existingInactiveJoinIndexMask = APP_GetInactiveJoinMask(shadowBattle);
-            ulong inactiveJoinIndexMaskToForceConfirm = (allConfirmedMask ^ selfJoinIndexMask);
-            APP_SetInactiveJoinMask(shadowBattle, inactiveJoinIndexMaskToForceConfirm); // [REMINDER] Even when all other peers are skippable, the progress of force-confirmation is still limited by local "toGenIfdId"
-            BACKEND_MoveForwardLcacIfdIdAndStep(shadowBattle, withRefRdf: true, shadowBattleOldLcacIfdIdPtr, shadowBattleNewLcacIfdIdPtr, shadowBattleOldDynamicsRdfIdPtr, shadowBattleNewDynamicsRdfIdPtr, (char*)shadowBattleDownsyncSnapshotBytesPtr, shadowBattleDownsyncSnapshotByteCntPtr);
-            APP_SetInactiveJoinMask(shadowBattle, existingInactiveJoinIndexMask); // recover
-            if (0 < *shadowBattleDownsyncSnapshotByteCntPtr && shadowBattleOldDynamicsRdfId < shadowBattleNewDynamicsRdfId) {
-                byte[] copiedBytes = new byte[(int)(*shadowBattleDownsyncSnapshotByteCntPtr)];
-                Buffer.BlockCopy(shadowBattleDownsyncSnapshotBytes, 0, copiedBytes, 0, copiedBytes.Length);
+    /*
+    Produces a "DaRegular" from the Lobby owner's own frontend ring ("FRONTEND_ProduceDownsyncSnapshot") and broadcasts it --
+    no step and no force-confirm happens here. The batch is [lcacIfdId + 1, ConvertToDelayedInputFrameId(timerRdfId))
+    with "ref_rdf"/"ref_step_result" at the first rdf of the consumed-ifd range; for any ifd whose remote inputs have
+    not arrived via upsync yet, the frontend's prefabbed (hold-last) inputs are what goes out.
 
-                broadcastDaRegularAsOwner(copiedBytes, shadowBattleNewDynamicsRdfId, byLobbyChat, motivation);
+    [WARNING] This is the intended authority model: the Lobby owner's frontend view is canonical. Every receiver adopts the
+    batch as fully confirmed ("CopyIfd" + "confirmed_list = allConfirmedMask" in "FrontendBattle::OnDownsyncSnapshotReceived")
+    and the Lobby owner adopts its own snapshot too through the "ownerSignalSend" self-loopback
+    ("localDownsyncSnapshotBytesBuffer"). A late actual upsync for an already-broadcast ifd is dropped
+    ("alreadyTcpConfirmed" in "BaseBattle::getOrPrefabInputFrameDownsync"), so the Lobby owner's prediction (its own and the
+    prefabbed remote inputs) becomes the ground truth for every peer, the Lobby owner included.
+
+    Callers: the periodic ref broadcast every "REF_RDF_ID_INTERVAL_RDF_CNT" rdf, the Lobby owner's freeze-avalanche breaker,
+    and the rejoin ref broadcast. Because the batch reaches the Lobby owner's consumed front rather than an all-confirmed
+    front, that predicted tail is deliberately broadcast as authoritative -- do not "cap" it to all-confirmed without
+    changing this model.
+    */
+    protected unsafe bool produceAndBroadcastAuthoritativeDaRegularAsOwner(in string motivation, in bool byLobbyChat) {
+        outgoingDownsyncSnapshotBytesCnt = pbBufferSizeLimit;
+        int outgoingRefRdfId = -1;
+        fixed (byte* outgoingDownsyncSnapshotBytesPtr = outgoingDownsyncSnapshotBytes)
+        fixed (long* outgoingDownsyncSnapshotBytesCntPtr = &outgoingDownsyncSnapshotBytesCnt) {
+            bool produced = Bindings.FRONTEND_ProduceDownsyncSnapshot(battle, (char*)outgoingDownsyncSnapshotBytesPtr, outgoingDownsyncSnapshotBytesCntPtr, &outgoingRefRdfId);
+            if (produced && 0 < outgoingDownsyncSnapshotBytesCnt) {
+                byte[] copiedBytes = new byte[(int)outgoingDownsyncSnapshotBytesCnt];
+                Buffer.BlockCopy(outgoingDownsyncSnapshotBytes, 0, copiedBytes, 0, copiedBytes.Length);
+                broadcastDaRegularAsOwner(copiedBytes, outgoingRefRdfId, byLobbyChat, motivation);
                 return true;
-            } else {
-                // Otherwise "shadowBattleNewDynamicsRdfId" has already been broadcasted as DaRegular earlier.
-                return false;
             }
+            return false;
         }
     }
 
@@ -965,13 +914,12 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
 
         if (refRdfId > lastSentRefRdfIdAsOwner) {
-            // [REMINDER] In case "false == stepShadowBattleAlongWithMainBattle && true == broadcastShadowBattleDownsyncSnapshotAlongWithMainBattle", we shouldn't block regular broadcasting by "REF_RDF_ID_INTERVAL_RDF_CNT".
             lastSentRefRdfAtTimerRdfIdAsOwner = csharpTimerRdfId;
             lastSentRefRdfIdAsOwner = refRdfId;
         }
 
         if (!String.IsNullOrEmpty(motivation)) {
-            Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, broadcasted DaRegular (refRdfId={refRdfId}, lastSentRefRdfIdAsOwner={lastSentRefRdfIdAsOwner}) from owner [lastSentIfdId={lastSentIfdId}, newLcacIfdId={newLcacIfdId}, shadowBattleNewLcacIfdId={shadowBattleNewLcacIfdId}, newUdpLcacIfdId={newUdpLcacIfdId}, shadowBattleOldDynamicsRdfId={shadowBattleOldDynamicsRdfId}, shadowBattleNewDynamicsRdfId={shadowBattleNewDynamicsRdfId}]: {motivation}");
+            Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, broadcasted DaRegular (refRdfId={refRdfId}, lastSentRefRdfIdAsOwner={lastSentRefRdfIdAsOwner}) from owner [lastSentIfdId={lastSentIfdId}, newLcacIfdId={newLcacIfdId}, newUdpLcacIfdId={newUdpLcacIfdId}]: {motivation}");
         }
 
         return true;
@@ -1146,7 +1094,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                             }
                             resyncTimerGapBrake = false;
                         } else if (resyncLogEnabled && resyncPeerConnected && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
-                            // [RESYNC] We can't be the one waiting here (we're the owner, or the peer is gone), but a large
+                            // [RESYNC] We can't be the one waiting here (we're the Lobby owner, or the peer is gone), but a large
                             // "ifdLag" still means OUR front is stuck for lack of the other side's confirmations. Logged
                             // only while the peer is still recorded as present -- once it is detached its ifdLag can never
                             // close again.
@@ -1276,8 +1224,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     ++frozenRdfCount;
                     if (p2pSessionManager.GetIsCurrentLobbyOwner() && frozenRdfCountDaRegularBroadcastingThreshold == frozenRdfCount) {
                         if (-1 != lastSentRefRdfAtTimerRdfIdAsOwner) {
-                            //forceConfirmAndBroadcastDaRegularAsOwner($"frozenRdfCount={frozenRdfCount}", false); // For breaking "lag-induced-freezing avalanche across all players"
-                            forceConfirmAndBroadcastDaRegularAsOwner("", false); // For breaking "lag-induced-freezing avalanche across all players"
+                            produceAndBroadcastAuthoritativeDaRegularAsOwner("", false); // For breaking "lag-induced-freezing avalanche across all players"
                         }
                     }
                 } else {
@@ -1307,15 +1254,11 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             int rdfBufferStRdfId = 0, rdfBufferEdRdfId = 0;
 
             bool toGenIfdSelfConfirmed = false;
-            fixed (byte* shadowBattleDownsyncSnapshotBytesPtr = shadowBattleDownsyncSnapshotBytes)
-            fixed (long* shadowBattleDownsyncSnapshotByteCntPtr = &shadowBattleDownsyncSnapshotByteCnt)
-            fixed (int* shadowBattleOldLcacIfdIdPtr = &shadowBattleOldLcacIfdId, shadowBattleNewLcacIfdIdPtr = &shadowBattleNewLcacIfdId, shadowBattleOldDynamicsRdfIdPtr = &shadowBattleOldDynamicsRdfId, shadowBattleNewDynamicsRdfIdPtr = &shadowBattleNewDynamicsRdfId, shadowBattleEvictedStCntPtr = &shadowBattleEvictedStCnt, shadowBattleMaxPlayerInputFrontIdPtr = &shadowBattleMaxPlayerInputFrontId, shadowBattleMinPlayerInputFrontIdPtr = &shadowBattleMinPlayerInputFrontId)
             fixed (byte* ifdFetchBufferPtr = ifdFetchBuffer, rdfFetchBufferPtr = rdfFetchBuffer, stepResultFetchBufferPtr = stepResultFetchBuffer)
             fixed (int* newChaserRdfIdPtr = &newChaserRdfId) {
                 long outBytesCnt = 0;
                 long* outBytesCntPtr = &outBytesCnt;
                 *outBytesCntPtr = pbBufferSizeLimit;
-                *shadowBattleDownsyncSnapshotByteCntPtr = pbBufferSizeLimit;
 
                 bool cmdInjected = FRONTEND_UpsertSelfCmd_With_Ifd_Output(battle, currSelfInput, newChaserRdfIdPtr, (char*)ifdFetchBufferPtr, outBytesCntPtr);
                 if (!cmdInjected) {
@@ -1335,26 +1278,11 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 }
                 FRONTEND_Step(battle);
 
-                if (stepShadowBattleAlongWithMainBattle) {
-                    BACKEND_MoveForwardLcacIfdIdAndStep(shadowBattle, withRefRdf: true, shadowBattleOldLcacIfdIdPtr, shadowBattleNewLcacIfdIdPtr, shadowBattleOldDynamicsRdfIdPtr, shadowBattleNewDynamicsRdfIdPtr, (char*)shadowBattleDownsyncSnapshotBytesPtr, shadowBattleDownsyncSnapshotByteCntPtr);
-                    if (p2pSessionManager.GetIsCurrentLobbyOwner() && broadcastShadowBattleDownsyncSnapshotAlongWithMainBattle) {
-                        if (0 < *shadowBattleDownsyncSnapshotByteCntPtr && shadowBattleOldDynamicsRdfId < shadowBattleNewDynamicsRdfId) {
-                            if (p2pSessionManager.GetIsCurrentLobbyOwner()) {
-                                byte[] copiedBytes = new byte[(int)(*shadowBattleDownsyncSnapshotByteCntPtr)];
-                                Buffer.BlockCopy(shadowBattleDownsyncSnapshotBytes, 0, copiedBytes, 0, copiedBytes.Length);
-                                broadcastDaRegularAsOwner(copiedBytes, shadowBattleNewDynamicsRdfId, false, "stepShadowBattleAlongWithMainBattle");
-                            }
-                        }
-                    }
-                } else {
-                    if (p2pSessionManager.GetIsCurrentLobbyOwner()) {
-                        if (-1 == lastSentRefRdfAtTimerRdfIdAsOwner && csharpTimerRdfId > (REF_RDF_ID_INTERVAL_RDF_CNT << 1)) {
-                            //forceConfirmAndBroadcastDaRegularAsOwner($"csharpTimerRdfId={csharpTimerRdfId}, initial force-confirmation to all peers", true);
-                            forceConfirmAndBroadcastDaRegularAsOwner("", true);
-                        } else if (csharpTimerRdfId > (lastSentRefRdfAtTimerRdfIdAsOwner + REF_RDF_ID_INTERVAL_RDF_CNT)) {
-                            //forceConfirmAndBroadcastDaRegularAsOwner($"csharpTimerRdfId={csharpTimerRdfId} > lastSentRefRdfAtTimerRdfIdAsOwner={lastSentRefRdfAtTimerRdfIdAsOwner} + REF_RDF_ID_INTERVAL_RDF_CNT={REF_RDF_ID_INTERVAL_RDF_CNT}", false);
-                            forceConfirmAndBroadcastDaRegularAsOwner("", false);
-                        }
+                if (p2pSessionManager.GetIsCurrentLobbyOwner()) {
+                    if (-1 == lastSentRefRdfAtTimerRdfIdAsOwner && csharpTimerRdfId > (REF_RDF_ID_INTERVAL_RDF_CNT << 1)) {
+                        produceAndBroadcastAuthoritativeDaRegularAsOwner("", true);
+                    } else if (csharpTimerRdfId > (lastSentRefRdfAtTimerRdfIdAsOwner + REF_RDF_ID_INTERVAL_RDF_CNT)) {
+                        produceAndBroadcastAuthoritativeDaRegularAsOwner("", false);
                     }
                 }
 
@@ -1407,7 +1335,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     }
                     */
                 }
-                //skipInterpolation = true; // [REMINDER] For debugging possible "battle" and "shadowBattle" desync
             }
 
             if (newLcacIfdId > lastSentIfdId) {
@@ -1634,11 +1561,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             APP_DestroyBattle(battle);
             battle = UIntPtr.Zero;
         }
-
-        if (UIntPtr.Zero != shadowBattle) {
-            APP_DestroyBattle(shadowBattle);
-            shadowBattle = UIntPtr.Zero;
-        }
         bool shutdownRes = JPH_Shutdown();
         Debug.Log($"{GetType()}.OnDestroy#2, Jolt infra shutdown result = {shutdownRes}");
 
@@ -1658,11 +1580,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         if (UIntPtr.Zero != battle) {
             APP_DestroyBattle(battle);
             battle = UIntPtr.Zero;
-        }
-
-        if (UIntPtr.Zero != shadowBattle) {
-            APP_DestroyBattle(shadowBattle);
-            shadowBattle = UIntPtr.Zero;
         }
         bool shutdownRes = JPH_Shutdown();
         Debug.Log($"{GetType()}.OnApplicationQuit#2, Jolt infra shutdown result = {shutdownRes}");
