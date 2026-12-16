@@ -17,9 +17,11 @@ public:
         onlineArenaMode = isOnlineArenaMode;
 
         downsyncSnapshotHolder = google::protobuf::Arena::Create<DownsyncSnapshot>(&pbSemiPermAllocator);
+        produceDownsyncSnapshotHolder = google::protobuf::Arena::Create<DownsyncSnapshot>(&pbSemiPermAllocator);
         peerUpsyncSnapshotHolder = google::protobuf::Arena::Create<WsReq>(&pbSemiPermAllocator);
         selfUpsyncReqHolder = google::protobuf::Arena::Create<WsReq>(&pbSemiPermAllocator);
         JPH_ASSERT(nullptr != downsyncSnapshotHolder->GetArena()); // [WARNING] Otherwise too inefficient in memory usage, e.g. when calling "unsafe_arena_set_allocated_xxx" would "delete" existing field first
+        JPH_ASSERT(nullptr != produceDownsyncSnapshotHolder->GetArena()); // [WARNING] Same reason as "downsyncSnapshotHolder"; this holder is the producer's, separate from the receive/parse holder.
         JPH_ASSERT(nullptr != peerUpsyncSnapshotHolder->GetArena()); // [WARNING] Otherwise too inefficient in memory usage, e.g. when calling "unsafe_arena_set_allocated_xxx" would "delete" existing field first
         JPH_ASSERT(nullptr != selfUpsyncReqHolder->GetArena()); // [WARNING] Otherwise too inefficient in memory usage, e.g. when calling "unsafe_arena_set_allocated_xxx" would "delete" existing field first
 
@@ -31,6 +33,9 @@ public:
         // Calls base destructor (implicitly)
         if (nullptr != downsyncSnapshotHolder) {
             downsyncSnapshotHolder = nullptr;
+        }
+        if (nullptr != produceDownsyncSnapshotHolder) {
+            produceDownsyncSnapshotHolder = nullptr;
         }
         if (nullptr != peerUpsyncSnapshotHolder) {
             peerUpsyncSnapshotHolder = nullptr;
@@ -72,6 +77,30 @@ public:
     bool OnDownsyncSnapshotReceived(char* inBytes, int inBytesCnt, int* outPostTimerRdfEvictedCnt, int* outPostTimerRdfDelayedIfdEvictedCnt, int* outChaserRdfId, int* outLcacIfdId, int* outUdpLcacIfdId, int* outMaxPlayerInputFrontId, int* outMinPlayerInputFrontId);
     bool OnDownsyncSnapshotReceived(const DownsyncSnapshot* downsyncSnapshot, int* outPostTimerRdfEvictedCnt, int* outPostTimerRdfDelayedIfdEvictedCnt, int* outChaserRdfId, int* outLcacIfdId, int* outUdpLcacIfdId, int* outMaxPlayerInputFrontId, int* outMinPlayerInputFrontId);
 
+    /*
+    [WARNING] Assembles a "DownsyncSnapshot" from this battle's own ring buffers without copying:
+    "ref_rdf" / "ref_step_result" borrow the "rdfBuffer" / "stepResultBuffer" cells and every
+    "ifd_batch" entry borrows the "ifdBuffer" object; the borrowed pointers are attached only inside
+    the call and released before returning. No simulation is stepped here: the batch is
+    [lcacIfdId + 1, ConvertToDelayedInputFrameId(timerRdfId)) (the ifds whose whole
+    "1 << input_scale_frames" rdf range is already applied by "timerRdfId") and "ref_rdf_id" is the
+    first rdf of the timer's consumed-ifd range, hence already present in "rdfBuffer".
+    Returns false (and writes 0 to "*outBytesCntLimit") if those ring cells can no longer be resolved
+    (e.g. the batch or ref rdf was evicted) or if the snapshot exceeds "*outBytesCntLimit"; that
+    validation is a runtime check, so a Release build refuses instead of attaching a null cell.
+
+    [WARNING] The batch is this frontend's current view, not an all-confirmed one: if a remote
+    player's inputs for an ifd in the batch have not arrived via upsync yet, the prefabbed
+    (hold-last) input is what gets serialized. That is intentional -- the Lobby owner's frontend is the
+    authority -- because every receiver copies the batch and sets "confirmed_list = allConfirmedMask"
+    ("OnDownsyncSnapshotReceived"), and a late actual upsync for such an ifd is dropped
+    ("alreadyTcpConfirmed" in "getOrPrefabInputFrameDownsync"); the Lobby owner also adopts its own
+    loopback snapshot. Broadcasting the snapshot therefore makes the prediction the ground truth for
+    every peer, the Lobby owner included. Do not cap this batch to an all-confirmed front without
+    revisiting that authority model.
+    */
+    bool ProduceDownsyncSnapshot(char* outBytesPreallocatedStart, long* outBytesCntLimit, int* outRefRdfId);
+
     bool WriteSingleStepFrameLog(int currRdfId, RenderFrame* nextRdf, int fromRdfId, int toRdfId, int delayedIfdId, InputFrameDownsync* delayedIfd, bool isChasing, bool snatched=false);
     bool Step(); // [WARNING] Implicitly calls "handleIncorrectlyRenderedPrediction" if needed
     bool ChaseRolledBackRdfs(int* outNewChaserRdfId, bool toTimerRdfId = false);
@@ -100,6 +129,17 @@ public:
 
     bool ResetStartRdf(char* inBytes, int inBytesCnt, const uint32_t inSelfJoinIndex, const char * const inSelfPlayerId, const int inSelfCmdAuthKey);
     bool ResetStartRdf(WsReq* initializerMapData, const uint32_t inSelfJoinIndex, const char * const inSelfPlayerId, const int inSelfCmdAuthKey);
+
+    /* Test hooks, mirroring "BackendBattle::produceDownsyncSnapshotForTest" & friends. */
+    bool produceDownsyncSnapshotForTest(uint64_t unconfirmedMask, int stIfdId, int edIfdId, bool withRefRdf, int refRdfId, DownsyncSnapshot** outResult) {
+        return produceDownsyncSnapshot(unconfirmedMask, stIfdId, edIfdId, withRefRdf, refRdfId, outResult);
+    }
+    void releaseProduceDownsyncSnapshotOwnershipForTest(DownsyncSnapshot* downsyncSnapshot) {
+        releaseProduceDownsyncSnapshotOwnership(downsyncSnapshot);
+    }
+    const DownsyncSnapshot* getProduceDownsyncSnapshotHolderForTest() const {
+        return produceDownsyncSnapshotHolder;
+    }
 
     static inline StepResult* ArenaAllocStepResult(google::protobuf::Arena* theAllocator) {
         auto* stepResult = google::protobuf::Arena::Create<StepResult>(theAllocator);
@@ -131,8 +171,12 @@ protected:
     int moveForwardUdpLastConsecutivelyAllConfirmedIfdId(int proposedIfdEdFrameId, uint64_t skippableJoinMask = 0);
 
     DownsyncSnapshot* downsyncSnapshotHolder = nullptr;
+    DownsyncSnapshot* produceDownsyncSnapshotHolder = nullptr;
     WsReq* peerUpsyncSnapshotHolder = nullptr;
     WsReq* selfUpsyncReqHolder = nullptr;
+
+    bool produceDownsyncSnapshot(uint64_t unconfirmedMask, int stIfdId, int edIfdId, bool withRefRdf, int refRdfId, DownsyncSnapshot** pOutResult);
+    void releaseProduceDownsyncSnapshotOwnership(DownsyncSnapshot* downsyncSnapshot);
 
     virtual bool allocPhySys() override {
         if (nullptr != phySys) return false;

@@ -320,6 +320,110 @@ bool FrontendBattle::OnDownsyncSnapshotReceived(const DownsyncSnapshot* downsync
     return true;
 }
 
+/*
+[REMINDER] "produceDownsyncSnapshot" mirrors "BackendBattle::produceDownsyncSnapshot" for the
+frontend's own ring buffers: the "DownsyncSnapshot" borrows "ref_rdf" / "ref_step_result" / every
+"ifd_batch" entry from "rdfBuffer" / "stepResultBuffer" / "ifdBuffer" without copying. The borrowed
+pointers must be detached by "releaseProduceDownsyncSnapshotOwnership" before the holder is cleared
+or any ring cell can be reused; "ProduceDownsyncSnapshot" does produce -> serialize -> release in a
+single call.
+*/
+bool FrontendBattle::produceDownsyncSnapshot(uint64_t unconfirmedMask, int stIfdId, int edIfdId, bool withRefRdf, int refRdfId, DownsyncSnapshot** pOutResult) {
+    /*
+    [WARNING] Validate before touching the holder: an evicted ring cell must turn into a clean "false" here,
+    not a null "UnsafeArenaAddAllocated(nullptr)" in Release (JPH_ASSERT is compiled out). The ifd range
+    check is enough for the batch: "FrameRingBuffer" keeps "Cnt == EdFrameId - StFrameId" and every id in
+    "[StFrameId, EdFrameId)" was populated by "DryPut()"; the attach loop below reads each cell once.
+    */
+    if (stIfdId < ifdBuffer.StFrameId || edIfdId > ifdBuffer.EdFrameId || stIfdId > edIfdId) {
+        return false;
+    }
+    RenderFrame* refRdf = nullptr;
+    StepResult* refStepResult = nullptr;
+    if (withRefRdf) {
+        refRdf = rdfBuffer.GetByFrameId(refRdfId);
+        refStepResult = stepResultBuffer.GetByFrameId(refRdfId);
+        if (nullptr == refRdf || nullptr == refStepResult) {
+            return false;
+        }
+    }
+    if (nullptr == *pOutResult) {
+        DownsyncSnapshot* holder = produceDownsyncSnapshotHolder;
+        holder->set_unconfirmed_mask(unconfirmedMask);
+        holder->set_st_ifd_id(stIfdId);
+        holder->set_act(DownsyncAct::DA_REGULAR);
+        if (withRefRdf) {
+            JPH_ASSERT(!holder->has_ref_rdf()); // [WARNING] Must have been released by far
+            holder->set_ref_rdf_id(refRdfId);
+            holder->unsafe_arena_set_allocated_ref_rdf(refRdf); // [WARNING] Intentionally avoids memory copy in all possible cases.
+
+            JPH_ASSERT(!holder->has_ref_step_result()); // [WARNING] Must have been released by far
+            holder->unsafe_arena_set_allocated_ref_step_result(refStepResult); // [WARNING] Same borrowing rule as "ref_rdf"
+        }
+        *pOutResult = holder;
+    }
+    google::protobuf::RepeatedPtrField<InputFrameDownsync>* mutableIfdBatch = (*pOutResult)->mutable_ifd_batch();
+    for (int ifdId = stIfdId; ifdId < edIfdId; ++ifdId) {
+        InputFrameDownsync* ifdSrc = ifdBuffer.GetByFrameId(ifdId);
+        JPH_ASSERT(nullptr != ifdSrc);
+        mutableIfdBatch->UnsafeArenaAddAllocated(ifdSrc);
+    }
+    return true;
+}
+
+void FrontendBattle::releaseProduceDownsyncSnapshotOwnership(DownsyncSnapshot* downsyncSnapshot) {
+    if (downsyncSnapshot->has_ref_rdf()) {
+        downsyncSnapshot->unsafe_arena_release_ref_rdf(); // Detaches the borrowed pointer; the "rdfBuffer" cell itself stays untouched.
+    }
+    if (downsyncSnapshot->has_ref_step_result()) {
+        downsyncSnapshot->unsafe_arena_release_ref_step_result(); // [WARNING] Same borrowing rule as "ref_rdf"
+    }
+    google::protobuf::RepeatedPtrField<InputFrameDownsync>* mutableIfdBatch = downsyncSnapshot->mutable_ifd_batch();
+    while (!mutableIfdBatch->empty()) {
+        mutableIfdBatch->UnsafeArenaReleaseLast();
+    }
+    downsyncSnapshot->Clear();
+}
+
+bool FrontendBattle::ProduceDownsyncSnapshot(char* outBytesPreallocatedStart, long* outBytesCntLimit, int* outRefRdfId) {
+    /*
+    [WARNING] The batch is [lcacIfdId + 1, edIfdId) where "edIfdId = ConvertToDelayedInputFrameId(timerRdfId)",
+    i.e. the timer's consumed ifd itself is excluded because its "1 << input_scale_frames" rdf range is not
+    fully applied yet. The ref is the first rdf of that consumed-ifd range ("<= timerRdfId" whenever the
+    consumed ifd is a real one; in the early clamped region "refRdfId > timerRdfId" means no reference exists
+    yet). This producer never steps the simulation, so it inherits the frontend's consuming head as its cap.
+    The batch's remote-player inputs are this frontend's current view (actual upsync where received, prefabbed
+    hold-last otherwise); it is intentionally NOT capped at the all-confirmed front -- the Lobby owner's frontend is
+    the authority (see the "ProduceDownsyncSnapshot" header comment for the adoption/confirmation chain).
+    */
+    int edIfdId = ConvertToDelayedInputFrameId(timerRdfId);
+    int stIfdId = lcacIfdId + 1;
+    if (stIfdId > edIfdId) {
+        stIfdId = edIfdId; // empty batch
+    }
+    int refRdfId = ConvertToFirstUsedRenderFrameId(edIfdId);
+    if (refRdfId > timerRdfId) {
+        *outBytesCntLimit = 0;
+        return false;
+    }
+    DownsyncSnapshot* result = nullptr;
+    if (!produceDownsyncSnapshot(inactiveJoinMask.load(), stIfdId, edIfdId, true, refRdfId, &result)) {
+        *outBytesCntLimit = 0;
+        return false;
+    }
+    long byteSize = result->ByteSizeLong();
+    if (byteSize > *outBytesCntLimit) {
+        releaseProduceDownsyncSnapshotOwnership(result);
+        *outBytesCntLimit = 0;
+        return false;
+    }
+    *outBytesCntLimit = byteSize;
+    result->SerializeToArray(outBytesPreallocatedStart, byteSize);
+    *outRefRdfId = refRdfId;
+    releaseProduceDownsyncSnapshotOwnership(result);
+    return true;
+}
+
 bool FrontendBattle::OnUpsyncSnapshotReqReceived(char* inBytes, int inBytesCnt, int* outChaserRdfId, int* outUdpLcacIfdId, int* outMaxPlayerInputFrontId, int* outMinPlayerInputFrontId) {
     peerUpsyncSnapshotHolder->ParseFromArray(inBytes, inBytesCnt);
 
@@ -485,9 +589,9 @@ bool FrontendBattle::ProduceUpsyncSnapshotRequest(int seqNo, int proposedBatchIf
 }
 
 bool FrontendBattle::WriteSingleStepFrameLog(int currRdfId, RenderFrame* nextRdf, int fromRdfId, int toRdfId, int delayedIfdId, InputFrameDownsync* delayedIfd, bool isChasing, bool snatched) {
-    FrameLog* nextFrameLog = frameLogBuffer.GetByFrameId(currRdfId + 1);
-    if (!nextFrameLog) {
-        nextFrameLog = frameLogBuffer.DryPut();
+    FrameLog* nextFrameLog = ensureFrameLogSlotForWrite(currRdfId + 1);
+    if (nullptr == nextFrameLog) {
+        return false;
     }
     if (frameLogBuffer.GetAllocator() == &pbTempAllocator) {
         ArenaFreeFrameLog(nextFrameLog, &pbTempAllocator);
@@ -724,6 +828,7 @@ void FrontendBattle::handleIncorrectlyRenderedPrediction(int mismatchedInputFram
 }
 
 void FrontendBattle::Clear() {
+    releaseProduceDownsyncSnapshotOwnership(produceDownsyncSnapshotHolder);
     BaseBattle::Clear();
     udpLcacIfdId = -1;
 }

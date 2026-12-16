@@ -580,7 +580,7 @@ bool runTestCase7(BackendBattle* reusedBattle, WsReq* initializerMapData) {
     check(nullptr != holderAfterClear, "holder re-created on the snapshot arena by Clear()");
     check(nullptr != holderAfterClear && !holderAfterClear->has_ref_rdf() && 0 == holderAfterClear->ifd_batch_size(), "re-created holder is empty");
 
-    std::cout << (ok ? "Passed TestCase7: snapshot borrow/release keeps ring-buffer objects alive, and the snapshot arena is battle-scoped" : "FAILED TestCase7: snapshot borrow/release contract violated") << std::endl;
+    std::cout << (ok ? "Passed TestCase7: snapshot borrow/release keeps ring-buffer objects alive, and the snapshot arena is battle-scoped" : "FAILED TestCase7: snapshot borrow/release contract violated") << std::endl << std::endl;
     return ok;
 }
 
@@ -658,7 +658,7 @@ bool runTestCase8(BackendBattle* reusedBattle, WsReq* initializerMapData) {
     check(snap->ref_step_result().aiming_ray_count() <= static_cast<uint32_t>(preallocAimingRaySlots), "snapshot ref_step_result aiming_ray_count stays within the preallocated slots");
     reusedBattle->releaseDownsyncSnapshotArenaOwnershipForTest(snap);
 
-    std::cout << (ok ? "Passed TestCase8: backend computes aiming rays and replicates them in the snapshot's ref_step_result" : "FAILED TestCase8: backend aiming-ray contract violated") << std::endl;
+    std::cout << (ok ? "Passed TestCase8: backend computes aiming rays and replicates them in the snapshot's ref_step_result" : "FAILED TestCase8: backend aiming-ray contract violated") << std::endl << std::endl;
     reusedBattle->Clear();
     return ok;
 }

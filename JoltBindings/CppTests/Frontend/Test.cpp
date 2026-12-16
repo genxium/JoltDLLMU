@@ -21,6 +21,9 @@ char stepResultFetchBuffer[pbBufferSizeLimit];
 char upsyncSnapshotBuffer[pbBufferSizeLimit];
 const char* const selfPlayerId = "foobar";
 int selfCmdAuthKey = 123456;
+path executableFolder;
+
+void reloadNativeConfigBaseline();
 
 RenderFrame* mockStartRdf(google::protobuf::Arena* theAllocator) {
     auto chSpecies = globalPrimitiveConsts->ch_species();
@@ -13415,6 +13418,18 @@ bool runTestCase57(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     reusedBattle->WriteSingleStepFrameLog(slotId - 1, borrowedRdf, 0, 0, slotId - 1, &delayedIfd, false);
     check(frameLog->has_rdf() && &frameLog->rdf() == borrowedRdf, "slot reusable after the detach");
 
+    // A snatch can skip frame ids: the log must still land in the slot of its own rdfId, with
+    // the skipped ids padded instead of shifting the following logs into the wrong slots.
+    const int skippedToSlot = slotId + 3;
+    reusedBattle->WriteSingleStepFrameLog(skippedToSlot - 1, borrowedRdf, 0, 0, skippedToSlot - 1, &delayedIfd, false);
+    for (int fid = slotId + 1; fid < skippedToSlot; ++fid) {
+        FrameLog* skippedSlot = reusedBattle->frameLogBuffer.GetByFrameId(fid);
+        check(nullptr == skippedSlot || !skippedSlot->has_rdf(), "skipped frame id has no borrowed rdf");
+    }
+    FrameLog* afterGapLog = reusedBattle->frameLogBuffer.GetByFrameId(skippedToSlot);
+    check(nullptr != afterGapLog && afterGapLog->has_rdf() && &afterGapLog->rdf() == borrowedRdf, "frame log lands in its own rdfId slot after skipped ids");
+    check(skippedToSlot + 1 == reusedBattle->frameLogBuffer.EdFrameId, "frame log buffer end tracks the written rdfId");
+
     std::cout << (ok ? "Passed TestCase57: frame-log borrow/release keeps the rdf alive" : "FAILED TestCase57: frame-log borrow/release contract violated") << std::endl;
     theAllocator->Reset();
     reusedBattle->Clear();
@@ -13758,10 +13773,10 @@ bool runTestCase62(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
 bool runTestCase63(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
 bool runTestCase64(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
 bool runTestCase65(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
-bool runTestCase66(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
 bool runTestCase67(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
 bool runTestCase68(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
 bool runTestCase69(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
+bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator);
 
 RenderFrame* mockAimingRayLatchTestRdf(google::protobuf::Arena* theAllocator) {
     auto chSpecies = globalPrimitiveConsts->ch_species();
@@ -13852,7 +13867,7 @@ moving, so this covers the case the client sees: the aiming ray and the arm must
 round was launched with, not where the target drifted to. Runs as its own battle because it leaves a shooter mid-
 fight; see the call site for why it is ordered last.
 */
-bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+bool runTestCase71(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
     initTest70Data(initializerMapData, hulls, theAllocator);
     FrontendBattle* aimingRayBattle = static_cast<FrontendBattle*>(FRONTEND_CreateBattle(512, true));
@@ -13888,7 +13903,7 @@ bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         uint64_t inSingleInput = targetShouldMove ? jumpCmd : 0;
         bool cmdInjected = FRONTEND_UpsertSelfCmd(aimingRayBattle, inSingleInput, &newChaserRdfId);
         if (!cmdInjected) {
-            std::cerr << "TestCase70/Failed to inject cmd for outerTimerRdfId=" << outerTimerRdfId << ", inSingleInput=" << inSingleInput << std::endl;
+            std::cerr << "TestCase71/Failed to inject cmd for outerTimerRdfId=" << outerTimerRdfId << ", inSingleInput=" << inSingleInput << std::endl;
             exit(1);
         }
         FRONTEND_Step(aimingRayBattle);
@@ -14050,7 +14065,7 @@ bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         outerTimerRdfId++;
     }
 
-    std::cout << "TestCase70/shotsSeen=" << shotsSeen << ", firstFireRdfId=" << fireRdfId
+    std::cout << "TestCase71/shotsSeen=" << shotsSeen << ", firstFireRdfId=" << fireRdfId
               << ", committedRdfCnt=" << committedRdfCnt << ", aimDriftRdfCnt=" << aimDriftRdfCnt
               << ", raysSeen=" << rayRdfCnt << ", rayGapRdfCnt=" << rayGapRdfCnt << ", rayMismatchRdfCnt=" << rayMismatchRdfCnt
               << ", unlockedNonIdentityAimRdfCnt=" << unlockedNonIdentityAimRdfCnt << ", spawnAimMismatchRdfCnt=" << spawnAimMismatchRdfCnt
@@ -14071,7 +14086,7 @@ bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 == intentLostDuringCommitRdfCnt); /* and the intent survives the whole commitment */
     JPH_ASSERT(0 == rayMismatchRdfCnt);        /* and it still points along the round that was launched */
 
-    std::cout << "Passed TestCase70: Aiming ray stays on the launched round through the wind-up" << std::endl;
+    std::cout << "Passed TestCase71: Aiming ray stays on the launched round through the wind-up" << std::endl;
     theAllocator->Reset();
     APP_DestroyBattle(aimingRayBattle);
 
@@ -14234,7 +14249,7 @@ static AirMobilityObservation runAirMobilityCase(FrontendBattle* reusedBattle, s
     return ret;
 }
 
-bool runTestCase71(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+bool runTestCase72(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     /*
     [ARENA LOADOUT: BladeGirl] The online ruleset grants her the air-jump and air-dash claim bits. After a terrain landing
     both quotas read 1; the air jump then spends the jump and, because "isolated_air_jump_and_dash_quota" is false for her,
@@ -14244,7 +14259,7 @@ bool runTestCase71(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     const uint64_t claimBits = globalPrimitiveConsts->air_jump_quota_claim_mask() | globalPrimitiveConsts->air_dash_quota_claim_mask();
     AirMobilityObservation obs = runAirMobilityCase(reusedBattle, hulls, inSingleJoinIndex, theAllocator, speciesId, claimBits, false);
 
-    std::cout << "TestCase71/landing caps jump=" << obs.airJumpCapAtLanding << " dash=" << obs.airDashCapAtLanding
+    std::cout << "TestCase72/landing caps jump=" << obs.airJumpCapAtLanding << " dash=" << obs.airDashCapAtLanding
               << ", after air jump jump=" << obs.airJumpQuotaAfter << " dash=" << obs.airDashQuotaAfter
               << ", airJumpSeen=" << (obs.airJumpSeen ? "yes" : "no") << std::endl;
 
@@ -14253,14 +14268,14 @@ bool runTestCase71(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     bool ok = (1 == obs.airJumpCapAtLanding && 1 == obs.airDashCapAtLanding && obs.airJumpSeen && 0 == obs.airJumpQuotaAfter);
     ok = ok && (cc->isolated_air_jump_and_dash_quota() ? 1 == obs.airDashQuotaAfter : 0 == obs.airDashQuotaAfter);
     if (!ok) {
-        std::cerr << "Failed TestCase71: arena loadout for BladeGirl did not behave as configured" << std::endl;
+        std::cerr << "Failed TestCase72: arena loadout for BladeGirl did not behave as configured" << std::endl;
         exit(1);
     }
-    std::cout << "Passed TestCase71: arena loadout gives BladeGirl one air jump and one air dash, and an air jump spends both\n" << std::endl;
+    std::cout << "Passed TestCase72: arena loadout gives BladeGirl one air jump and one air dash, and an air jump spends both\n" << std::endl;
     return true;
 }
 
-bool runTestCase72(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+bool runTestCase73(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     /*
     [ARENA LOADOUT: BountyHunter] The same ruleset grants her the air-jump bit only: after a landing the jump quota reads 1
     and the dash quota 0, and an airborne BtnE cannot enter "InAirDashing" -- and it does not spend the jump quota either.
@@ -14269,16 +14284,16 @@ bool runTestCase72(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     const uint64_t claimBits = globalPrimitiveConsts->air_jump_quota_claim_mask();
     AirMobilityObservation obs = runAirMobilityCase(reusedBattle, hulls, inSingleJoinIndex, theAllocator, speciesId, claimBits, true);
 
-    std::cout << "TestCase72/landing caps jump=" << obs.airJumpCapAtLanding << " dash=" << obs.airDashCapAtLanding
+    std::cout << "TestCase73/landing caps jump=" << obs.airJumpCapAtLanding << " dash=" << obs.airDashCapAtLanding
               << ", after rejected air dash jump=" << obs.airJumpQuotaAfter << " dash=" << obs.airDashQuotaAfter
               << ", airDashSeen=" << (obs.airDashSeen ? "yes" : "no") << std::endl;
 
     bool ok = (1 == obs.airJumpCapAtLanding && 0 == obs.airDashCapAtLanding && !obs.airDashSeen && 1 == obs.airJumpQuotaAfter && 0 == obs.airDashQuotaAfter);
     if (!ok) {
-        std::cerr << "Failed TestCase72: arena loadout for BountyHunter did not behave as configured" << std::endl;
+        std::cerr << "Failed TestCase73: arena loadout for BountyHunter did not behave as configured" << std::endl;
         exit(1);
     }
-    std::cout << "Passed TestCase72: arena loadout gives BountyHunter one air jump and no air dash\n" << std::endl;
+    std::cout << "Passed TestCase73: arena loadout gives BountyHunter one air jump and no air dash\n" << std::endl;
     return true;
 }
 /*
@@ -14305,7 +14320,7 @@ static bool isProducibleEncodedPattern(const int32_t key, const bool forInitSkil
     return false;
 }
 
-bool runTestCase73(FrontendBattle* inUnusedReusedBattle, std::vector<std::vector<float>>& inUnusedHulls, int inUnusedJoinIndex, google::protobuf::Arena* inUnusedAllocator) {
+bool runTestCase74(FrontendBattle* inUnusedReusedBattle, std::vector<std::vector<float>>& inUnusedHulls, int inUnusedJoinIndex, google::protobuf::Arena* inUnusedAllocator) {
     int claimCellCnt = 0, claimMissCnt = 0, initSkillCellCnt = 0, initSkillMissCnt = 0, cancelTransitCellCnt = 0, cancelTransitMissCnt = 0;
 
     for (const auto& pair : globalConfigConsts->character_configs()) {
@@ -14314,14 +14329,14 @@ bool runTestCase73(FrontendBattle* inUnusedReusedBattle, std::vector<std::vector
             ++claimCellCnt;
             if (!isProducibleEncodedPattern(cell.first, true)) {
                 ++claimMissCnt;
-                std::cerr << "TestCase73/unproducible claim cell: speciesId=" << cc.species_id() << " key=" << cell.first << std::endl;
+                std::cerr << "TestCase74/unproducible claim cell: speciesId=" << cc.species_id() << " key=" << cell.first << std::endl;
             }
         }
         for (const auto& cell : cc.init_skill_transit()) {
             ++initSkillCellCnt;
             if (!isProducibleEncodedPattern(cell.first, true)) {
                 ++initSkillMissCnt;
-                std::cerr << "TestCase73/unproducible init-skill cell: speciesId=" << cc.species_id() << " key=" << cell.first << std::endl;
+                std::cerr << "TestCase74/unproducible init-skill cell: speciesId=" << cc.species_id() << " key=" << cell.first << std::endl;
             }
         }
     }
@@ -14333,23 +14348,420 @@ bool runTestCase73(FrontendBattle* inUnusedReusedBattle, std::vector<std::vector
                 ++cancelTransitCellCnt;
                 if (!isProducibleEncodedPattern(cell.first, false)) {
                     ++cancelTransitMissCnt;
-                    std::cerr << "TestCase73/unproducible cancel-transit cell: skillId=" << sk.id() << " key=" << cell.first << std::endl;
+                    std::cerr << "TestCase74/unproducible cancel-transit cell: skillId=" << sk.id() << " key=" << cell.first << std::endl;
                 }
             }
         }
     }
 
-    std::cout << "TestCase73/claim=" << claimCellCnt << "(miss " << claimMissCnt << "), initSkill=" << initSkillCellCnt << "(miss " << initSkillMissCnt
+    std::cout << "TestCase74/claim=" << claimCellCnt << "(miss " << claimMissCnt << "), initSkill=" << initSkillCellCnt << "(miss " << initSkillMissCnt
               << "), cancelTransit=" << cancelTransitCellCnt << "(miss " << cancelTransitMissCnt << ")" << std::endl;
 
     bool ok = (0 < claimCellCnt && 0 == claimMissCnt && 0 == initSkillMissCnt && 0 == cancelTransitMissCnt);
     if (!ok) {
-        std::cerr << "Failed TestCase73: an authored encoded-pattern key is not producible by the engine's encoder" << std::endl;
+        std::cerr << "Failed TestCase74: an authored encoded-pattern key is not producible by the engine's encoder" << std::endl;
         exit(1);
     }
-    std::cout << "Passed TestCase73: every authored encoded-pattern key is producible by the engine's encoder\n" << std::endl;
+    std::cout << "Passed TestCase74: every authored encoded-pattern key is producible by the engine's encoder\n" << std::endl;
     return true;
 }
+
+RenderFrame* mockWolverine1GetUpSummonStartRdf(google::protobuf::Arena* theAllocator) {
+    auto* startRdf = mockWolverine1SummonAiStartRdf(theAllocator);
+    auto casterChd = startRdf->mutable_npcs(0)->mutable_chd();
+    casterChd->set_hp(5);
+    casterChd->set_ch_state(CharacterState::GetUp1);
+    casterChd->set_frames_to_recover(10);
+
+    auto contrastNpc = startRdf->mutable_npcs(1);
+    contrastNpc->set_id(2);
+    contrastNpc->set_goal_as_npc(NpcGoal::NIdle);
+    auto contrastChd = contrastNpc->mutable_chd();
+    contrastChd->CopyFrom(*casterChd);
+    contrastChd->set_x(50);
+    contrastChd->set_species_id(globalPrimitiveConsts->ch_species().blacksaber1_test_no_vision());
+    contrastChd->set_hp(150);
+
+    startRdf->set_npc_count(2);
+    startRdf->set_npc_id_counter(3);
+    return startRdf;
+}
+
+bool runTestCase75(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    /*
+    [TESTCASE] A cast on the final "GetUp1" frame must survive the automatic "GetUp1 -> Idle1"
+    completion path. The passive NPC has identical recovery but cannot cast, providing the ordinary
+    get-up contrast in the same deterministic battle without any player-input timing dependency.
+    */
+    reloadNativeConfigBaseline();
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockWolverine1GetUpSummonStartRdf(theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    uint32_t summonSkillId = 0;
+    const Skill* summonSkill = nullptr;
+    for (auto& [candSkillId, candSkill] : globalConfigConsts->skill_configs()) {
+        if (2 <= candSkill.hits_size() && globalPrimitiveConsts->ch_species().none() != candSkill.hits(1).summonee_species_id()) {
+            summonSkillId = candSkillId;
+            summonSkill = &candSkill;
+            break;
+        }
+    }
+    JPH_ASSERT(nullptr != summonSkill);
+    JPH_ASSERT(CharacterState::Atk4 == summonSkill->bound_ch_state());
+    const int expectedSpawnCnt = 3;
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int castRdfId = outerTimerRdfId + 11;
+    const int loopRdfCnt = castRdfId + 140;
+    int newChaserRdfId = 0;
+
+    bool bothGetUpBeforeCast = false;
+    CharacterState castState = CharacterState::Dimmed;
+    CharacterState nextFrameState = CharacterState::Dimmed;
+    CharacterState contrastCastState = CharacterState::Dimmed;
+    bool contrastNoSkillThroughout = true;
+    int contrastGaugeAtEnd = -1;
+    int firstWindupRdfId = 0;
+    int wallContactRdfId = 0;
+    int firstCarrierRdfId = 0;
+    int firstSummonRdfId = 0;
+    int carrierCntAtCast = -1;
+    int carrierCntNextFrame = -1;
+    int npcCntAtEnd = -1;
+    std::vector<int> npcSpawnRdfIds;
+
+    while (loopRdfCnt > outerTimerRdfId) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+
+        RenderFrame* outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        const auto& casterChd = outerTimerRdf->npcs(0).chd();
+        const auto& contrastChd = outerTimerRdf->npcs(1).chd();
+
+        if (castRdfId - 1 == outerTimerRdfId) {
+            bothGetUpBeforeCast = (CharacterState::GetUp1 == casterChd.ch_state() && CharacterState::GetUp1 == contrastChd.ch_state());
+        }
+        if (castRdfId == outerTimerRdfId) {
+            castState = casterChd.ch_state();
+            contrastCastState = contrastChd.ch_state();
+            carrierCntAtCast = 0;
+            for (int bi = 0; bi < outerTimerRdf->bullet_count(); ++bi) {
+                const auto& bullet = outerTimerRdf->bullets(bi);
+                if (globalPrimitiveConsts->terminating_bullet_id() == bullet.id()) break;
+                if (summonSkillId == bullet.skill_id() && 1 < bullet.active_skill_hit()) ++carrierCntAtCast;
+            }
+        }
+        if (castRdfId + 1 == outerTimerRdfId) {
+            nextFrameState = casterChd.ch_state();
+            carrierCntNextFrame = 0;
+            for (int bi = 0; bi < outerTimerRdf->bullet_count(); ++bi) {
+                const auto& bullet = outerTimerRdf->bullets(bi);
+                if (globalPrimitiveConsts->terminating_bullet_id() == bullet.id()) break;
+                if (summonSkillId == bullet.skill_id() && 1 < bullet.active_skill_hit()) ++carrierCntNextFrame;
+            }
+        }
+
+        if (0 == wallContactRdfId && 0 != casterChd.wall_ud()) {
+            wallContactRdfId = outerTimerRdfId;
+        }
+        contrastNoSkillThroughout &= (globalPrimitiveConsts->no_skill() == contrastChd.active_skill_id());
+        contrastGaugeAtEnd = contrastChd.super_atk_gauge().quota();
+
+        for (int bi = 0; bi < outerTimerRdf->bullet_count(); ++bi) {
+            const auto& bullet = outerTimerRdf->bullets(bi);
+            if (globalPrimitiveConsts->terminating_bullet_id() == bullet.id()) break;
+            if (summonSkillId != bullet.skill_id()) continue;
+            if (1 == bullet.active_skill_hit() && 0 == firstWindupRdfId) {
+                firstWindupRdfId = outerTimerRdfId;
+            } else if (1 < bullet.active_skill_hit() && 0 == firstCarrierRdfId) {
+                firstCarrierRdfId = outerTimerRdfId;
+            }
+        }
+
+        if (0 == firstSummonRdfId && 3 <= outerTimerRdf->npc_count()) {
+            firstSummonRdfId = outerTimerRdfId;
+        }
+        if ((int)npcSpawnRdfIds.size() < outerTimerRdf->npc_count() - 2) {
+            npcSpawnRdfIds.push_back(outerTimerRdfId);
+        }
+        npcCntAtEnd = outerTimerRdf->npc_count();
+        outerTimerRdfId++;
+    }
+
+    std::cout << "TestCase75/cast=" << castRdfId << ", firstWindup=" << firstWindupRdfId
+              << ", wallContact=" << wallContactRdfId << ", firstCarrier=" << firstCarrierRdfId
+              << ", firstSummon=" << firstSummonRdfId << ", npcSpawnRdfs=[";
+    for (int k = 0; k < (int)npcSpawnRdfIds.size(); ++k) {
+        std::cout << (0 == k ? "" : ", ") << npcSpawnRdfIds[k];
+    }
+    std::cout << "], castState=" << static_cast<int>(castState)
+              << ", nextFrameState=" << static_cast<int>(nextFrameState)
+              << ", contrastState=" << static_cast<int>(contrastCastState)
+              << ", bothGetUpBeforeCast=" << bothGetUpBeforeCast
+              << ", carriersAtCast=" << carrierCntAtCast << ", carriersNext=" << carrierCntNextFrame
+              << ", npcCntAtEnd=" << npcCntAtEnd << std::endl;
+
+    JPH_ASSERT(bothGetUpBeforeCast);
+    JPH_ASSERT(CharacterState::Atk4 == castState);
+    JPH_ASSERT(CharacterState::Atk4 == nextFrameState);
+    JPH_ASSERT(CharacterState::Idle1 == contrastCastState);
+    JPH_ASSERT(contrastNoSkillThroughout);
+    JPH_ASSERT(0 == contrastGaugeAtEnd);
+    JPH_ASSERT(castRdfId == firstWindupRdfId);
+    JPH_ASSERT(0 == carrierCntAtCast);
+    JPH_ASSERT(0 == carrierCntNextFrame);
+    JPH_ASSERT(0 != wallContactRdfId && castRdfId < wallContactRdfId);
+    JPH_ASSERT(0 != firstCarrierRdfId && wallContactRdfId <= firstCarrierRdfId);
+    JPH_ASSERT(castRdfId + 1 < firstCarrierRdfId);
+    JPH_ASSERT(0 != firstSummonRdfId && firstCarrierRdfId < firstSummonRdfId);
+    JPH_ASSERT(expectedSpawnCnt == (int)npcSpawnRdfIds.size());
+    for (int k = 1; k < expectedSpawnCnt; ++k) {
+        const int actualGap = npcSpawnRdfIds[k] - npcSpawnRdfIds[k - 1];
+        const int expectedGap = summonSkill->hits(k + 1).startup_frames() - summonSkill->hits(k).startup_frames();
+        JPH_ASSERT(expectedGap == actualGap);
+    }
+    JPH_ASSERT(2 + expectedSpawnCnt == npcCntAtEnd);
+
+    std::cout << "Passed TestCase75: GetUp1-completion cast preserves Atk4 and summons only after wall impact\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+/*
+[CASES] "FrontendBattle::ProduceDownsyncSnapshot" is the frontend's downsync snapshot producer.
+Its "DownsyncSnapshot" borrows "ref_rdf" / "ref_step_result" / every "ifd_batch" entry from the
+battle's ring buffers (no copy), and "releaseProduceDownsyncSnapshotOwnership" must detach those
+pointers without touching the borrowed objects. The public entry point serializes and releases in
+one call and must leave the holder empty on both the success and the size-limit-failure paths.
+
+[CASES] Runs on the shared "reusedBattle" (not a battle of its own) and is ordered right after
+"runTestCase65": the producer/release rounds then leave their state on the reused battle object,
+which the later test cases reuse again.
+*/
+bool runTestCase66(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    {
+        auto* startRdf = mockStartRdf(theAllocator);
+        TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+        initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    }
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    int newChaserRdfId = 0;
+    for (int r = 0; r < 120; ++r) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_Step(reusedBattle);
+    }
+
+    bool ok = true;
+    auto check = [&](bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "Failed TestCase66: " << what << std::endl;
+            ok = false;
+        }
+    };
+    auto sameMsg = [](const google::protobuf::MessageLite& a, const google::protobuf::MessageLite& b) {
+        std::string sa, sb;
+        return a.SerializeToString(&sa) && b.SerializeToString(&sb) && sa == sb;
+    };
+
+    const int edIfdId = BaseBattle::ConvertToDelayedInputFrameId(reusedBattle->timerRdfId);
+    const int stIfdId = reusedBattle->lcacIfdId + 1;
+    const int refRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(edIfdId);
+    check(0 < edIfdId && stIfdId < edIfdId, "expected a non-empty ifd batch after 120 steps");
+    check(refRdfId <= reusedBattle->timerRdfId, "ref rdf must be within the computed range");
+
+    RenderFrame* ringRdf = reusedBattle->rdfBuffer.GetByFrameId(refRdfId);
+    StepResult* ringSr = reusedBattle->stepResultBuffer.GetByFrameId(refRdfId);
+    check(nullptr != ringRdf && nullptr != ringSr, "ring cells at the ref rdf must exist");
+    if (!ok) {
+        std::cerr << "Failed TestCase66: cannot proceed without the ring cells" << std::endl;
+        exit(1);
+    }
+
+    /* Sentinels written into the borrowed objects: they must show up in the holder (proving the borrow)
+       and must still be there after the release (proving the release does not touch the borrowed memory). */
+    const int64_t savedCountdown = ringRdf->countdown_nanos();
+    ringRdf->set_countdown_nanos(0x5A5A5A5A5A5A5A5ALL);
+    InputFrameDownsync* firstIfd = reusedBattle->ifdBuffer.GetByFrameId(stIfdId);
+    check(nullptr != firstIfd, "first ifd cell must exist");
+    if (!ok) {
+        exit(1);
+    }
+    const uint64_t savedUdpConfirmed = firstIfd->udp_confirmed_list();
+    firstIfd->set_udp_confirmed_list(0x5A5A5A5A5A5A5A5AULL);
+
+    /* (1) the low-level zero-copy assembly + explicit release */
+    DownsyncSnapshot* holderSnap = nullptr;
+    reusedBattle->produceDownsyncSnapshotForTest(0, stIfdId, edIfdId, true, refRdfId, &holderSnap);
+    check(holderSnap == reusedBattle->getProduceDownsyncSnapshotHolderForTest(), "produce must use the dedicated producer holder");
+    check(nullptr != holderSnap, "produce must return the holder");
+    if (nullptr != holderSnap) {
+        check(DownsyncAct::DA_REGULAR == holderSnap->act(), "act must be DA_REGULAR");
+        check(stIfdId == holderSnap->st_ifd_id(), "st_ifd_id must be the batch start");
+        check(refRdfId == holderSnap->ref_rdf_id(), "ref_rdf_id must be the ref");
+        check(&holderSnap->ref_rdf() == ringRdf, "ref_rdf must borrow the ring cell (no copy)");
+        check(&holderSnap->ref_step_result() == ringSr, "ref_step_result must borrow the ring cell (no copy)");
+        check(0x5A5A5A5A5A5A5A5ALL == holderSnap->ref_rdf().countdown_nanos(), "borrowed ref_rdf must show the sentinel");
+        check(edIfdId - stIfdId == holderSnap->ifd_batch_size(), "ifd_batch size");
+        for (int i = 0; i < holderSnap->ifd_batch_size(); ++i) {
+            InputFrameDownsync* ringIfd = reusedBattle->ifdBuffer.GetByFrameId(stIfdId + i);
+            check(nullptr != ringIfd && &holderSnap->ifd_batch(i) == ringIfd, "ifd_batch entries must borrow the ring cells (no copy)");
+        }
+        reusedBattle->releaseProduceDownsyncSnapshotOwnershipForTest(holderSnap);
+        check(!holderSnap->has_ref_rdf(), "release must detach ref_rdf");
+        check(!holderSnap->has_ref_step_result(), "release must detach ref_step_result");
+        check(0 == holderSnap->ifd_batch_size(), "release must detach the ifd batch");
+        check(0x5A5A5A5A5A5A5A5ALL == ringRdf->countdown_nanos(), "release must not touch the borrowed ref_rdf");
+        check(0x5A5A5A5A5A5A5A5AULL == firstIfd->udp_confirmed_list(), "release must not touch the borrowed ifd");
+    }
+    ringRdf->set_countdown_nanos(savedCountdown);
+    firstIfd->set_udp_confirmed_list(savedUdpConfirmed);
+
+    /* (2) the public end-to-end produce: serialize + release, content parity */
+    char outgoingBuf[pbBufferSizeLimit];
+    long outCnt = pbBufferSizeLimit;
+    int outRefRdfId = -1;
+    bool produced = reusedBattle->ProduceDownsyncSnapshot(outgoingBuf, &outCnt, &outRefRdfId);
+    check(produced, "ProduceDownsyncSnapshot must succeed");
+    check(refRdfId == outRefRdfId, "ProduceDownsyncSnapshot must report the ref rdf id");
+    check(0 < outCnt && outCnt <= pbBufferSizeLimit, "ProduceDownsyncSnapshot byte count");
+    const DownsyncSnapshot* holderAfterProduce = reusedBattle->getProduceDownsyncSnapshotHolderForTest();
+    check(!holderAfterProduce->has_ref_rdf() && !holderAfterProduce->has_ref_step_result() && 0 == holderAfterProduce->ifd_batch_size(),
+          "public produce must leave the holder empty (released)");
+
+    DownsyncSnapshot parsedLocal;
+    DownsyncSnapshot* parsed = &parsedLocal;
+    check(produced && outCnt > 0 && parsed->ParseFromArray(outgoingBuf, (int)outCnt), "produced bytes must parse");
+    check(DownsyncAct::DA_REGULAR == parsed->act() && stIfdId == parsed->st_ifd_id() && refRdfId == parsed->ref_rdf_id(), "parsed header fields");
+    check(sameMsg(parsed->ref_rdf(), *ringRdf), "serialized ref_rdf must equal the ring cell");
+    check(sameMsg(parsed->ref_step_result(), *ringSr), "serialized ref_step_result must equal the ring cell");
+    check(edIfdId - stIfdId == parsed->ifd_batch_size(), "serialized ifd_batch size");
+    for (int i = 0; i < parsed->ifd_batch_size(); ++i) {
+        InputFrameDownsync* ringIfd = reusedBattle->ifdBuffer.GetByFrameId(stIfdId + i);
+        check(nullptr != ringIfd && sameMsg(parsed->ifd_batch(i), *ringIfd), "serialized ifd_batch entry must equal the ring cell");
+    }
+
+    /* (3) the size-limit failure path must also release the borrowed pointers */
+    long smallCnt = 1;
+    int smallRef = -1;
+    bool smallOk = reusedBattle->ProduceDownsyncSnapshot(outgoingBuf, &smallCnt, &smallRef);
+    check(!smallOk && 0 == smallCnt, "oversized snapshot must be refused");
+    check(!holderAfterProduce->has_ref_rdf() && !holderAfterProduce->has_ref_step_result() && 0 == holderAfterProduce->ifd_batch_size(),
+          "failed produce must leave the holder empty (released)");
+
+    /* (4) repeated produce (the holder and its repeated-field capacity are reused) must give identical bytes */
+    long outCnt2 = pbBufferSizeLimit;
+    int outRefRdfId2 = -1;
+    bool produced2 = reusedBattle->ProduceDownsyncSnapshot(outgoingBuf, &outCnt2, &outRefRdfId2);
+    check(produced2 && outCnt == outCnt2 && refRdfId == outRefRdfId2, "repeated produce must be identical");
+
+    /* (5) an empty batch still carries the ref */
+    reusedBattle->lcacIfdId = edIfdId - 1;
+    long emptyCnt = pbBufferSizeLimit;
+    int emptyRef = -1;
+    bool emptyProduced = reusedBattle->ProduceDownsyncSnapshot(outgoingBuf, &emptyCnt, &emptyRef);
+    check(emptyProduced && refRdfId == emptyRef && 0 < emptyCnt, "empty-batch produce must still carry the ref");
+    DownsyncSnapshot parsedEmptyLocal;
+    DownsyncSnapshot* parsedEmpty = &parsedEmptyLocal;
+    check(emptyProduced && parsedEmpty->ParseFromArray(outgoingBuf, (int)emptyCnt) && 0 == parsedEmpty->ifd_batch_size() && refRdfId == parsedEmpty->ref_rdf_id(),
+          "empty-batch snapshot must have no ifds and the ref");
+    reusedBattle->lcacIfdId = -1;
+
+    /* (6) many produce/release rounds in a row: the holder is reusable every time, every release detaches
+       every borrowed pointer, and the battle-lifetime arena stops growing once the batch capacity is warm. */
+    const uint64_t arenaSpaceBeforeRounds = reusedBattle->pbSemiPermAllocator.SpaceAllocated();
+    for (int round = 0; round < 16; ++round) {
+        DownsyncSnapshot* roundSnap = nullptr;
+        bool roundProduced = reusedBattle->produceDownsyncSnapshotForTest(0, stIfdId, edIfdId, true, refRdfId, &roundSnap);
+        check(roundProduced && nullptr != roundSnap, "a repeated round produce must succeed");
+        check(roundSnap == reusedBattle->getProduceDownsyncSnapshotHolderForTest(), "every round must reuse the producer holder");
+        check(nullptr != roundSnap && roundSnap->has_ref_rdf() && roundSnap->has_ref_step_result()
+              && edIfdId - stIfdId == roundSnap->ifd_batch_size(), "every round must re-borrow the ref cells and the full ifd batch");
+        check(nullptr != roundSnap && &roundSnap->ref_rdf() == ringRdf && &roundSnap->ref_step_result() == ringSr,
+              "every round must borrow the same ring cells (no copy)");
+        reusedBattle->releaseProduceDownsyncSnapshotOwnershipForTest(roundSnap);
+        check(!roundSnap->has_ref_rdf() && !roundSnap->has_ref_step_result() && 0 == roundSnap->ifd_batch_size(),
+              "every round release must detach all borrowed pointers");
+        check(savedCountdown == ringRdf->countdown_nanos() && savedUdpConfirmed == firstIfd->udp_confirmed_list(),
+              "no round release may touch the borrowed ring cells");
+
+        long roundCnt = pbBufferSizeLimit;
+        int roundRef = -1;
+        bool roundPublic = reusedBattle->ProduceDownsyncSnapshot(outgoingBuf, &roundCnt, &roundRef);
+        check(roundPublic && refRdfId == roundRef && outCnt == roundCnt, "every round public produce must stay identical");
+        check(!reusedBattle->getProduceDownsyncSnapshotHolderForTest()->has_ref_rdf()
+              && 0 == reusedBattle->getProduceDownsyncSnapshotHolderForTest()->ifd_batch_size(),
+              "every round public produce must leave the holder empty");
+    }
+    check(arenaSpaceBeforeRounds == reusedBattle->pbSemiPermAllocator.SpaceAllocated(),
+          "many produce/release rounds must not grow the battle-lifetime arena");
+
+    /* (7) out-of-range requests are refused cleanly (no null cell gets attached to the holder) */
+    DownsyncSnapshot* refused = nullptr;
+    bool refusedByRange = reusedBattle->produceDownsyncSnapshotForTest(0, reusedBattle->ifdBuffer.StFrameId - 1, edIfdId, true, refRdfId, &refused);
+    check(!refusedByRange && nullptr == refused, "an ifd batch below ifdBuffer.StFrameId must be refused");
+    bool refusedByRef = reusedBattle->produceDownsyncSnapshotForTest(0, stIfdId, edIfdId, true, reusedBattle->timerRdfId + 1024, &refused);
+    check(!refusedByRef && nullptr == refused, "a ref rdf outside rdfBuffer must be refused");
+    check(!reusedBattle->getProduceDownsyncSnapshotHolderForTest()->has_ref_rdf() && 0 == reusedBattle->getProduceDownsyncSnapshotHolderForTest()->ifd_batch_size(),
+          "a refused produce must leave the holder untouched");
+
+    int savedTimerRdfId = reusedBattle->timerRdfId;
+    reusedBattle->timerRdfId = 0; // early clamped region / missing ref cell -> the public entry must return false cleanly
+    long refusedCnt = pbBufferSizeLimit;
+    int refusedRef = -1;
+    bool refusedProduced = reusedBattle->ProduceDownsyncSnapshot(outgoingBuf, &refusedCnt, &refusedRef);
+    check(!refusedProduced && 0 == refusedCnt, "ProduceDownsyncSnapshot must return false when the state cannot be produced");
+    check(!holderAfterProduce->has_ref_rdf() && 0 == holderAfterProduce->ifd_batch_size(), "a refused public produce must leave the holder empty");
+    reusedBattle->timerRdfId = savedTimerRdfId;
+
+    /* (8) Clear() must release a holder that still has borrowed pointers (the test hook leaves it borrowed) */
+    DownsyncSnapshot* leftover = nullptr;
+    reusedBattle->produceDownsyncSnapshotForTest(0, stIfdId, edIfdId, true, refRdfId, &leftover);
+    check(nullptr != leftover && leftover->has_ref_rdf() && 0 < leftover->ifd_batch_size(), "test-hook produce must leave borrowed pointers attached");
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    check(nullptr != leftover && !leftover->has_ref_rdf() && !leftover->has_ref_step_result() && 0 == leftover->ifd_batch_size(),
+          "Clear() must release the producer holder's borrowed pointers");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase66: frontend downsync snapshot production (zero-copy / release) mismatch" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase66: frontend downsync snapshot production borrows ring cells and releases them\n" << std::endl;
+    return true;
+}
+
+// Earlier cases mutate shared native tables; this restores the baseline for later isolated scenarios.
+void reloadNativeConfigBaseline() {
+    std::ifstream primitiveConstsFin(executableFolder.string() + "/PrimitiveConsts.pb", std::ios::in | std::ios::binary);
+    if (!primitiveConstsFin.is_open()) {
+        std::cerr << "Failed to open PrimitiveConsts.pb" << std::endl;
+        exit(1);
+    }
+    memset(pbByteBuffer, 0, sizeof(pbByteBuffer));
+    primitiveConstsFin.read(pbByteBuffer, pbBufferSizeLimit);
+    size_t bytesRead = primitiveConstsFin.gcount();
+    PrimitiveConsts_Init(pbByteBuffer, bytesRead);
+
+    std::ifstream configConstsFin(executableFolder.string() + "/ConfigConsts.pb", std::ios::in | std::ios::binary);
+    if (!configConstsFin.is_open()) {
+        std::cerr << "Failed to open ConfigConsts.pb" << std::endl;
+        exit(1);
+    }
+    memset(pbByteBuffer, 0, sizeof(pbByteBuffer));
+    configConstsFin.read(pbByteBuffer, pbBufferSizeLimit);
+    bytesRead = configConstsFin.gcount();
+    ConfigConsts_Init(pbByteBuffer, bytesRead);
+}
+
 int main(int argc, char** argv)
 {
 #ifndef NDEBUG
@@ -14360,7 +14772,7 @@ int main(int argc, char** argv)
     path exePath(argv[0]);
 
     // Get the parent path (the directory containing the executable)
-    path executableFolder = exePath.parent_path();
+    executableFolder = exePath.parent_path();
     std::ifstream primitiveConstsFin(executableFolder.string() + "/PrimitiveConsts.pb", std::ios::in | std::ios::binary);
     if (!primitiveConstsFin.is_open()) {
         std::cerr << "Failed to open PrimitiveConsts.pb" << std::endl;
@@ -14866,16 +15278,19 @@ int main(int argc, char** argv)
     runTestCase63(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase64(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase65(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    /* "runTestCase66" runs on the shared battle and leaves the producer/release state on it for the following cases. */
     runTestCase66(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase67(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase68(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase69(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
-    /* Ordered last: a battle built from a shooter-bearing map perturbs the shared battle the earlier cases reuse
-    (reproducible with zero stepped rdf), so this case keeps its own battle and runs after all of them. */
     runTestCase70(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    /* Ordered after the ordinary shared-battle cases: a battle built from a shooter-bearing map perturbs the shared battle they reuse
+    (reproducible with zero stepped rdf), so this case keeps its own battle and runs after all of them. */
     runTestCase71(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase72(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase73(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase74(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase75(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
 
     // clean up
     // [REMINDER] "startRdf" and "startRdf" will be automatically deallocated by the destructor of "wsReq"
@@ -15588,7 +16003,7 @@ RenderFrame* mockCharacterLandingStartRdf(google::protobuf::Arena* theAllocator)
     return startRdf;
 }
 
-bool runTestCase66(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+bool runTestCase67(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     /*
     [Air jump/dash quota refill] "postStepSingleChdStateCorrection" refills both quotas on a landing. A character's
     body is a supported foothold (landing/fall-stopping runs on it) but never a quota-refill surface: refilling there
@@ -15632,7 +16047,7 @@ bool runTestCase66(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
 
         bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId);
         if (!cmdInjected) {
-            std::cerr << "TestCase66/Failed to inject cmd for outerTimerRdfId=" << outerTimerRdfId << ", inSingleInput=" << inSingleInput << std::endl;
+            std::cerr << "TestCase67/Failed to inject cmd for outerTimerRdfId=" << outerTimerRdfId << ", inSingleInput=" << inSingleInput << std::endl;
             exit(1);
         }
         FRONTEND_Step(reusedBattle);
@@ -15644,7 +16059,7 @@ bool runTestCase66(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             characterLandingRdfId = outerTimerRdfId;
             airJumpQuotaAtCharacterLanding = chd.remaining_air_jump_quota();
             airDashQuotaAtCharacterLanding = chd.remaining_air_dash_quota();
-            std::cout << "TestCase66/touchdown on the character at rdfId=" << outerTimerRdfId
+            std::cout << "TestCase67/touchdown on the character at rdfId=" << outerTimerRdfId
                       << ", airJumpQuota=" << airJumpQuotaAtCharacterLanding
                       << ", airDashQuota=" << airDashQuotaAtCharacterLanding << std::endl;
         }
@@ -15657,7 +16072,7 @@ bool runTestCase66(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             floorLandingRdfId = outerTimerRdfId;
             airJumpQuotaAtFloorLanding = chd.remaining_air_jump_quota();
             airDashQuotaAtFloorLanding = chd.remaining_air_dash_quota();
-            std::cout << "TestCase66/touchdown on the floor at rdfId=" << outerTimerRdfId
+            std::cout << "TestCase67/touchdown on the floor at rdfId=" << outerTimerRdfId
                       << ", airJumpQuota=" << airJumpQuotaAtFloorLanding
                       << ", airDashQuota=" << airDashQuotaAtFloorLanding << std::endl;
         }
@@ -15666,7 +16081,7 @@ bool runTestCase66(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         outerTimerRdfId++;
     }
 
-    std::cout << "TestCase66/characterLandingRdfId=" << characterLandingRdfId << ", floorLandingRdfId=" << floorLandingRdfId
+    std::cout << "TestCase67/characterLandingRdfId=" << characterLandingRdfId << ", floorLandingRdfId=" << floorLandingRdfId
               << ", refilledWhileOnCharacter=" << refilledWhileOnCharacter << std::endl;
 
     JPH_ASSERT(0 != characterLandingRdfId);
@@ -15677,14 +16092,14 @@ bool runTestCase66(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 < airJumpQuotaAtFloorLanding);
     JPH_ASSERT(0 < airDashQuotaAtFloorLanding);
 
-    std::cout << "Passed TestCase66: landing on a character never refills the air jump/dash quotas, while a terrain landing does\n" << std::endl;
+    std::cout << "Passed TestCase67: landing on a character never refills the air jump/dash quotas, while a terrain landing does\n" << std::endl;
 
     theAllocator->Reset();
     reusedBattle->Clear();
     return true;
 }
 
-bool runTestCase67(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+bool runTestCase68(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     /*
     [TWO-NPC SANDWICH & CHARACTER FOOTHOLD] Replays the live OfflineMapScene reproduction with frontend gravity
     scale (PPU=32) and BlackSaber1 density (32 vs default 0.5): two same-team BlackSaber1s are sensors to each other,
@@ -15811,7 +16226,7 @@ bool runTestCase67(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
                 cmd = 3; // after landing on the lone head, hold right to slip off
             }
             if (!FRONTEND_UpsertSelfCmd(reusedBattle, cmd, &newChaserRdfId)) {
-                std::cerr << "TestCase67/failed to inject cmd at phase=" << phase << ", step=" << step << std::endl;
+                std::cerr << "TestCase68/failed to inject cmd at phase=" << phase << ", step=" << step << std::endl;
                 exit(1);
             }
             FRONTEND_Step(reusedBattle);
@@ -15867,19 +16282,19 @@ bool runTestCase67(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     reusedBattle->Clear();
 
     for (int phase = 0; phase < 3; phase++) {
-        std::cout << "TestCase67/" << phaseNames[phase] << ": " << phaseDetail[phase]
+        std::cout << "TestCase68/" << phaseNames[phase] << ": " << phaseDetail[phase]
                   << ", RESULT=" << (phasePassed[phase] ? "PASS" : "FAIL") << std::endl;
         if (!phasePassed[phase]) {
-            std::cerr << "TestCase67/FAILED phase " << phaseNames[phase] << std::endl;
+            std::cerr << "TestCase68/FAILED phase " << phaseNames[phase] << std::endl;
             exit(1);
         }
     }
 
-    std::cout << "Passed TestCase67: two-NPC sandwich settles on the floor and allows a ground-jump escape, and a lone NPC head lands with fall-stopping without refilling air quotas\n" << std::endl;
+    std::cout << "Passed TestCase68: two-NPC sandwich settles on the floor and allows a ground-jump escape, and a lone NPC head lands with fall-stopping without refilling air quotas\n" << std::endl;
     return true;
 }
 
-bool runTestCase68(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+bool runTestCase69(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     /*
     [WALL SLIDE ONTO ANOTHER PLAYER'S HEAD] BladeGirl (player 1, team 1) slides down a right-hand wall in
     "OnWallIdle1" onto BountyHunter (player 2, team 2) standing flush against the wall:
@@ -16025,13 +16440,13 @@ bool runTestCase68(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     auto stepBoth = [&](uint64_t p1Cmd, uint64_t p2Cmd) {
         int newChaserRdfId = 0;
         if (!FRONTEND_UpsertSelfCmd(reusedBattle, p1Cmd, &newChaserRdfId)) {
-            std::cerr << "TestCase68/failed to inject player 1 cmd at timerRdfId=" << reusedBattle->timerRdfId << std::endl;
+            std::cerr << "TestCase69/failed to inject player 1 cmd at timerRdfId=" << reusedBattle->timerRdfId << std::endl;
             exit(1);
         }
         const int genIfdId = BaseBattle::ConvertToGeneratingIfdId(reusedBattle->timerRdfId);
         InputFrameDownsync* genIfd = reusedBattle->ifdBuffer.GetByFrameId(genIfdId);
         if (nullptr == genIfd || 2 > genIfd->input_list_size()) {
-            std::cerr << "TestCase68/missing 2-player generating ifd at ifdId=" << genIfdId << std::endl;
+            std::cerr << "TestCase69/missing 2-player generating ifd at ifdId=" << genIfdId << std::endl;
             exit(1);
         }
         genIfd->set_input_list(1, p2Cmd);
@@ -16141,14 +16556,14 @@ bool runTestCase68(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     theAllocator->Reset();
     reusedBattle->Clear();
 
-    std::cout << "TestCase68/phaseA: landedRdfId=" << landedRdfId
+    std::cout << "TestCase69/phaseA: landedRdfId=" << landedRdfId
               << ", stateViolations=" << phaseAStateViolations << " (firstBad=" << (int)phaseAFirstBadState << ")"
               << ", offHeadCnt=" << phaseAOffHeadCnt << ", jitter=[" << jitterSummary[0] << "]" << std::endl;
-    std::cout << "TestCase68/phaseB: p2X=[" << phaseBMinP2X << ".." << phaseBMaxP2X << "]"
+    std::cout << "TestCase69/phaseB: p2X=[" << phaseBMinP2X << ".." << phaseBMaxP2X << "]"
               << ", minP1Y=" << phaseBMinP1Y << ", offHeadCnt=" << phaseBOffHeadCnt << ", jitter=[" << jitterSummary[1] << "]" << std::endl;
-    std::cout << "TestCase68/phaseC: stateViolations=" << phaseCStateViolations << " (firstBad=" << (int)phaseCFirstBadState << ")"
+    std::cout << "TestCase69/phaseC: stateViolations=" << phaseCStateViolations << " (firstBad=" << (int)phaseCFirstBadState << ")"
               << ", offHeadCnt=" << phaseCOffHeadCnt << ", jitter=[" << jitterSummary[2] << "]" << std::endl;
-    std::cout << "TestCase68/phaseD: leftHeadStep=" << leftHeadStep << ", landedOnFloorStep=" << landedOnFloorStep
+    std::cout << "TestCase69/phaseD: leftHeadStep=" << leftHeadStep << ", landedOnFloorStep=" << landedOnFloorStep
               << ", minP1Y=" << minP1Y << ", finalP1=(" << finalP1X << "," << finalP1Y << ") cs=" << (int)finalP1State << " hp=" << finalP1Hp
               << ", jitter=[" << jitterSummary[3] << "]" << std::endl;
 
@@ -16162,11 +16577,11 @@ bool runTestCase68(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     ok = ok && (0 <= leftHeadStep && 0 <= landedOnFloorStep && -5.0f <= minP1Y && 0.05f >= finalP1Y && finalGrounded && 0 < finalP1Hp);
     ok = ok && jitterOk[0] && jitterOk[1] && jitterOk[2] && jitterOk[3] && (0 == totalFlaps);
     if (!ok) {
-        std::cerr << "TestCase68/FAILED" << std::endl;
+        std::cerr << "TestCase69/FAILED" << std::endl;
         exit(1);
     }
 
-    std::cout << "Passed TestCase68: BladeGirl keeps OnWallIdle1 while holding into the wall on BountyHunter's head, rides BountyHunter's wall walk, falls off when reversing away, with zero ch_state jitter on either player\n" << std::endl;
+    std::cout << "Passed TestCase69: BladeGirl keeps OnWallIdle1 while holding into the wall on BountyHunter's head, rides BountyHunter's wall walk, falls off when reversing away, with zero ch_state jitter on either player\n" << std::endl;
     return true;
 }
 
@@ -16347,7 +16762,7 @@ ShelfCornerResult probeShelfCorner(FrontendBattle* reusedBattle, google::protobu
     return result;
 }
 
-bool runTestCase69(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+bool runTestCase70(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     auto envFloat = [](const char* envName, const float fallback) {
         const char* raw = std::getenv(envName);
         return (nullptr == raw ? fallback : static_cast<float>(std::atof(raw)));
@@ -16438,7 +16853,7 @@ bool runTestCase69(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     setup.startVelY = 0.0f;
     setup.maxRdfCnt = 120;
     ShelfCornerResult res = probeShelfCorner(reusedBattle, theAllocator, setup, (nullptr != std::getenv("SHELF_VERBOSE")));
-    std::cout << "TestCase69/shelfEndCorner: firstTouchdownRdf=" << res.firstTouchdownRdfId
+    std::cout << "TestCase70/shelfEndCorner: firstTouchdownRdf=" << res.firstTouchdownRdfId
               << ", airGroundFlips=" << res.airGroundFlipCnt << ", flaps=" << res.flapCnt
               << ", detail=[" << res.flips << "]" << std::endl;
 
@@ -16467,7 +16882,7 @@ bool runTestCase69(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     capSetup.inputCmd = 4; // "dx = -2", i.e. towards the shelf: the player is not leaving
     capSetup.maxRdfCnt = 20; // 138 px/s over a 64px shelf: a longer window walks off the far end and blinks legitimately
     ShelfCornerResult capRes = probeShelfCorner(reusedBattle, theAllocator, capSetup, verbose);
-    std::cout << "TestCase69/shelfCapRest: groundBlinkCnt=" << capRes.groundBlinkCnt
+    std::cout << "TestCase70/shelfCapRest: groundBlinkCnt=" << capRes.groundBlinkCnt
               << ", posReversalCnt=" << capRes.posReversalCnt
               << ", detail=[" << capRes.flips << "]" << std::endl;
     theAllocator->Reset();
@@ -16490,7 +16905,7 @@ bool runTestCase69(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     leaveSetup.inputCmd = 3; // "dx = +2", i.e. away from the shelf: the player is deliberately leaving
     leaveSetup.maxRdfCnt = 60;
     ShelfCornerResult leaveRes = probeShelfCorner(reusedBattle, theAllocator, leaveSetup, verbose);
-    std::cout << "TestCase69/shelfCapLeave: groundBlinkCnt=" << leaveRes.groundBlinkCnt
+    std::cout << "TestCase70/shelfCapLeave: groundBlinkCnt=" << leaveRes.groundBlinkCnt
               << ", posReversalCnt=" << leaveRes.posReversalCnt
               << ", detail=[" << leaveRes.flips << "]" << std::endl;
     theAllocator->Reset();
@@ -16500,7 +16915,7 @@ bool runTestCase69(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     theAllocator->Reset();
     reusedBattle->Clear();
 
-    std::cout << "Passed TestCase69: a character hanging on a slip-jumpable shelf's end corner keeps its ground contact instead of flapping Walking <-> InAirIdle1NoJump" << std::endl;
+    std::cout << "Passed TestCase70: a character hanging on a slip-jumpable shelf's end corner keeps its ground contact instead of flapping Walking <-> InAirIdle1NoJump" << std::endl;
     theAllocator->Reset();
     reusedBattle->Clear();
     return true;

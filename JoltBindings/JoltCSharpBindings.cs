@@ -164,6 +164,10 @@ namespace JoltCSharp {
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.U1)]
+        public static extern bool FRONTEND_ProduceDownsyncSnapshot(UIntPtr inBattle, char* outBytesPreallocatedStart, long* outBytesCntLimit, int* outRefRdfId);
+
+        [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool FRONTEND_DirectSnatch(UIntPtr inBattle);
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

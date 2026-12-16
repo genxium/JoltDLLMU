@@ -563,7 +563,7 @@ public class SteamP2PSessionManager {
                 if (!shouldRejectAsOwner(fromPeerJoinIndex, fromMemberSteamID, battleState, "onLobbyDataUpdated")) {
                     //Debug.Log($"Received member-type LobbyDataUpdate_t from incomingLobbyId={incomingLobbyId} of fromMemberSteamID={fromMemberSteamID}, isCurrentLobbyOwner={m_isCurrentLobbyOwner}, at battleState={battleState}");
                     if (
-                        RemoveDisconnectedRecord(fromPeerJoinIndex, $"onLobbyDataUpdated/battleState={battleState}") // [REMINDER] To stop the current owner from force-confirming inputs for this just rejoined peer
+                        RemoveDisconnectedRecord(fromPeerJoinIndex, $"onLobbyDataUpdated/battleState={battleState}") // [REMINDER] To stop the Lobby owner's frontend from treating this just-rejoined peer as inactive/skippable (zero-prefabbed inputs in its DaRegular batch), so it picks the peer's real inputs up again
                     ) {
                         map.OnLobbyMemberRejoined(fromPeerJoinIndex);
                     }
