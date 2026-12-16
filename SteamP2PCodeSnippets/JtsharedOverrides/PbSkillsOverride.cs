@@ -193,7 +193,7 @@ namespace JoltCSharp {
                 // to "CharacterState" with "Enum.TryParse(clip.name)", so "CharacterState.Atk4" already resolves to the "Atk4" clip.
                 BoundChState = CharacterState.Atk4,
                 // [BladeGirl] "Atk4" IS her super attack, hence gated by "SuperAtkGauge" instead of "MpDelta" -- exactly like "Wolverine1Summon1".
-                // See "PbCharactersOverride" for the capacity side ("GaugedMagazineIv", quota cap 2, "GaugeRequired == 100").
+                // See "PbCharactersOverride" for the capacity side ("GaugedMagazineIv", quota cap 3, "GaugeRequired == 100").
                 SuperAtkGaugeDelta = 1,
             };
             var BladeGirlGroundSlash4Hit1 = new BulletConfig(BladeGirlGroundSlash3Hit1)
@@ -743,7 +743,6 @@ namespace JoltCSharp {
         }
     }
 }
-
 
 
 

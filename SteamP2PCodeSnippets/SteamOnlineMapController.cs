@@ -109,10 +109,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected const int acIfdLagThreshold = (PbPrimitivesOverride.FRONTEND_WS_RECV_BYTE_LENGTH / 5);
     protected bool acLagShouldLockStep = false;
 
-    // Dev-only: forcing a punch lets ICE re-formation be exercised without physically dropping the adapter. Ignored
-    // outside the editor and development builds, and only honoured while a lobby exists.
-    public UnityEngine.InputSystem.Key punchPeersHotkey = UnityEngine.InputSystem.Key.F9;
-
     public SteamNetworkDoctorInfo networkInfoPanel;
     protected bool ifdFrontShouldLockStep = false;
     protected bool ifdFrontShouldFreeze = false;
@@ -953,15 +949,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             rejoinPrompt.TogglePlayerInput(true);
             return;
         }
-
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        if (null != UnityEngine.InputSystem.Keyboard.current) {
-            var punchKey = UnityEngine.InputSystem.Keyboard.current[punchPeersHotkey];
-            if (null != punchKey && punchKey.wasPressedThisFrame) {
-                PunchPeersForDebug("hotkey");
-            }
-        }
-#endif
 
         sweepSuspectedDisconnectingPeers();
 

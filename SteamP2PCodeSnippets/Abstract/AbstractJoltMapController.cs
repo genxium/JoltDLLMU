@@ -1,4 +1,4 @@
-﻿using AOT;
+using AOT;
 using Assets.Scripts.MapParser;
 using Google.Protobuf;
 using Google.Protobuf.Collections;
