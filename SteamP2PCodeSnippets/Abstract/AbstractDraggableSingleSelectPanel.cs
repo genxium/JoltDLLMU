@@ -183,9 +183,6 @@ public abstract partial class AbstractSingleSelectGroup {
 
         protected override void defaultActionDispatcher(InputAction.CallbackContext context) {
             switch (context.action.name) {
-                case "MoveByKeyboard":
-                    OnMoveByKeyboard(context);
-                    break;
                 case "BtnConfirm":
                     OnBtnConfirmed(context);
                     break;

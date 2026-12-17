@@ -66,6 +66,10 @@ public class BattleInputManager : MonoBehaviour {
     private const float magicLeanUpperBound = 0.9f;
 
     public InputActionAsset inputActionAsset;
+    private InputActionAsset runtimeActions;
+    private bool inputSuspended;
+    private bool customEnabledBeforeSuspension;
+    private bool suspensionSubscriptionInstalled;
 
     void Start() {
         initPlayerInput();
@@ -77,7 +81,22 @@ public class BattleInputManager : MonoBehaviour {
     }
 
     void OnEnable() {
+        ensureSuspensionSubscription();
+    }
 
+    void OnDestroy() {
+        if (suspensionSubscriptionInstalled) {
+            InputBindingService.LiveInputSuspensionChanged -= onLiveInputSuspensionChanged;
+            suspensionSubscriptionInstalled = false;
+        }
+        if (null != playerInput && playerInput.actions == runtimeActions) {
+            playerInput.actions = null;
+        }
+        if (null != runtimeActions) {
+            InputBindingService.UnregisterLiveAsset(BattleBindingProfile.ProfileKey, runtimeActions);
+            Destroy(runtimeActions);
+            runtimeActions = null;
+        }
     }
 
     public void OnBtnAInput(InputAction.CallbackContext context) {
@@ -238,6 +257,7 @@ public class BattleInputManager : MonoBehaviour {
     }
 
     public bool enable(bool yesOrNo) {
+        if (inputSuspended) return false;
         if (customEnabled == yesOrNo) return false;
         customEnabled = yesOrNo;
         ResetSelf(); // reset upon any change of this field!
@@ -246,6 +266,7 @@ public class BattleInputManager : MonoBehaviour {
     }
 
     public void TogglePlayerInput(bool yesOrNo) {
+        if (inputSuspended) return;
         if (null != playerInput) {
             //Debug.Log($"{this.GetType().Name}.togglePlayerInput triggered with val={val}");
             if (yesOrNo) {
@@ -527,21 +548,64 @@ public class BattleInputManager : MonoBehaviour {
     public Image cancelBtn;
 
     protected virtual void initPlayerInput() {
+        if (null == inputActionAsset) {
+            Debug.LogError($"{GetType().Name}.initPlayerInput: inputActionAsset is not assigned.");
+            return;
+        }
+        runtimeActions = InputBindingService.CreateRuntimeAsset(inputActionAsset, BattleBindingProfile.ProfileKey);
         playerInput = GetComponent<PlayerInput>();
         if (null == playerInput) {
             playerInput = gameObject.AddComponent<PlayerInput>();
-            //Debug.Log($"PlayerInput instance created for {this.GetType().Name}");
-            playerInput.actions = inputActionAsset;
             playerInput.notificationBehavior = PlayerNotifications.InvokeCSharpEvents;
-            if (null != playerInput && PlayerNotifications.InvokeCSharpEvents == playerInput.notificationBehavior) {
-                playerInput.onActionTriggered -= defaultActionDispatcher;
-                playerInput.onActionTriggered += defaultActionDispatcher;
+        }
+
+        InputActionMap targetMap = null;
+        if (0 < runtimeActions.actionMaps.Count) {
+            InputActionMap firstMap = runtimeActions.actionMaps[0];
+            string requestedMap = playerInput.defaultActionMap;
+            targetMap = string.IsNullOrEmpty(requestedMap) ? firstMap : runtimeActions.FindActionMap(requestedMap, false);
+            if (null == targetMap) {
+                if (!string.IsNullOrEmpty(requestedMap)) {
+                    Debug.LogWarning($"{GetType().Name}.initPlayerInput: PlayerInput default map '{requestedMap}' is not in the battle actions; using '{firstMap.name}'.");
+                }
+                targetMap = firstMap;
             }
-            var defaultActionMap = inputActionAsset.actionMaps[0];
-            playerInput.defaultActionMap = defaultActionMap.name;
-            playerInput.currentActionMap = defaultActionMap;
+            playerInput.defaultActionMap = targetMap.name;
+        }
+        playerInput.actions = runtimeActions;
+        if (PlayerNotifications.InvokeCSharpEvents == playerInput.notificationBehavior) {
+            playerInput.onActionTriggered -= defaultActionDispatcher;
+            playerInput.onActionTriggered += defaultActionDispatcher;
+        }
+        if (null == playerInput.currentActionMap && null != targetMap) {
+            playerInput.currentActionMap = targetMap;
+        }
+    }
+
+    private void ensureSuspensionSubscription() {
+        if (suspensionSubscriptionInstalled) {
+            return;
+        }
+        InputBindingService.LiveInputSuspensionChanged += onLiveInputSuspensionChanged;
+        suspensionSubscriptionInstalled = true;
+    }
+
+    private void onLiveInputSuspensionChanged(bool suspended) {
+        if (suspended) {
+            if (inputSuspended) {
+                return;
+            }
+            inputSuspended = true;
+            customEnabledBeforeSuspension = customEnabled;
+            customEnabled = false;
+            ResetSelf();
         } else {
-            // Otherwise it's already initialized in Unity Editor
+            if (!inputSuspended) {
+                return;
+            }
+            inputSuspended = false;
+            customEnabled = customEnabledBeforeSuspension;
+            ResetSelf();
         }
     }
 

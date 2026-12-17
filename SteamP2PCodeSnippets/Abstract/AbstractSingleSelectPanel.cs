@@ -1,7 +1,6 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.Controls;
 using UnityEngine.UI;
 
 public abstract partial class AbstractSingleSelectGroup {
@@ -32,6 +31,30 @@ public abstract partial class AbstractSingleSelectGroup {
         protected virtual void OnDisable() {
             ToggleUIInteractability(false);
             TogglePlayerInput(false);
+        }
+
+        protected virtual void OnDestroy() {
+            if (null != menuNavigationMap) {
+                foreach (var action in menuNavigationMap.actions) {
+                    action.performed -= onMenuNavigationAction;
+                }
+                menuNavigationMap.Disable();
+                menuNavigationMap = null;
+            }
+            if (null != menuNavigationAsset) {
+                InputBindingService.UnregisterLiveAsset(MenuBindingProfile.ProfileKey, menuNavigationAsset);
+                Destroy(menuNavigationAsset);
+                menuNavigationAsset = null;
+            }
+            if (null != isolatedActionMap) {
+                isolatedActionMap.actionTriggered -= defaultActionDispatcher;
+                isolatedActionMap.Disable();
+                isolatedActionMap = null;
+            }
+            if (null != isolatedActionAsset) {
+                Destroy(isolatedActionAsset);
+                isolatedActionAsset = null;
+            }
         }
 
         public AbstractSingleSelectGroup[] subGroups = null;
@@ -67,27 +90,6 @@ public abstract partial class AbstractSingleSelectGroup {
             }
         }
 
-        public virtual void OnMoveByKeyboard(InputAction.CallbackContext context) {
-            if (!currentSelectPanelEnabled) return;
-            var kctrl = (KeyControl)context.control;
-            if (InputActionPhase.Performed != context.phase) return;
-            switch (kctrl.keyCode) {
-                case Key.W:
-                case Key.UpArrow: {
-                        moveSelection(-1);
-                        break;
-                    }
-                case Key.S:
-                case Key.DownArrow: {
-                        moveSelection(+1);
-                        break;
-                    }
-                default: {
-                        break;
-                    }
-            }
-        }
-
         public virtual void ToggleUIInteractability(bool val) {
             currentSelectPanelEnabled = val;
             foreach (var subGroup in subGroups) {
@@ -102,7 +104,32 @@ public abstract partial class AbstractSingleSelectGroup {
             }
         }
 
+        public InputActionAsset getActiveInputActionAsset() {
+            if (null != isolatedActionMap) {
+                return isolatedActionMap.asset;
+            }
+            if (null != playerInput && null != playerInput.actions) {
+                return playerInput.actions;
+            }
+            return inputActionAsset;
+        }
+
         public void TogglePlayerInput(bool val) {
+            if (null != menuNavigationMap) {
+                if (val) {
+                    menuNavigationMap.Enable();
+                } else {
+                    menuNavigationMap.Disable();
+                }
+            }
+            if (null != isolatedActionMap) {
+                if (val) {
+                    isolatedActionMap.Enable();
+                } else {
+                    isolatedActionMap.Disable();
+                }
+                return;
+            }
             if (null != playerInput) {
                 //Debug.Log($"{this.GetType().Name}.togglePlayerInput triggered with val={val}");
                 if (val) {
@@ -115,6 +142,11 @@ public abstract partial class AbstractSingleSelectGroup {
 
         /////////////////////////////////////////////////////////////////////////////////////////
         protected PlayerInput playerInput;
+        private InputActionAsset menuNavigationAsset;
+        private InputActionMap menuNavigationMap;
+        protected InputActionAsset isolatedActionAsset;
+        protected InputActionMap isolatedActionMap;
+        protected virtual bool useIsolatedInput => false;
         protected int selectedSubGroupIdx = 0;
         protected bool currentSelectPanelEnabled = false;
 
@@ -134,6 +166,24 @@ public abstract partial class AbstractSingleSelectGroup {
         }
 
         protected virtual void initPlayerInput() {
+            initMenuNavigationInput();
+            // PlayerInput pairs devices into exclusive users; a second active menu can then lose the keyboard.
+            // Screens that opt in still clone their action asset, but drive the cloned action map directly.
+            if (useIsolatedInput) {
+                if (null == inputActionAsset) {
+                    return;
+                }
+                var existingPlayerInput = GetComponent<PlayerInput>();
+                if (null != existingPlayerInput) {
+                    existingPlayerInput.enabled = false;
+                }
+                isolatedActionAsset = Instantiate(inputActionAsset);
+                isolatedActionMap = isolatedActionAsset.actionMaps[0];
+                isolatedActionMap.actionTriggered -= defaultActionDispatcher;
+                isolatedActionMap.actionTriggered += defaultActionDispatcher;
+                playerInput = null;
+                return;
+            }
             playerInput = GetComponent<PlayerInput>();
             if (null == playerInput) {
                 playerInput = gameObject.AddComponent<PlayerInput>();
@@ -150,6 +200,57 @@ public abstract partial class AbstractSingleSelectGroup {
                 playerInput.onActionTriggered -= defaultActionDispatcher;
                 playerInput.onActionTriggered += defaultActionDispatcher;
             }
+        }
+
+        protected void initMenuNavigationInput() {
+            if (null != menuNavigationMap) {
+                return;
+            }
+            var template = MenuBindingProfile.LoadTemplate();
+            if (null == template || 0 == template.actionMaps.Count) {
+                Debug.LogError($"{GetType().Name}.initPlayerInput: MenuNavigation input actions are missing. Ensure '{MenuBindingProfile.TemplateResourcePath}' exists under Resources.");
+                return;
+            }
+            menuNavigationAsset = InputBindingService.CreateRuntimeAsset(template, MenuBindingProfile.ProfileKey);
+            menuNavigationMap = menuNavigationAsset.actionMaps[0];
+            foreach (var action in menuNavigationMap.actions) {
+                action.performed -= onMenuNavigationAction;
+                action.performed += onMenuNavigationAction;
+            }
+        }
+
+        private void onMenuNavigationAction(InputAction.CallbackContext context) {
+            if (!currentSelectPanelEnabled || InputActionPhase.Performed != context.phase) {
+                return;
+            }
+            switch (context.action.name) {
+                case "NavigateUp":
+                    onMenuNavigateUp();
+                    break;
+                case "NavigateDown":
+                    onMenuNavigateDown();
+                    break;
+                case "NavigateLeft":
+                    onMenuNavigateLeft();
+                    break;
+                case "NavigateRight":
+                    onMenuNavigateRight();
+                    break;
+            }
+        }
+
+        protected virtual void onMenuNavigateUp() {
+            moveSelection(-1);
+        }
+
+        protected virtual void onMenuNavigateDown() {
+            moveSelection(+1);
+        }
+
+        protected virtual void onMenuNavigateLeft() {
+        }
+
+        protected virtual void onMenuNavigateRight() {
         }
 
         protected class CancelBtnTrigger : EventTrigger {
@@ -237,9 +338,6 @@ public abstract partial class AbstractSingleSelectGroup {
             if (InputActionPhase.Performed != context.phase) return;
             //Debug.Log($"{this.GetType().Name}.defaultActionDispatcher triggered with context.action.name={context.action.name}");
             switch (context.action.name) {
-                case "MoveByKeyboard":
-                    OnMoveByKeyboard(context);
-                    break;
                 case "BtnConfirm":
                     OnBtnConfirmed(context);
                     break;

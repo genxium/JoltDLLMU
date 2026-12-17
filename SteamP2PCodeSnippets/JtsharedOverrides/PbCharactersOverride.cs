@@ -57,9 +57,10 @@ namespace JoltCSharp {
               "BaseBattle::elapse1RdfForIvSlot" (both fall into the "default" branch, i.e. no auto-replenish), but it is also the type the HUD refuses to draw a gauge for.
             - "GaugeRequired" is how much accumulated gauge converts into +1 quota, "Quota" is the CAP -- see the "transientOffenderUdToSuperAtkGaugeInc" loop in
               "BaseBattle::CalcSingleStep"; once the cap is reached the leftover "gauge_charged" is dropped, so the bar always restarts empty after a full refill.
-            - The gauge is credited ONLY on a killing blow, and the credit is the victim's "gauge_inc_when_exhausted"
+            - The gauge gets "default_gauge_inc_by_hit" for every landed character hit (scaled by the bullet's
+              "gauge_inc_reduction_ratio") plus the victim's "gauge_inc_when_exhausted" on the killing blow
               ("BaseBattle::CalcSingleStep", the "transientOffenderUdToSuperAtkGaugeInc" block), the same way as
-              "BOUNTYHUNTER"/"RED_RIDINGHOOD". "DefaultGaugeIncByHit" is declared but read by nothing, so hits charge nothing.
+              "BOUNTYHUNTER"/"RED_RIDINGHOOD".
             - "FramesToRecover" is only consumed by "TimedMagazineIv"/"TimedIv", hence 0 here.
             - "BadgeName" is the icon the HUD loads for the badge, i.e. Addressables "IvBadges/{BadgeName}" (see "InventorySlotBadge.updateData");
               "fastSlash" is the 3-crossed-slash-trails icon of "Assets/Resources_moved/IvBadges/fastSlash.png".

@@ -1983,7 +1983,9 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
             newGaugeCharged = newGaugeCharged - quotaInc * ivsConfig.gauge_required();
         }
 
-        if (newQuota > ivsConfig.quota()) {
+        // ">=" both drops the remainder on the step that fills the cap and keeps the bar empty while the quota is
+        // already capped, instead of letting hits charge toward an overflow that would be discarded.
+        if (newQuota >= ivsConfig.quota()) {
             newQuota = ivsConfig.quota();
             newGaugeCharged = 0;
         }

@@ -144,15 +144,18 @@ public class FrameLogPrinter {
                     long* outBytesCntPtr = &outBytesCnt;
                     *outBytesCntPtr = frameLogBufferSizeLimit;
                     bool fetched = Bindings.APP_GetFrameLog(battle, rdfId, (char*)frameLogBufferPtr, outBytesCntPtr);
+                    bool frameLogFetched = false;
                     if (fetched && 0 < *outBytesCntPtr) {
                         Bindings.PreemptFrameLog(frameLogHolder, PbPrimitivesOverride.Instance.getUnderlying());
                         frameLogHolder.MergeFrom(frameLogFetchBuffer, 0, (int)(*outBytesCntPtr));
                         outputFile.WriteLine(stringifyFrameLog(frameLogHolder, trimConfirmedList));
+                        frameLogFetched = true;
                     }
 
                     *outBytesCntPtr = stepResultBufferSizeLimit;
                     fetched = Bindings.APP_GetStepResult(battle, rdfId, (char*)stepResultBufferPtr, outBytesCntPtr);
-                    if (fetched && 0 < *outBytesCntPtr) {
+                    // Skipped ids have no FrameLog; do not leave an orphan "sr:" line inside the previous frame block.
+                    if (frameLogFetched && fetched && 0 < *outBytesCntPtr) {
                         Bindings.PreemptStepResult(stepResultHolder, PbPrimitivesOverride.Instance.getUnderlying());
                         stepResultHolder.MergeFrom(stepResultFetchBuffer, 0, (int)(*outBytesCntPtr));
                         outputFile.WriteLine(stringifyStepResult(rdfId, stepResultHolder));
