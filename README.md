@@ -1,26 +1,35 @@
 # Does this lib actually work?
 
-Yes, there's a closed-source project dedicated for the account system, backend session management and frontend rendering, here're some screen-recordings of PvP battles over the internet (all having `ping` around 20ms~300ms during test).
+Yes, there's a closed-source project dedicated for
+- account system, and
+- backend session management (not needed when using SteamP2P & no authoritative-server), and 
+- frontend rendering
 
-- [recording#14, 2026-04](https://pan.baidu.com/s/1vR1vIsAY5IsrvRVv0n325A?pwd=529b), P1 Nanjing City v.s. P2 Dongguan City 
+, here're some screen-recordings of PvP battles over the internet (all having `ping` around 20ms~300ms during test if authoritative-server is used).
 
-- [recording#13, 2026-04](https://pan.baidu.com/s/1jkE_Yje6gaDj8mnEwa16cg?pwd=9381), P1 Nanjing City v.s. P2 Dongguan City 
+_(SteamP2P & no authoritative-server demo)_
 
-  ![demo13](./Screenshots/demo13.gif)
+![SteamP2P & no authoritative-server demo](./Screenshots/SteamP2P_no_authoritative_server_demo_2026-12-17.gif) 
 
-- [recording#12, 2026-04](https://pan.baidu.com/s/1NZFRMpcPVtbdvMZeBCXjTw?pwd=x75a), P1 Dongguan City v.s. P2 Nanjing City 
+- [recording#16, 2026-12](https://pan.baidu.com/s/1MYCDI86D8xlNLmiiQm-9ZA?pwd=adqy), P1 Nanjing City v.s. P2 Dongguan City (Steam public lobby creation and joining, SteamP2P & no authoritative-server)
 
-- [recording#11, 2026-04](https://pan.baidu.com/s/1tua_LuKCwMyK5idK9m0uvg?pwd=fuj5), P1 Nanjing City v.s. P2 Dongguan City 
+- [recording#15, 2026-12](https://pan.baidu.com/s/1hvJH_XCNbbCExG_i69NcGQ?pwd=24j4), P1 Dongguan City v.s. P2 Nanjing City (Steam friend invitation, SteamP2P & no authoritative-server)
 
-- [recording#10, 2026-04](https://pan.baidu.com/s/1tD87UWjZeJYpYqgtuJCPew?pwd=r63u), P1 Nanjing City v.s. P2 Dongguan City 
+- [recording#14, 2026-12](https://pan.baidu.com/s/1HcNJ7dKzPW7UbH8VmDhWYg?pwd=4uea), SteamP2P & no authoritative-server, host-migration demo with aligned recordings of both peers' screens
 
-- [recording#9, 2026-04](https://pan.baidu.com/s/1LanwXLryIv_GqJwjQMmy7Q?pwd=bt9h), P1 Dongguan City v.s. P2 Nanjing City 
+- [recording#13, 2026-04](https://pan.baidu.com/s/1vR1vIsAY5IsrvRVv0n325A?pwd=529b), P1 Nanjing City v.s. P2 Dongguan City
 
-- [recording#8, 2026-04](https://pan.baidu.com/s/1L20oPXCgo6PZd2qxZxCnOg?pwd=sf4u), P1 Dongguan City v.s. P2 Nanjing City 
+- [recording#12, 2026-04](https://pan.baidu.com/s/1jkE_Yje6gaDj8mnEwa16cg?pwd=9381), P1 Nanjing City v.s. P2 Dongguan City
 
-  ![demo8](./Screenshots/DLLMUJolt-desync-fixed-Internet-PVP-2026-04-14_b1_as_p1.gif)
+- [recording#11, 2026-04](https://pan.baidu.com/s/1NZFRMpcPVtbdvMZeBCXjTw?pwd=x75a), P1 Dongguan City v.s. P2 Nanjing City 
 
-- [recording#7, 2026-04](https://pan.baidu.com/s/12FXwRwI1CE9pM_0vFSAVyQ?pwd=ht2n), P1 Nanjing City v.s. P2 Dongguan City 
+- [recording#10, 2026-04](https://pan.baidu.com/s/1tua_LuKCwMyK5idK9m0uvg?pwd=fuj5), P1 Nanjing City v.s. P2 Dongguan City 
+
+- [recording#9, 2026-04](https://pan.baidu.com/s/1tD87UWjZeJYpYqgtuJCPew?pwd=r63u), P1 Nanjing City v.s. P2 Dongguan City 
+
+- [recording#8, 2026-04](https://pan.baidu.com/s/1LanwXLryIv_GqJwjQMmy7Q?pwd=bt9h), P1 Dongguan City v.s. P2 Nanjing City
+
+- [recording#7, 2026-04](https://pan.baidu.com/s/1L20oPXCgo6PZd2qxZxCnOg?pwd=sf4u), P1 Dongguan City v.s. P2 Nanjing City 
 
 - [recording#6, 2026-04](https://pan.baidu.com/s/1CJt4sfWMszS0roR1Aqv2Hg?pwd=4xyu), same hardware setup as the previous recording
 
@@ -34,7 +43,7 @@ Yes, there's a closed-source project dedicated for the account system, backend s
 
 - [recording#1, 2025-11](https://pan.baidu.com/s/1SdXJFFyo0_z0G8yhuavpKQ?pwd=43jb)
 
-Afterall, the underlying netcode is the same as [DelayNoMoreUnity](https://github.com/genxium/DelayNoMoreUnity/tree/v2.3.4).
+Afterall, the underlying netcode (if authoritative-server is used) is the same as [DelayNoMoreUnity](https://github.com/genxium/DelayNoMoreUnity/tree/v2.3.4).
 
 ## Yet the devil is in the details 
 
