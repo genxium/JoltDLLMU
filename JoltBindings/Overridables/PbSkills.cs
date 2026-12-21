@@ -1317,6 +1317,174 @@ namespace JoltCSharp {
             .AddHit(HopperMissileDemoHit1)
             .AddHit(HopperMissileDemoHit2);
 
+            /*
+            [DEMONFIRESLIME] Four ground attacks, chained by "BulletConfig.cancel_transit" so the NPC reaction
+            (which only ever starts the bound "Atk1" skill) can walk the whole string while the player is close.
+            Atk1 = arm cleave, Atk2 = ground smash, Atk3 = fire breath projectile, Atk4 = lobbed fire bomb.
+            The final numbers are tuned in "PbSkillsOverride" on both client and server.
+            */
+            BulletConfig DemonFireSlimeCleaveHit1 = new BulletConfig(SlowButPowerfulBladeHit2) {
+                StartupFrames = 22,
+                StartupInvincibleFrames = 0,
+                ActiveFrames = 10,
+                HitStunFrames = 26,
+                BlockStunFrames = 20,
+                CooldownFrames = 18,
+                Damage = 16,
+                PushbackVelX = 0.6f * BATTLE_DYNAMICS_FPS,
+                PushbackVelY = 2.0f * BATTLE_DYNAMICS_FPS,
+                SelfLockVelX = 1.5f * BATTLE_DYNAMICS_FPS,
+                SelfLockVelY = primitiveConsts.NoLockVel,
+                SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                HitboxOffsetX = 34f,
+                HitboxOffsetY = 36f,
+                HitboxHalfSizeX = 34f,
+                HitboxHalfSizeY = 26f,
+                AnimName = "MeleeSlash2",
+                CharacterEmitSfxName = "SlowClawWhoosh1",
+                HitSfxName = "SlashHit1",
+                HitAnimRdfCnt = 45,
+                VanishingAnimRdfCnt = 25,
+                BType = BulletType.Melee,
+                Hardness = 10,
+                GuardBreakerExtraHitCnt = 10,
+                ReflectFireballXIfNotHarder = true,
+                RemainsUponHit = true,
+            };
+
+            Skill DemonFireSlimeCleave1 = new Skill {
+                Id = DemonFireSlimeCleave1Id,
+                RecoveryFrames = 90,
+                RecoveryFramesOnBlock = 90,
+                RecoveryFramesOnHit = 90,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(DemonFireSlimeCleaveHit1
+                .SetCancellableFrames(34, 91)
+                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, false), DemonFireSlimeSmash1Id)
+                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, true), DemonFireSlimeSmash1Id)
+                .SetDelaySelfVelToActive(true));
+
+            BulletConfig DemonFireSlimeSmashHit1 = new BulletConfig(SlowButPowerfulBladeHit3) {
+                StartupFrames = 34,
+                StartupInvincibleFrames = 0,
+                ActiveFrames = 12,
+                HitStunFrames = 36,
+                BlockStunFrames = 28,
+                CooldownFrames = 18,
+                Damage = 26,
+                PushbackVelX = 1.2f * BATTLE_DYNAMICS_FPS,
+                PushbackVelY = 3.0f * BATTLE_DYNAMICS_FPS,
+                SelfLockVelX = 0.8f * BATTLE_DYNAMICS_FPS,
+                SelfLockVelY = primitiveConsts.NoLockVel,
+                SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                HitboxOffsetX = 28f,
+                HitboxOffsetY = 26f,
+                HitboxHalfSizeX = 48f,
+                HitboxHalfSizeY = 32f,
+                AnimName = "MeleeSlash3",
+                CharacterEmitSfxName = "SlashEmitSpd1",
+                HitSfxName = "Melee_Hit2",
+                HitAnimRdfCnt = 45,
+                VanishingAnimRdfCnt = 25,
+                BType = BulletType.Melee,
+                Hardness = 10,
+                GuardBreakerExtraHitCnt = 20,
+                ReflectFireballXIfNotHarder = true,
+                RemainsUponHit = true,
+                BlowUp = false,
+            };
+
+            Skill DemonFireSlimeSmash1 = new Skill {
+                Id = DemonFireSlimeSmash1Id,
+                RecoveryFrames = 108,
+                RecoveryFramesOnBlock = 108,
+                RecoveryFramesOnHit = 108,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk2,
+            }.AddHit(DemonFireSlimeSmashHit1
+                .SetCancellableFrames(48, 109)
+                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, false), DemonFireSlimeFireBreath1Id)
+                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, true), DemonFireSlimeFireBreath1Id)
+                .SetDelaySelfVelToActive(true));
+
+            BulletConfig DemonFireSlimeFireBreathHit1 = new BulletConfig(BasicChargedPistolBulletAir) {
+                StartupFrames = 26,
+                ActiveFrames = 90,
+                HitStunFrames = 14,
+                BlockStunFrames = 8,
+                CooldownFrames = 14,
+                Damage = 10,
+                PushbackVelX = 2.0f * BATTLE_DYNAMICS_FPS,
+                PushbackVelY = 2.0f * BATTLE_DYNAMICS_FPS,
+                HitboxOffsetX = 40f,
+                HitboxOffsetY = 44f,
+                HitboxHalfSizeX = 8f,
+                HitboxHalfSizeY = 8f,
+                AnimName = "PistolBullet3",
+                Speed = 9.0f * BATTLE_DYNAMICS_FPS,
+                Hardness = 5,
+                HitAnimRdfCnt = 35,
+                VanishingAnimRdfCnt = 25,
+                FireballEmitSfxName = "ChargedPistolEmit",
+                HitSfxName = "Piercing",
+                HitOnRockSfxName = "Vanishing8",
+                GuardBreakerExtraHitCnt = 6,
+                BlowUp = false,
+            };
+
+            Skill DemonFireSlimeFireBreath1 = new Skill {
+                Id = DemonFireSlimeFireBreath1Id,
+                RecoveryFrames = 126,
+                RecoveryFramesOnBlock = 126,
+                RecoveryFramesOnHit = 126,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk3,
+            }.AddHit(DemonFireSlimeFireBreathHit1
+                .SetCancellableFrames(44, 127)
+                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, false), DemonFireSlimeCastSpell1Id)
+                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, true), DemonFireSlimeCastSpell1Id));
+
+            BulletConfig DemonFireSlimeCastSpellHit1 = new BulletConfig(BasicTimedBombHit1) {
+                StartupFrames = 18,
+                ActiveFrames = 90,
+                CooldownFrames = 18,
+                Damage = 8,
+                HitboxOffsetX = 34f,
+                HitboxOffsetY = 38f,
+                HitboxHalfSizeX = 7f,
+                HitboxHalfSizeY = 7f,
+                Speed = 7.0f * BATTLE_DYNAMICS_FPS,
+                GravityFactor = 0.5f,
+                FireballEmitSfxName = "PistolEmit",
+                HitSfxName = "Piercing",
+                NoHitAnim = true,
+            };
+
+            BulletConfig DemonFireSlimeCastSpellHit2 = new BulletConfig(BasicTimedBombHit2) {
+                StartupFrames = 22,
+                ActiveFrames = 10,
+                CooldownFrames = 14,
+                Damage = 24,
+                HitStunFrames = 32,
+                BlockStunFrames = 24,
+                PushbackVelX = 2.5f * BATTLE_DYNAMICS_FPS,
+                PushbackVelY = 4.0f * BATTLE_DYNAMICS_FPS,
+                HitboxHalfSizeX = 26f,
+                HitboxHalfSizeY = 26f,
+                BlowUp = false,
+                HitSfxName = "Piercing",
+            };
+
+            Skill DemonFireSlimeCastSpell1 = new Skill {
+                Id = DemonFireSlimeCastSpell1Id,
+                RecoveryFrames = 48,
+                RecoveryFramesOnBlock = 48,
+                RecoveryFramesOnHit = 48,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk4,
+            }.AddHit(DemonFireSlimeCastSpellHit1).AddHit(DemonFireSlimeCastSpellHit2);
+
             underlying = new MapField<uint, Skill> {
                 { BladeGirlAirSlash1Id, BladeGirlAirSlash1 },
                 { BladeGirlGroundSlash1Id, BladeGirlGroundSlash1 },
@@ -1369,6 +1537,10 @@ namespace JoltCSharp {
                 { DefaultAirJumpSkillId, DefaultAirJump },
                 { HopperMissileDemoId, HopperMissileDemo },
                 { AdhocBombId, AdhocBomb },
+                { DemonFireSlimeCleave1Id, DemonFireSlimeCleave1 },
+                { DemonFireSlimeSmash1Id, DemonFireSlimeSmash1 },
+                { DemonFireSlimeFireBreath1Id, DemonFireSlimeFireBreath1 },
+                { DemonFireSlimeCastSpell1Id, DemonFireSlimeCastSpell1 },
             };
 
             return true;

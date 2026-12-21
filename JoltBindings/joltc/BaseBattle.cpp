@@ -1,5 +1,7 @@
-﻿#include "BaseBattle.h"
+#include "BaseBattle.h"
 #include "NpcReactionConsts.h"
+#include "MovementWithSpinConstraint.h"
+#include "DebugLog.h" // [LEDGE TRACE] needed in release builds too, see "cLedgeTraceMaxDumpCnt"
 
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -18,6 +20,7 @@
 
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
 
 #include <atomic>
 
@@ -50,6 +53,39 @@ const bool   cOtherCharactersCanPushPlayer = true;
 
 
 const EBackFaceMode cBackFaceMode = EBackFaceMode::CollideWithBackFaces;
+
+/*
+[LEDGE TRACE] Diagnostic for the "jump onto the edge of a platform" state flap: on the rdf where a player loses its
+ground without jumping, dump that rdf's contact set (peer ud, world normal, contact point, peer AABB) together with
+the served ground/wall and the resulting positions and velocities. The output goes through "Debug::Log" and hence
+into the Unity Editor log, which is where the offending edges can be identified. Costs nothing unless it fires, and
+stops after "cLedgeTraceMaxDumpCnt" dumps or when it has reported the same rdf twice (rollback replays re-step
+rdfs). Remove together with the dump block in "stepSingleChdState" once the flap is fixed.
+*/
+const int cLedgeTraceMaxDumpCnt = 32;
+std::atomic<int> gLedgeTraceDumpCnt(0);
+std::atomic<int> gLedgeTraceLastDumpedRdfIds[8];
+
+const char* ledgeTraceStateName(const CharacterState chState) {
+    switch (chState) {
+    case Idle1: return "Idle1";
+    case Walking: return "Walking";
+    case BackWalking: return "BackWalking";
+    case InAirIdle1NoJump: return "InAirIdle1NoJump";
+    case InAirIdle1ByJump: return "InAirIdle1ByJump";
+    case InAirIdle1ByWallJump: return "InAirIdle1ByWallJump";
+    case InAirIdle2ByJump: return "InAirIdle2ByJump";
+    case InAirIdle1BySlipJump: return "InAirIdle1BySlipJump";
+    case InAirWalking: return "InAirWalking";
+    case CrouchIdle1: return "CrouchIdle1";
+    case OnWallIdle1: return "OnWallIdle1";
+    case Sliding: return "Sliding";
+    case Dashing: return "Dashing";
+    case InAirDashing: return "InAirDashing";
+    default: break;
+    }
+    return "Other";
+}
 
 namespace {
 
@@ -423,7 +459,16 @@ TP_COLLIDER_T* BaseBattle::getOrCreateCachedTrapCollider_NotThreadSafe(uint64_t 
 
     const bool immediateIsSensor = forConstraintHelperBody;
     calcTpCacheKey(tpConfig->tpt(), immediateMotionType, immediateIsSensor, immediateObjectLayer, tpCacheKeyHolder);
-    const Vec3 newHalfExtent = Vec3(immediateBoxHalfSizeX, immediateBoxHalfSizeY, globalPrimitiveConsts->default_barrier_half_thickness());
+    float halfThickness = globalPrimitiveConsts->default_barrier_half_thickness();
+    if (!forConstraintHelperBody && globalPrimitiveConsts->tpts().rigid_toy() == tpConfig->tpt()) {
+        const bool spinTiltsZ = 0 != tpConfigFromTile->init_spin_ang_vel_x() || 0 != tpConfigFromTile->init_spin_ang_vel_y();
+        if (spinTiltsZ) {
+            // A 3D-spinning rigid body can tilt its legacy 2D thickness into X/Y; keep the collider compact there.
+            const float minHalf = (immediateBoxHalfSizeX < immediateBoxHalfSizeY) ? immediateBoxHalfSizeX : immediateBoxHalfSizeY;
+            if (minHalf > 1.0e-4f) halfThickness = minHalf;
+        }
+    }
+    const Vec3 newHalfExtent = Vec3(immediateBoxHalfSizeX, immediateBoxHalfSizeY, halfThickness);
     float newConvexRadius = (newHalfExtent.GetX() + newHalfExtent.GetY()) * 0.5;
     if (globalPrimitiveConsts->default_barrier_half_thickness() < newConvexRadius) {
         newConvexRadius = globalPrimitiveConsts->default_barrier_half_thickness(); // Required by the underlying body creation 
@@ -646,6 +691,14 @@ NON_CONTACT_CONSTRAINT_T* BaseBattle::getOrCreateCachedNonContactConstraint_NotT
             nonContactConstraint->c = newSliderConstraint;
             break;
         }
+        case EConstraintSubType::User3: {
+            Constraint* cachedC = nonContactConstraint->c;
+            MovementWithSpinConstraintSettings* castedExistingMovementWithSpinSettings = static_cast<MovementWithSpinConstraintSettings*>(inConstraintSettings);
+            void* newNonContactConstraintBuffer = (void*)cachedC;
+            MovementWithSpinConstraint* newMovementWithSpinConstraint = new (newNonContactConstraintBuffer) MovementWithSpinConstraint(*body1, *body2, *(castedExistingMovementWithSpinSettings));
+            nonContactConstraint->c = newMovementWithSpinConstraint;
+            break;
+        }
         case EConstraintSubType::Hinge: {
             Constraint* cachedC = nonContactConstraint->c;
             HingeConstraintSettings* castedExistingSliderSettings = static_cast<HingeConstraintSettings*>(inConstraintSettings);
@@ -653,6 +706,14 @@ NON_CONTACT_CONSTRAINT_T* BaseBattle::getOrCreateCachedNonContactConstraint_NotT
             HingeConstraint* newHingeConstraint = new (newNonContactConstraintBuffer) HingeConstraint(*body1, *body2, *(castedExistingSliderSettings));
             // [WARNING] No need to call ["HingeConstraint::NotifyShapeChanged(...)"](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/Constraint.h#L161 ) here because "getOrCreateCachedNonContactConstraint_NotThreadSafe" is always called after the creation and update of "Body"s.
             nonContactConstraint->c = newHingeConstraint;
+            break;
+        }
+        case EConstraintSubType::Distance: {
+            Constraint* cachedC = nonContactConstraint->c;
+            DistanceConstraintSettings* castedExistingDistanceSettings = static_cast<DistanceConstraintSettings*>(inConstraintSettings);
+            void* newNonContactConstraintBuffer = (void*)cachedC;
+            DistanceConstraint* newDistanceConstraint = new (newNonContactConstraintBuffer) DistanceConstraint(*body1, *body2, *(castedExistingDistanceSettings));
+            nonContactConstraint->c = newDistanceConstraint;
             break;
         }
         default:
@@ -1821,10 +1882,16 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
                         nextTp->set_x(newPos.GetX());
                         nextTp->set_y(newPos.GetY());
-                        nextTp->set_z(0);
-                        if (tpConfigFromTile->allows_rotation_from_phy_sys()) {
-                            if (globalPrimitiveConsts->tpts().rotating_platform() != currTp.tpt()) {
-                                // [REMINDER] RotatingPlatform is allowed to rotate by other axis in 3D.
+                        const bool preserve3D = globalPrimitiveConsts->tpts().rigid_toy() == tpt;
+                        nextTp->set_z(preserve3D ? newPos.GetZ() : 0);
+                        bool adoptPhysRotation = tpConfigFromTile->allows_rotation_from_phy_sys();
+                        if (globalPrimitiveConsts->tpts().rigid_toy() == tpt) {
+                            adoptPhysRotation = adoptPhysRotation
+                                && (0 != tpConfigFromTile->init_spin_ang_vel_x() || 0 != tpConfigFromTile->init_spin_ang_vel_y() || 0 != tpConfigFromTile->init_spin_ang_vel_z());
+                        }
+                        if (adoptPhysRotation) {
+                            if (globalPrimitiveConsts->tpts().rigid_toy() != currTp.tpt()) {
+                                // [REMINDER] RigidToy is allowed to rotate by other axis in 3D.
                                 clampRotatedXAxisToXOYPlane(newRotFromPhySys);
                             }
 
@@ -1836,34 +1903,12 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
                         nextTp->set_vel_x(IsLengthNearZero(newVel.GetX() * dt) ? 0 : newVel.GetX());
                         nextTp->set_vel_y(IsLengthNearZero(newVel.GetY() * dt) ? 0 : newVel.GetY());
-                        nextTp->set_vel_z(0);
+                        nextTp->set_vel_z(IsLengthNearZero(newVel.GetZ() * dt) || !preserve3D ? 0 : newVel.GetZ());
 
                         nextTp->set_ang_vel_x(IsAngleNearZero(newAngVel.GetX() * dt) ? 0 : newAngVel.GetX());
                         nextTp->set_ang_vel_y(IsAngleNearZero(newAngVel.GetY() * dt) ? 0 : newAngVel.GetY());
                         nextTp->set_ang_vel_z(IsAngleNearZero(newAngVel.GetZ() * dt) ? 0 : newAngVel.GetZ());
 
-                        uint32_t subscribesToTriggerId = tpConfigFromTile->subscribes_to_trigger_id();
-                        bool isTriggerBased = (nullptr != tpConfigFromTile && globalPrimitiveConsts->terminating_trigger_id() != subscribesToTriggerId);
-                        if ((globalPrimitiveConsts->tpts().sliding_platform() == tpt || globalPrimitiveConsts->tpts().rotating_platform() == tpt)
-                            && isTriggerBased && TpWalking == currTp.trap_state()) {
-                            // Stop by obstacles 
-                            if (globalPrimitiveConsts->tpts().sliding_platform() == currTp.tpt()) {
-                                if (0 == nextTp->vel_x() && 0 == nextTp->vel_y() && 0 == nextTp->vel_z()) {
-                                    nextTp->set_trap_state(TpIdle);
-                                    nextTp->set_frames_in_trap_state(0);
-#ifndef NDEBUG
-                                    std::ostringstream oss;
-                                    oss << "@currRdfId=" << currRdfId << " sliding platform currTp ud=" << ud << " at currPos=(" << currTp.x() << ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "); about to transit from walking to idle due to vel reduced to 0";
-                                    Debug::Log(oss.str(), DColor::Orange);
-#endif
-                                }
-                            } else if (globalPrimitiveConsts->tpts().rotating_platform() == currTp.tpt()) {
-                                if (0 == nextTp->ang_vel_x() && 0 == nextTp->ang_vel_y() && 0 == nextTp->ang_vel_z()) {
-                                    nextTp->set_trap_state(TpIdle);
-                                    nextTp->set_frames_in_trap_state(0);
-                                }
-                            }
-                        }
                     }
                 }
             }, 0);
@@ -2535,55 +2580,46 @@ bool BaseBattle::ResetStartRdf(WsReq* initializerMapData) {
             }
         }
 
-        Vec3 worldSpaceSliderAxis(c.slider_axis_x(), c.slider_axis_y(), c.slider_axis_z());
-        if (0 == worldSpaceSliderAxis.Length()) {
-            Vec3 initVel(c.init_vel_x(), c.init_vel_y(), c.init_vel_z());
-            if (0 != initVel.Length()) {
-                worldSpaceSliderAxis = initVel.Normalized();
-            } else {
-                Vec3 initAngVel(c.init_ang_vel_x(), c.init_ang_vel_y(), c.init_ang_vel_z());
-                if (0 != initAngVel.Length()) {
-                    worldSpaceSliderAxis = initAngVel.Normalized();
-                } else if (!(0 == c.init_q_x() && 0 == c.init_q_y() && 0 == c.init_q_z() && 0 == c.init_q_w())) {
-                    Quat initQ(c.init_q_x(), c.init_q_y(), c.init_q_z(), c.init_q_w());
-                    worldSpaceSliderAxis = initQ * Vec3::sAxisX();
-                } else {
-                    worldSpaceSliderAxis = Vec3::sAxisX();
+        if (globalPrimitiveConsts->tpts().conveyor_belt() == c.tpt()) {
+            effTrapConfigFromTiled->set_init_not_moving(true);
+        } else if (globalPrimitiveConsts->tpts().rigid_toy() == c.tpt()) {
+            const Vec3 linearVel(c.init_linear_vel_x(), c.init_linear_vel_y(), c.init_linear_vel_z());
+            const Vec3 precessionVel(c.init_precession_ang_vel_x(), c.init_precession_ang_vel_y(), c.init_precession_ang_vel_z());
+            const bool hasPrecessionCenter = c.has_precession_center_x() && c.has_precession_center_y() && c.has_precession_center_z();
+            const bool hasPrecession = hasPrecessionCenter && (0 != precessionVel.Length());
+            if ((hasPrecessionCenter != (0 != precessionVel.Length()))) {
+            JPH_ASSERT(false, "RigidToy requires precession_center_x/y/z and init_precession_ang_vel together");
+                if (!hasPrecessionCenter) {
+                    effTrapConfigFromTiled->set_init_precession_ang_vel_x(0);
+                    effTrapConfigFromTiled->set_init_precession_ang_vel_y(0);
+                    effTrapConfigFromTiled->set_init_precession_ang_vel_z(0);
                 }
-                
-            } 
-        } else {
-            worldSpaceSliderAxis = worldSpaceSliderAxis.Normalized();
-        }
-
-        if (globalPrimitiveConsts->tpts().sliding_platform() == c.tpt()) {
-            effTrapConfigFromTiled->set_slider_axis_x(worldSpaceSliderAxis.GetX());
-            effTrapConfigFromTiled->set_slider_axis_y(worldSpaceSliderAxis.GetY());
-            effTrapConfigFromTiled->set_slider_axis_z(worldSpaceSliderAxis.GetZ());
-
-            // Sliders must be limited in space 
-            JPH_ASSERT(c.has_limit_1());
-            JPH_ASSERT(c.has_limit_2());
-            JPH_ASSERT(c.limit_1() <= c.limit_2());
-        } else if (globalPrimitiveConsts->tpts().rotating_platform() == c.tpt()) {
-            effTrapConfigFromTiled->set_slider_axis_x(worldSpaceSliderAxis.GetX());
-            effTrapConfigFromTiled->set_slider_axis_y(worldSpaceSliderAxis.GetY());
-            effTrapConfigFromTiled->set_slider_axis_z(worldSpaceSliderAxis.GetZ());
-
+            }
+            if (hasPrecession && 0 != linearVel.Length()) {
+            JPH_ASSERT(false, "RigidToy init_linear_vel and precession are mutually exclusive");
+                effTrapConfigFromTiled->set_init_precession_ang_vel_x(0);
+                effTrapConfigFromTiled->set_init_precession_ang_vel_y(0);
+                effTrapConfigFromTiled->set_init_precession_ang_vel_z(0);
+            }
             if (c.has_limit_1() && c.has_limit_2()) {
                 JPH_ASSERT(c.limit_1() <= c.limit_2());
-                float radianLimit1 = DegreesToRadians(c.limit_1());
-                float radianLimit2 = DegreesToRadians(c.limit_2());
-                const Vec3 initAngVel(c.init_ang_vel_x(), c.init_ang_vel_y(), c.init_ang_vel_z());
-                const float initAngSpeed = initAngVel.Length();
-                effTrapConfigFromTiled->set_limit_1(radianLimit1);
-                effTrapConfigFromTiled->set_limit_2(radianLimit2);
-            } else {
-                effTrapConfigFromTiled->clear_limit_1();
-                effTrapConfigFromTiled->clear_limit_2();
+                effTrapConfigFromTiled->set_limit_1(DegreesToRadians(c.limit_1()));
+                effTrapConfigFromTiled->set_limit_2(DegreesToRadians(c.limit_2()));
             }
-        } else if (globalPrimitiveConsts->tpts().conveyor_belt() == c.tpt()) {
-            effTrapConfigFromTiled->set_init_not_moving(true);
+            if (c.has_precession_limit_1() && c.has_precession_limit_2()) {
+                JPH_ASSERT(c.precession_limit_1() <= c.precession_limit_2());
+                effTrapConfigFromTiled->set_precession_limit_1(DegreesToRadians(c.precession_limit_1()));
+                effTrapConfigFromTiled->set_precession_limit_2(DegreesToRadians(c.precession_limit_2()));
+            } else {
+                effTrapConfigFromTiled->clear_precession_limit_1();
+                effTrapConfigFromTiled->clear_precession_limit_2();
+            }
+            if (c.has_linear_limit_1() && c.has_linear_limit_2()) {
+                JPH_ASSERT(c.linear_limit_1() <= c.linear_limit_2());
+            } else {
+                effTrapConfigFromTiled->clear_linear_limit_1();
+                effTrapConfigFromTiled->clear_linear_limit_2();
+            }
         }
         trapConfigFromTileDict[c.id()] = effTrapConfigFromTiled;
         
@@ -2635,20 +2671,28 @@ bool BaseBattle::ResetStartRdf(WsReq* initializerMapData) {
         }
         
         if (!c->init_not_moving()) {
-            if (0 != c->init_vel_x() || 0 != c->init_vel_y() || 0 != c->init_vel_z()) {
-                initVel.Set(c->init_vel_x(), c->init_vel_y(), c->init_vel_z());
+            if (0 != c->init_linear_vel_x() || 0 != c->init_linear_vel_y() || 0 != c->init_linear_vel_z()) {
+                initVel.Set(c->init_linear_vel_x(), c->init_linear_vel_y(), c->init_linear_vel_z());
                 tp->set_vel_x(initVel.GetX());
                 tp->set_vel_y(initVel.GetY());
                 tp->set_vel_z(initVel.GetZ());
-            }
-            if (globalPrimitiveConsts->tpts().sliding_platform() == tp->tpt() || globalPrimitiveConsts->tpts().rotating_platform() == tp->tpt()) {
-                tp->set_trap_state(TrapState::TpWalking);
             }
         } else {
             tp->set_trap_state(TrapState::TpIdle);
             tp->set_vel_x(0);
             tp->set_vel_y(0);
             tp->set_vel_z(0);
+        }
+
+        if (globalPrimitiveConsts->tpts().rigid_toy() == tp->tpt()) {
+            tp->set_vel_x(0);
+            tp->set_vel_y(0);
+            tp->set_vel_z(0);
+            tp->set_ang_vel_x(0);
+            tp->set_ang_vel_y(0);
+            tp->set_ang_vel_z(0);
+            tp->set_trap_state((c->init_not_spin() && c->init_not_com_move()) ? TrapState::TpIdle : TrapState::TpWalking);
+            tp->set_frames_in_trap_state(0);
         }
     }
 
@@ -3816,7 +3860,7 @@ bool BaseBattle::isHopperMissileTargetEligible(const uint64_t candUd, const int 
 
 uint64_t BaseBattle::searchHopperMissileTargetInVision(const Bullet& currBl, const BulletConfig* blConfig, const uint64_t preferredUd, const bool allowSearch, const Vec3Arg& selfBlPos, const BodyID& selfBodyID) const {
     /*
-    [REMINDER] The following vision volume setup is intentional a 1:1 port of "BaseNpcReaction::postStepDeriveNpcVisionReaction", with the only generalization being that a bullet's heading is an arbitrary angle in the XOY plane (while an NPC's facing is always �X).
+    [REMINDER] The following vision volume setup is intentional a 1:1 port of "BaseNpcReaction::postStepDeriveNpcVisionReaction", with the only generalization being that a bullet's heading is an arbitrary angle in the XOY plane (while an NPC's facing is always ï¿½X).
     */
     const float visionHalfHeight = blConfig->missile_vision_half_height();
     const float visionTopRadius = blConfig->missile_vision_top_radius();
@@ -4810,7 +4854,11 @@ void BaseBattle::batchPutIntoPhySysFromCache(const int currRdfId, const RenderFr
             Vec3 collidingSectionOverridePos(0, 0, 0);
             Quat collidingSectionOverrideRot(0, 0, 0, 1);
 
-            if (nullptr != tpConfigFromTile && tpConfigFromTile->has_colliding_section_override()) {
+            const bool rigidPrecession = nullptr != tpConfigFromTile
+                && globalPrimitiveConsts->tpts().rigid_toy() == tpt
+                && tpConfigFromTile->has_precession_center_z()
+                && (0 != tpConfigFromTile->init_precession_ang_vel_x() || 0 != tpConfigFromTile->init_precession_ang_vel_y() || 0 != tpConfigFromTile->init_precession_ang_vel_z());
+            if (nullptr != tpConfigFromTile && tpConfigFromTile->has_colliding_section_override() && !rigidPrecession) {
                 const SerializableConvexPolygon& collidingSection = tpConfigFromTile->colliding_section_override(); 
                 if (collidingSection.is_box()) {
                     if (!transientUdToColliderShapeOverrides.count(ud)) {
@@ -4881,7 +4929,18 @@ void BaseBattle::batchPutIntoPhySysFromCache(const int currRdfId, const RenderFr
                 Vec3 newHelperPos(tpConfigFromTile->init_x(), tpConfigFromTile->init_y(), tpConfigFromTile->init_z());
                 Quat newHelperRot(tpConfigFromTile->init_q_x(), tpConfigFromTile->init_q_y(), tpConfigFromTile->init_q_z(), tpConfigFromTile->init_q_w());
 
-                newHelperPos += collidingSectionOverridePos;
+                const bool hasPrecessionVel = (0 != tpConfigFromTile->init_precession_ang_vel_x()
+                    || 0 != tpConfigFromTile->init_precession_ang_vel_y()
+                    || 0 != tpConfigFromTile->init_precession_ang_vel_z());
+                const bool hasPrecession = (tpConfigFromTile->has_precession_center_z()
+                    && hasPrecessionVel
+                    && globalPrimitiveConsts->tpts().rigid_toy() == tpt);
+                if (hasPrecession) {
+                    // The helper is the orbit center; the dynamic trap body stays at the cabin position.
+                    newHelperPos = Vec3(tpConfigFromTile->precession_center_x(), tpConfigFromTile->precession_center_y(), tpConfigFromTile->precession_center_z());
+                } else {
+                    newHelperPos += collidingSectionOverridePos;
+                }
                 newHelperRot = newHelperRot*collidingSectionOverrideRot;
 
                 TP_COLLIDER_T* constraintHelperBody = getOrCreateCachedTrapCollider_NotThreadSafe(ud, tpConfig, tpConfigFromTile, immediateBoxHalfSizeX, immediateBoxHalfSizeY, true, newHelperPos, newHelperRot);
@@ -4974,7 +5033,7 @@ void BaseBattle::batchPutIntoPhySysFromCache(const int currRdfId, const RenderFr
                     const BoxShape* innerShape = static_cast<const BoxShape*>(castedShape->GetInnerShape());
                     const Vec3 existingHalfExtent = innerShape->GetHalfExtent();
                     const Trap* currTp = transientUdToCurrTrap.at(offenderUd);
-                    if (globalPrimitiveConsts->tpts().rotating_platform() == currTp->tpt()) {
+                    if (globalPrimitiveConsts->tpts().rigid_toy() == currTp->tpt()) {
                         Quat currTpQ = Quat(currTp->q_x(), currTp->q_y(), currTp->q_z(), currTp->q_w());
                         newPos = Vec3(currTp->x(), currTp->y(), currTp->z()) + currTpQ*castedShape->GetPosition();
                         newRot = currTpQ * castedShape->GetRotation();
@@ -5192,224 +5251,197 @@ void BaseBattle::batchNonContactConstraintsSetupFromCache(const int currRdfId, c
             auto itTpCollider = transientUdToTpCollider.find(ud);
             TP_COLLIDER_T* tpMainCollider = (itTpCollider != transientUdToTpCollider.end()) ? itTpCollider->second : nullptr;
 
-            if (globalPrimitiveConsts->tpts().sliding_platform() == tpt) {
+            if (globalPrimitiveConsts->tpts().rigid_toy() == tpt) {
                 JPH_ASSERT(nullptr != tpConfigFromTile);
                 JPH_ASSERT(nullptr != tpMainCollider);
-                int effCooldownRdfCount = tpConfigFromTile->cooldown_rdf_count();
                 Body* constraintHelperBody = transientUdToConstraintHelperBody.at(ud);
 
-                const Vec3 worldSpaceSliderAxis(tpConfigFromTile->slider_axis_x(), tpConfigFromTile->slider_axis_y(), tpConfigFromTile->slider_axis_z());
-                SliderConstraintSettings sliderSettings;
-                sliderSettings.mAutoDetectPoint = false;
-                sliderSettings.mPoint1 = constraintHelperBody->GetCenterOfMassPosition();
-                sliderSettings.mPoint2 = tpMainCollider->GetCenterOfMassPosition();
-                // The combination of "mAutoDetectPoint & mPoint1 & mPoint2" makes "SliderConstraint.mLocalSpacePosition1 == SliderConstraint.mLocalSpacePosition2 == Vec3::sZero()".
-                sliderSettings.SetSliderAxis(worldSpaceSliderAxis);
-                sliderSettings.mLimitsMin = tpConfigFromTile->limit_1();
-                sliderSettings.mLimitsMax = tpConfigFromTile->limit_2();
-                sliderSettings.mLimitsSpringSettings.mFrequency = tpConfigFromTile->limit_3();
-                sliderSettings.mLimitsSpringSettings.mDamping = tpConfigFromTile->limit_4();
-                
-                NON_CONTACT_CONSTRAINT_T* cachedConstraint = getOrCreateCachedNonContactConstraint_NotThreadSafe(EConstraintType::TwoBodyConstraint, EConstraintSubType::Slider, constraintHelperBody, tpMainCollider, &sliderSettings); 
-                JPH_ASSERT(nullptr != cachedConstraint); 
-                JPH::Constraint* c = cachedConstraint->c;
-                SliderConstraint* sc = static_cast<SliderConstraint*>(c);
+                const Vec3 initLinearVel(tpConfigFromTile->init_linear_vel_x(), tpConfigFromTile->init_linear_vel_y(), tpConfigFromTile->init_linear_vel_z());
+                const Vec3 initSpinVel(tpConfigFromTile->init_spin_ang_vel_x(), tpConfigFromTile->init_spin_ang_vel_y(), tpConfigFromTile->init_spin_ang_vel_z());
+                const Vec3 initPrecessionVel(tpConfigFromTile->init_precession_ang_vel_x(), tpConfigFromTile->init_precession_ang_vel_y(), tpConfigFromTile->init_precession_ang_vel_z());
+                const bool hasPrecession = tpConfigFromTile->has_precession_center_z() && 0 != initPrecessionVel.Length();
+                const bool hasLinear = !hasPrecession && 0 != initLinearVel.Length();
+                const bool hasComMotion = hasPrecession || hasLinear;
+                const bool hasSpin = 0 != initSpinVel.Length();
+                const bool triggerTick = isTriggerBased && subscribingToTriggerMainCycleTicked;
 
-                const Vec3 initVel(tpConfigFromTile->init_vel_x(), tpConfigFromTile->init_vel_y(), tpConfigFromTile->init_vel_z());
-                const float mD = sc->GetCurrentPosition();
-                /*
-                [WARNING] The following logic has an assumption that "min < max" and initially the trap goes from "min" to "max", i.e. use "tpConfigFromTile->init_q" to choose init facing direction.
-
-                Moreover, it's weird that without "SliderConstraint.mMotorConstraintPart" the whole "SliderConstraint" DOESN'T enforce "SliderAxis movement" when "mBody1" is far from "mBody2", i.e. "SliderConstraint.mPositionConstraintPart.mEffectiveMass" will decrease along "abs(mD)" making the enforcement weak on the sides (see https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/SliderConstraint.cpp#L208 and https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/SliderConstraint.cpp#L310C13-L310C36), so I cut the velocity components perpendicular to "SliderAxis" manually.
-                */
-                if (idleYetTriggered) {
-#ifndef NDEBUG
-                    std::ostringstream oss;
-                    oss << "@currRdfId=" << currRdfId << " sliding platform currTp ud=" << ud << " at mD=" << mD << ", limit1=" << tpConfigFromTile->limit_1() << ", limit2=" << tpConfigFromTile->limit_2() << ", trapState=" << currTp.trap_state() << ", framesInTrapState=" << currTp.frames_in_trap_state() << ", currPos=(" << currTp.x() <<  ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), vel=(" << currTp.vel_x() << ", " << currTp.vel_y() << ")" << "; idleYetTriggered; initVel=(" << initVel.GetX() << ", " << initVel.GetY() << "), worldSpaceSliderAxis=(" << worldSpaceSliderAxis.GetX() << ", " << worldSpaceSliderAxis.GetY() << ")";
-                    Debug::Log(oss.str(), DColor::Orange);
-#endif
-                    const float midLimit = .5f*(tpConfigFromTile->limit_1()+tpConfigFromTile->limit_2()); 
-                    if (mD < midLimit) {
-                        const Vec3 projectedVel = +std::abs(initVel.Dot(worldSpaceSliderAxis))*worldSpaceSliderAxis;
-                        nextTp->set_trap_state(TrapState::TpWalking);
-                        nextTp->set_frames_in_trap_state(0);
-                        newTpLinearVel = projectedVel;
-                    } else {
-                        const Vec3 projectedVel = -std::abs(initVel.Dot(worldSpaceSliderAxis))*worldSpaceSliderAxis;
-                        nextTp->set_trap_state(TrapState::TpWalking);
-                        nextTp->set_frames_in_trap_state(0);
-                        newTpLinearVel = projectedVel;
-                    }
-                } else if (mD <= tpConfigFromTile->limit_1()) {
-                    if (TrapState::TpWalking == currTp.trap_state() && (effCooldownRdfCount < globalPrimitiveConsts->magic_rdf_cnt_infinite() && effCooldownRdfCount <= currTp.frames_in_trap_state())) {
-
-#ifndef NDEBUG
-                        std::ostringstream oss;
-                        oss << "@currRdfId=" << currRdfId << " currTp ud=" << ud << " at currPos=(" << currTp.x() <<  ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), mD=" << mD << ", vel=(" << currTp.vel_x() << ", " << currTp.vel_y() << ")" << "; about to transit from walking to idle per limit1=" << tpConfigFromTile->limit_1() << ", initVel=(" << initVel.GetX() << ", " << initVel.GetY() << "), worldSpaceSliderAxis=(" << worldSpaceSliderAxis.GetX() << ", " << worldSpaceSliderAxis.GetY() << ")";
-                        Debug::Log(oss.str(), DColor::Orange);
-#endif
-
-                        nextTp->set_trap_state(TrapState::TpIdle);
-                        nextTp->set_frames_in_trap_state(0);
-                        newTpLinearVel = Vec3::sZero();
-                    } else if (TrapState::TpIdle == currTp.trap_state()) {
-                        bool shouldTransitIntoMoving = false;
-                        if (!isTriggerBased && effCooldownRdfCount < globalPrimitiveConsts->magic_rdf_cnt_infinite() && effCooldownRdfCount <= currTp.frames_in_trap_state()) {
-                            shouldTransitIntoMoving = true;
-                        }
-                        if (shouldTransitIntoMoving) {
-#ifndef NDEBUG
-                            std::ostringstream oss;
-                            oss << "@currRdfId=" << currRdfId << " currTp ud=" << ud << " at currPos=(" << currTp.x() <<  ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), mD=" << mD << ", vel=(" << currTp.vel_x() << ", " << currTp.vel_y() << ")" << "; about to transit from idle to walking per limit1=" << tpConfigFromTile->limit_1() << ", initVel=(" << initVel.GetX() << ", " << initVel.GetY() << "), worldSpaceSliderAxis=(" << worldSpaceSliderAxis.GetX() << ", " << worldSpaceSliderAxis.GetY() << ")";
-                            Debug::Log(oss.str(), DColor::Orange);
-#endif
-                            const Vec3 projectedVel = +std::abs(initVel.Dot(worldSpaceSliderAxis))*worldSpaceSliderAxis;
-                            nextTp->set_trap_state(TrapState::TpWalking);
-                            nextTp->set_frames_in_trap_state(0);
-                            newTpLinearVel = projectedVel;
-                        }
-                    }
-                } else if (mD >= tpConfigFromTile->limit_2()) {
-                    if (TrapState::TpWalking == currTp.trap_state() && (effCooldownRdfCount < globalPrimitiveConsts->magic_rdf_cnt_infinite() && effCooldownRdfCount <= currTp.frames_in_trap_state())) {
-#ifndef NDEBUG
-                        std::ostringstream oss;
-                        oss << "@currRdfId=" << currRdfId << " currTp ud=" << ud << " at currPos=(" << currTp.x() <<  ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), mD=" << mD << ", vel=(" << currTp.vel_x() << ", " << currTp.vel_y() << ")" << "; about to transit from walking to idle per limit2=" << tpConfigFromTile->limit_2() << ", initVel=(" << initVel.GetX() << ", " << initVel.GetY() << ")";
-                        Debug::Log(oss.str(), DColor::Orange);
-#endif
-                        nextTp->set_trap_state(TrapState::TpIdle);
-                        nextTp->set_frames_in_trap_state(0);
-                        newTpLinearVel = Vec3::sZero();
-                    } else if (TrapState::TpIdle == currTp.trap_state() && (effCooldownRdfCount < globalPrimitiveConsts->magic_rdf_cnt_infinite() && effCooldownRdfCount <= currTp.frames_in_trap_state())) {
-                        bool shouldTransitIntoMoving = false;
-                        if (!isTriggerBased && effCooldownRdfCount < globalPrimitiveConsts->magic_rdf_cnt_infinite() && effCooldownRdfCount <= currTp.frames_in_trap_state()) {
-                            shouldTransitIntoMoving = true;
-                        }
-                        if (shouldTransitIntoMoving) {
-    #ifndef NDEBUG
-                            std::ostringstream oss;
-                            oss << "@currRdfId=" << currRdfId << " currTp ud=" << ud << " at currPos=(" << currTp.x() <<  ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), mD=" << mD << ", vel=(" << currTp.vel_x() << ", " << currTp.vel_y() << ")" << "; about to transit from idle to walking per limit2=" << tpConfigFromTile->limit_2() << ", initVel=(" << initVel.GetX() << ", " << initVel.GetY() << "), worldSpaceSliderAxis=(" << worldSpaceSliderAxis.GetX() << ", " << worldSpaceSliderAxis.GetY() << ")";
-                            Debug::Log(oss.str(), DColor::Orange);
-    #endif
-                            const Vec3 projectedVel = -std::abs(initVel.Dot(worldSpaceSliderAxis))*worldSpaceSliderAxis;
-                            nextTp->set_trap_state(TrapState::TpWalking);
-                            nextTp->set_frames_in_trap_state(0);
-                            newTpLinearVel = projectedVel;
-                        }
-                    }
+                Vec3 precessionAuthoredRadiusVec = Vec3::sZero();
+                float precessionRadius = 0.0f;
+                if (hasPrecession) {
+                    precessionAuthoredRadiusVec = Vec3(
+                        tpConfigFromTile->init_x() - tpConfigFromTile->precession_center_x(),
+                        tpConfigFromTile->init_y() - tpConfigFromTile->precession_center_y(),
+                        tpConfigFromTile->init_z() - tpConfigFromTile->precession_center_z());
+                    precessionRadius = precessionAuthoredRadiusVec.Length();
                 }
-            } else if (globalPrimitiveConsts->tpts().rotating_platform() == tpt) {
-                JPH_ASSERT(nullptr != tpConfigFromTile);
-                int effCooldownRdfCount = tpConfigFromTile->cooldown_rdf_count();
 
-                const Vec3 initAngVel(tpConfigFromTile->init_ang_vel_x(), tpConfigFromTile->init_ang_vel_y(), tpConfigFromTile->init_ang_vel_z());
-
-                Body* constraintHelperBody = transientUdToConstraintHelperBody.at(ud);
-
-                // If I just want a "rotating platform" which ISN'T pushable by characters or bullets, using "Kinematic" body would be more straightforward, however I want to practice the use of HingeConstraint limits.
-                HingeConstraintSettings hingeSettings;
-                const Vec3 hingeAxisInWorldSpace(tpConfigFromTile->slider_axis_x(), tpConfigFromTile->slider_axis_y(), tpConfigFromTile->slider_axis_z());
-                const Vec3 hingeAxisNormalInWorldSpace = hingeAxisInWorldSpace.GetNormalizedPerpendicular();
-                hingeSettings.mSpace = EConstraintSpace::LocalToBodyCOM; // [WARNING] Intentionally NOT using "WorldSpace" to avoid mutation to "mInvInitialOrientation"
-
-                hingeSettings.mPoint1 = Vec3::sZero();
-                hingeSettings.mHingeAxis1 = hingeAxisInWorldSpace;
-                hingeSettings.mNormalAxis1 = hingeAxisNormalInWorldSpace;
-
-                hingeSettings.mPoint2 = Vec3::sZero();
-                hingeSettings.mHingeAxis2 = hingeAxisInWorldSpace; // Axis of rotation on body 1
-                hingeSettings.mNormalAxis2 = hingeAxisNormalInWorldSpace;
-                
-                if (tpConfigFromTile->has_limit_1() && tpConfigFromTile->has_limit_2()) {
-                    hingeSettings.mLimitsMin = tpConfigFromTile->limit_1();
-                    hingeSettings.mLimitsMax = tpConfigFromTile->limit_2();
+                MovementWithSpinConstraint* rigidConstraint = nullptr;
+                if (hasLinear || hasSpin || hasPrecession) {
+                    MovementWithSpinConstraintSettings settings;
+                    settings.mHasLinear = hasLinear;
+                    settings.mHasSpin = hasSpin;
+                    settings.mHasDistance = hasPrecession;
+                    settings.mHasLinearLimits = tpConfigFromTile->has_linear_limit_1() && tpConfigFromTile->has_linear_limit_2();
+                    settings.mHasSpinLimits = tpConfigFromTile->has_limit_1() && tpConfigFromTile->has_limit_2();
+                    if (hasLinear) {
+                        settings.mLinearAxisWorld = initLinearVel.Normalized();
+                        settings.mLinearLimitMin = settings.mHasLinearLimits ? tpConfigFromTile->linear_limit_1() : -FLT_MAX;
+                        settings.mLinearLimitMax = settings.mHasLinearLimits ? tpConfigFromTile->linear_limit_2() : FLT_MAX;
+                    }
+                    if (hasSpin) {
+                        settings.mSpinAxisWorld = initSpinVel.Normalized();
+                        settings.mSpinLimitMin = settings.mHasSpinLimits ? tpConfigFromTile->limit_1() : -JPH_PI;
+                        settings.mSpinLimitMax = settings.mHasSpinLimits ? tpConfigFromTile->limit_2() : JPH_PI;
+                    }
+                    if (hasPrecession) {
+                        settings.mDistance = precessionRadius;
+                    }
+                    settings.mInitialRot1 = constraintHelperBody->GetRotation();
+                    settings.mInitialRot2 = constraintHelperBody->GetRotation();
+                    NON_CONTACT_CONSTRAINT_T* cachedConstraint = getOrCreateCachedNonContactConstraint_NotThreadSafe(EConstraintType::TwoBodyConstraint, EConstraintSubType::User3, constraintHelperBody, tpMainCollider, &settings);
+                    JPH_ASSERT(nullptr != cachedConstraint);
+                    JPH::Constraint* constraint = cachedConstraint->c;
+                    rigidConstraint = static_cast<MovementWithSpinConstraint*>(constraint);
                 }
-                
-                NON_CONTACT_CONSTRAINT_T* cachedConstraint = getOrCreateCachedNonContactConstraint_NotThreadSafe(EConstraintType::TwoBodyConstraint, EConstraintSubType::Hinge, constraintHelperBody, tpMainCollider, &hingeSettings);
-                JPH_ASSERT(nullptr != cachedConstraint); 
-                JPH::Constraint* c = cachedConstraint->c;
-                HingeConstraint* hc = static_cast<HingeConstraint*>(c);
-             
-                const float mD = hc->GetCurrentAngle();
 
-                if (hc->HasLimits()) {
-                    if (idleYetTriggered) {
-#ifndef NDEBUG
-                        std::ostringstream oss;
-                        oss << "@currRdfId=" << currRdfId << " rotating platform currTp ud=" << ud << " at mD=" << mD << ", limit1=" << tpConfigFromTile->limit_1() << ", limit2=" << tpConfigFromTile->limit_2() << ", trapState=" << currTp.trap_state() << ", framesInTrapState=" << currTp.frames_in_trap_state() << ", currPos=(" << currTp.x() <<  ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), angVel=(" << currTp.ang_vel_x() << ", " << currTp.ang_vel_y() << ", " << currTp.ang_vel_z() << ")" << "; idleYetTriggered; initAngVel=(" << initAngVel.GetX() << ", " << initAngVel.GetY() << "," << initAngVel.GetZ() << ")";
-                        Debug::Log(oss.str(), DColor::Orange);
-#endif
-                        const float midLimit = .5f*(tpConfigFromTile->limit_1()+tpConfigFromTile->limit_2()); 
-                        if (mD < midLimit) {
-                            nextTp->set_trap_state(TrapState::TpWalking);
-                            nextTp->set_frames_in_trap_state(0);
-                            newTpAngVel = initAngVel;
+                Vec3 comVel = Vec3::sZero();
+                bool keepWalking = false;
+                if (hasLinear) {
+                    const Vec3 axis = initLinearVel.Normalized();
+                    const bool hasLimits = tpConfigFromTile->has_linear_limit_1() && tpConfigFromTile->has_linear_limit_2();
+                    const Vec3 curVel(currTp.vel_x(), currTp.vel_y(), currTp.vel_z());
+                    const float along = curVel.Dot(axis);
+                    const bool moving = std::fabs(along) > 1.0e-6f;
+                    bool active = false, reversed = along < 0.0f;
+                    int limitPushDir = 0;
+                    const int effCooldown = tpConfigFromTile->cooldown_rdf_count();
+                    const bool canCooldown = effCooldown < globalPrimitiveConsts->magic_rdf_cnt_infinite();
+                    if (hasLimits) {
+                        const float mD = rigidConstraint->GetCurrentPosition();
+                        const bool atLower = mD <= tpConfigFromTile->linear_limit_1() + 1.0e-5f;
+                        const bool atUpper = mD >= tpConfigFromTile->linear_limit_2() - 1.0e-5f;
+                        const bool atLimit = atLower || atUpper;
+                        if (atLimit) {
+                            if (TrapState::TpWalking == currTp.trap_state() && canCooldown && effCooldown <= currTp.frames_in_trap_state()) {
+                                nextTp->set_frames_in_trap_state(0);
+                            } else if (TrapState::TpIdle == currTp.trap_state()) {
+                                if (triggerTick || (!isTriggerBased && canCooldown && effCooldown <= currTp.frames_in_trap_state())) {
+                                    nextTp->set_frames_in_trap_state(0);
+                                    active = true;
+                                    reversed = atUpper;
+                                }
+                            } else {
+                                // Still in the limit dwell window; keep the state alive until cooldown elapses.
+                                keepWalking = true;
+                                active = true;
+                                limitPushDir = atUpper ? 1 : -1;
+                            }
                         } else {
-                            nextTp->set_trap_state(TrapState::TpWalking);
-                            nextTp->set_frames_in_trap_state(0);
-                            newTpAngVel = -initAngVel;
+                            active = !tpConfigFromTile->init_not_com_move() || moving || triggerTick;
+                            if (triggerTick && moving) reversed = !reversed;
                         }
-                    } else if (mD <= tpConfigFromTile->limit_1()) {
-                        if (TrapState::TpWalking == currTp.trap_state() && (effCooldownRdfCount < globalPrimitiveConsts->magic_rdf_cnt_infinite() && effCooldownRdfCount <= currTp.frames_in_trap_state())) {
-
-    #ifndef NDEBUG
-                            std::ostringstream oss;
-                            oss << "@currRdfId=" << currRdfId << " currTp ud=" << ud << " at currPos=(" << currTp.x() <<  ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), mD=" << mD << "; about to transit from walking to idle per limit1=" << tpConfigFromTile->limit_1() << ", initAngVelZ=" << initAngVel.GetZ();
-                            Debug::Log(oss.str(), DColor::Orange);
-    #endif
-
-                            nextTp->set_trap_state(TrapState::TpIdle);
-                            nextTp->set_frames_in_trap_state(0);
-                            newTpAngVel = Vec3::sZero();
-                        } else if (TrapState::TpIdle == currTp.trap_state()) {
-                            bool shouldTransitIntoMoving = false;
-                            if (!isTriggerBased && effCooldownRdfCount < globalPrimitiveConsts->magic_rdf_cnt_infinite() && effCooldownRdfCount <= currTp.frames_in_trap_state()) {
-                                shouldTransitIntoMoving = true;
-                            }
-                            if (shouldTransitIntoMoving) {
-    #ifndef NDEBUG
-                                std::ostringstream oss;
-                                oss << "@currRdfId=" << currRdfId << " currTp ud=" << ud << " at currPos=(" << currTp.x() <<  ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), mD=" << mD << "; about to transit from idle to walking per limit1=" << tpConfigFromTile->limit_1() << ", initAngVelZ=" << initAngVel.GetZ();
-                                Debug::Log(oss.str(), DColor::Orange);
-    #endif
-                                nextTp->set_trap_state(TrapState::TpWalking);
-                                nextTp->set_frames_in_trap_state(0);
-                                newTpAngVel = initAngVel;
-                            }
-                        }
-                    } else if (mD >= tpConfigFromTile->limit_2()) {
-                        if (TrapState::TpWalking == currTp.trap_state() && (effCooldownRdfCount < globalPrimitiveConsts->magic_rdf_cnt_infinite() && effCooldownRdfCount <= currTp.frames_in_trap_state())) {
-
-    #ifndef NDEBUG
-                            std::ostringstream oss;
-                            oss << "@currRdfId=" << currRdfId << " currTp ud=" << ud << " at currPos=(" << currTp.x() << ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), mD=" << mD << "; about to transit from walking to idle per limit2 = " << tpConfigFromTile->limit_2() << ", initAngVelZ = " << initAngVel.GetZ();
-                            Debug::Log(oss.str(), DColor::Orange);
-    #endif
-
-                            nextTp->set_trap_state(TrapState::TpIdle);
-                            nextTp->set_frames_in_trap_state(0);
-                            newTpAngVel = Vec3::sZero();
-                        } else if (TrapState::TpIdle == currTp.trap_state()) {
-                            bool shouldTransitIntoMoving = false;
-                            if (!isTriggerBased && effCooldownRdfCount < globalPrimitiveConsts->magic_rdf_cnt_infinite() && effCooldownRdfCount <= currTp.frames_in_trap_state()) {
-                                shouldTransitIntoMoving = true;
-                            }
-                            if (shouldTransitIntoMoving) {
-
-    #ifndef NDEBUG
-                                std::ostringstream oss;
-                                oss << "@currRdfId=" << currRdfId << " currTp ud=" << ud << " at currPos=(" << currTp.x() <<  ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), mD=" << mD << "; about to transit from idle to walking per limit2=" << tpConfigFromTile->limit_2() << ", initAngVelZ=" << initAngVel.GetZ();
-                                Debug::Log(oss.str(), DColor::Orange);
-    #endif
-                                nextTp->set_trap_state(TrapState::TpWalking);
-                                nextTp->set_frames_in_trap_state(0);
-                                newTpAngVel = -initAngVel;
-                            }
-                        }
+                    } else {
+                        active = !tpConfigFromTile->init_not_com_move() || moving || triggerTick;
+                        if (triggerTick && moving) reversed = !reversed;
                     }
-                } else {
-                    nextTp->set_trap_state(TrapState::TpWalking);
-                    newTpAngVel = initAngVel;
+                    if (active) comVel = reversed ? -initLinearVel : initLinearVel;
+                    if (0 != limitPushDir) comVel = axis * (limitPushDir * initLinearVel.Length());
+                } else if (hasPrecession) {
+                    const Vec3& authoredRadiusVec = precessionAuthoredRadiusVec;
+                    const float radius = precessionRadius;
+                    Vec3 radiusVec = tpMainCollider->GetCenterOfMassPosition() - constraintHelperBody->GetCenterOfMassPosition();
+                    const float lengthEps = globalPrimitiveConsts->length_eps();
+                    if (radiusVec.Length() <= lengthEps) radiusVec = authoredRadiusVec;
+
+                    const Vec3 baseVel = initPrecessionVel.Cross(radiusVec);
+                    const Vec3 curVel(currTp.vel_x(), currTp.vel_y(), currTp.vel_z());
+                    const bool moving = curVel.Length() > 1.0e-6f;
+                    bool active = false, reversed = curVel.Dot(baseVel) < 0.0f;
+                    const bool hasLimits = tpConfigFromTile->has_precession_limit_1() && tpConfigFromTile->has_precession_limit_2();
+                    if (hasLimits && radius > lengthEps) {
+                        const Vec3 axis = initPrecessionVel.Normalized();
+                        const Vec3 refPerp = authoredRadiusVec - axis * authoredRadiusVec.Dot(axis);
+                        const Vec3 curPerp = radiusVec - axis * radiusVec.Dot(axis);
+                        if (refPerp.Length() > lengthEps && curPerp.Length() > lengthEps) {
+                            const float angle = std::atan2(axis.Dot(refPerp.Cross(curPerp)), refPerp.Dot(curPerp));
+                            const bool atLower = angle <= tpConfigFromTile->precession_limit_1() + 1.0e-5f;
+                            const bool atUpper = angle >= tpConfigFromTile->precession_limit_2() - 1.0e-5f;
+                            if (atLower || atUpper) {
+                                if (triggerTick) {
+                                    active = true;
+                                    reversed = atUpper;
+                                }
+                            } else {
+                                active = !tpConfigFromTile->init_not_com_move() || moving || triggerTick;
+                                if (triggerTick && moving) reversed = !reversed;
+                            }
+                        } else {
+                            active = !tpConfigFromTile->init_not_com_move() || moving || triggerTick;
+                            if (triggerTick && moving) reversed = !reversed;
+                        }
+                    } else {
+                        active = !tpConfigFromTile->init_not_com_move() || moving || triggerTick;
+                        if (triggerTick && moving) reversed = !reversed;
+                    }
+                    if (active) comVel = reversed ? -baseVel : baseVel;
                 }
+
+                Vec3 spinVel = Vec3::sZero();
+                if (hasSpin) {
+                    const Vec3 spinAxis = initSpinVel.Normalized();
+                    const bool hasSpinLimits = tpConfigFromTile->has_limit_1() && tpConfigFromTile->has_limit_2();
+                    const Vec3 curAng(currTp.ang_vel_x(), currTp.ang_vel_y(), currTp.ang_vel_z());
+                    const bool moving = curAng.Length() > 1.0e-6f;
+                    bool active = false, reversed = curAng.Dot(initSpinVel) < 0.0f;
+                    if (hasSpinLimits) {
+                        float angle = 0.0f;
+                        if (nullptr != rigidConstraint) {
+                            angle = rigidConstraint->GetCurrentAngle();
+                        } else {
+                            Quat initQ(tpConfigFromTile->init_q_x(), tpConfigFromTile->init_q_y(), tpConfigFromTile->init_q_z(), tpConfigFromTile->init_q_w());
+                            if (0 == tpConfigFromTile->init_q_x() && 0 == tpConfigFromTile->init_q_y() && 0 == tpConfigFromTile->init_q_z() && 0 == tpConfigFromTile->init_q_w()) {
+                                initQ = Quat::sIdentity();
+                            }
+                            const Quat currQ(currTp.q_x(), currTp.q_y(), currTp.q_z(), currTp.q_w());
+                            const Quat relQ = currQ * initQ.Conjugated();
+                            const Vec3 v(relQ.GetX(), relQ.GetY(), relQ.GetZ());
+                            angle = 2.0f * std::atan2(v.Dot(spinAxis), relQ.GetW());
+                        }
+                        const bool atLower = angle <= tpConfigFromTile->limit_1() + 1.0e-5f;
+                        const bool atUpper = angle >= tpConfigFromTile->limit_2() - 1.0e-5f;
+                        if (atLower || atUpper) {
+                            const int effCooldown = tpConfigFromTile->cooldown_rdf_count();
+                            const bool canCooldown = effCooldown < globalPrimitiveConsts->magic_rdf_cnt_infinite();
+                            if (!hasComMotion && nullptr != rigidConstraint) {
+                                if (TrapState::TpWalking == currTp.trap_state() && canCooldown && effCooldown <= currTp.frames_in_trap_state()) {
+                                    nextTp->set_frames_in_trap_state(0);
+                                } else if (TrapState::TpIdle == currTp.trap_state()) {
+                                    if (triggerTick || (!isTriggerBased && canCooldown && effCooldown <= currTp.frames_in_trap_state())) {
+                                        nextTp->set_frames_in_trap_state(0);
+                                        active = true;
+                                        reversed = atUpper;
+                                    }
+                                } else {
+                                    keepWalking = true;
+                                }
+                            } else if (triggerTick) {
+                                active = true;
+                                reversed = atUpper;
+                            }
+                        } else {
+                            active = !tpConfigFromTile->init_not_spin() || moving || triggerTick;
+                            if (triggerTick && moving && tpConfigFromTile->trigger_reverse_spin()) reversed = !reversed;
+                        }
+                    } else {
+                        active = !tpConfigFromTile->init_not_spin() || moving || triggerTick;
+                        if (triggerTick && moving && tpConfigFromTile->trigger_reverse_spin()) reversed = !reversed;
+                    }
+                    if (active) spinVel = reversed ? -initSpinVel : initSpinVel;
+                }
+
+                newTpLinearVel = comVel;
+                newTpAngVel = spinVel;
+                nextTp->set_trap_state((keepWalking || 0 != comVel.Length() || 0 != spinVel.Length()) ? TrapState::TpWalking : TrapState::TpIdle);
             } else if (globalPrimitiveConsts->tpts().spring() == tpt) {
                 JPH_ASSERT(nullptr != tpConfigFromTile);
                 JPH_ASSERT(nullptr != tpMainCollider);
@@ -5423,7 +5455,7 @@ void BaseBattle::batchNonContactConstraintsSetupFromCache(const int currRdfId, c
 
                 Body* constraintHelperBody = transientUdToConstraintHelperBody.at(ud);
 
-                const Vec3 worldSpaceSliderAxis(tpConfigFromTile->slider_axis_x(), tpConfigFromTile->slider_axis_y(), tpConfigFromTile->slider_axis_z());
+                const Vec3 worldSpaceSliderAxis(tpConfigFromTile->init_linear_vel_x(), tpConfigFromTile->init_linear_vel_y(), tpConfigFromTile->init_linear_vel_z());
                 SliderConstraintSettings sliderSettings;
                 sliderSettings.mAutoDetectPoint = false;
                 sliderSettings.mPoint1 = constraintHelperBody->GetCenterOfMassPosition();
@@ -5505,7 +5537,7 @@ void BaseBattle::batchRemoveFromPhySysAndCache(const int currRdfId, const Render
         }
         /* [REMINDER]
 
-        ["ConstraintManager.Remove(...)"](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/ConstraintManager.cpp#L51) is very efficient due to the use of "Constraint.mConstraintIndex & swapping to tail & pop_back" trick, therefore unlike "Body"s, it's totally OK if we choose to call "phySys->RemoveConstraint(...)" on each single "activeNonContactConstraints.back()".
+        ["ConstraintManager.Remove(...)"](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/ConstraintManager.cpp#L51) is very efficient due to the use of "Constraint.mConstraintIndex & swapping to tail & pop_back"�, trick, therefore unlike "Body"s, it's totally OK if we choose to call "phySys->RemoveConstraint(...)" on each single "activeNonContactConstraints.back()".
         */
         phySys->RemoveConstraint(singleC);
     }
@@ -6100,7 +6132,8 @@ void BaseBattle::processSingleCharacterInput(const int currRdfId, float dt, int 
             const TrapConfig* tpConfig = nullptr;
             const TrapConfigFromTiled* tpConfigFromTile = nullptr;
             FindTrapConfig(currTp->tpt(), currTp->id(), trapConfigFromTileDict, tpConfig, tpConfigFromTile, globalConfigConsts->trap_configs());
-            const Vec3 sliderAxisPositive(tpConfigFromTile->slider_axis_x(), tpConfigFromTile->slider_axis_y(), tpConfigFromTile->slider_axis_z());
+            Vec3 sliderAxisPositive(tpConfigFromTile->init_linear_vel_x(), tpConfigFromTile->init_linear_vel_y(), tpConfigFromTile->init_linear_vel_z());
+            sliderAxisPositive = 0 == sliderAxisPositive.Length() ? Vec3::sZero() : sliderAxisPositive.Normalized();
             ioInputInducedMotion->forceCOM += sliderAxisPositive * ((tpConfigFromTile->limit_3() - phySys->GetGravity().GetY()) * massProps.mMass);
         } else if (TpIdle == currTp->trap_state()) {
             Trap* nextTp = transientUdToNextTrap.at(currChd.ground_ud());
@@ -8357,12 +8390,28 @@ NON_CONTACT_CONSTRAINT_T* BaseBattle::createDefaultNonContactConstraint(const EC
             NON_CONTACT_CONSTRAINT_T* ret = new NON_CONTACT_CONSTRAINT_T(constraint, ud1, ud2);
             return ret;
         }
+        case EConstraintSubType::User3: {
+            const uint64_t ud1 = inBody1->GetUserData();
+            const uint64_t ud2 = inBody2->GetUserData();
+            const MovementWithSpinConstraintSettings* castedInSettings = static_cast<MovementWithSpinConstraintSettings*>(inConstraintSettings);
+            MovementWithSpinConstraint* constraint = new MovementWithSpinConstraint(*inBody1, *inBody2, *castedInSettings);
+            NON_CONTACT_CONSTRAINT_T* ret = new NON_CONTACT_CONSTRAINT_T(constraint, ud1, ud2);
+            return ret;
+        }
         case EConstraintSubType::Hinge: {
             const uint64_t ud1 = inBody1->GetUserData();
             const uint64_t ud2 = inBody2->GetUserData();
             const uint64_t udt1 = getUDT(ud1);
             const HingeConstraintSettings* castedInSettings = static_cast<HingeConstraintSettings*>(inConstraintSettings);
             HingeConstraint* constraint = new HingeConstraint(*inBody1, *inBody2, *castedInSettings);
+            NON_CONTACT_CONSTRAINT_T* ret = new NON_CONTACT_CONSTRAINT_T(constraint, ud1, ud2);
+            return ret;
+        }
+        case EConstraintSubType::Distance: {
+            const uint64_t ud1 = inBody1->GetUserData();
+            const uint64_t ud2 = inBody2->GetUserData();
+            const DistanceConstraintSettings* castedInSettings = static_cast<DistanceConstraintSettings*>(inConstraintSettings);
+            DistanceConstraint* constraint = new DistanceConstraint(*inBody1, *inBody2, *castedInSettings);
             NON_CONTACT_CONSTRAINT_T* ret = new NON_CONTACT_CONSTRAINT_T(constraint, ud1, ud2);
             return ret;
         }
@@ -8521,7 +8570,9 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
     // touching me?". A contact normal is unit-length, hence "prevGroundNorm.IsNearZero()" means "no such contact this rdf".
     const uint64_t prevGroundUd = currChd.ground_ud();
     const Vec3 collectorUp = single->GetUp();
-    Vec3 prevGroundNorm = Vec3::sZero();
+    Vec3 prevGroundNorm = (0 != prevGroundUd
+        ? Vec3(currChd.ground_norm_x(), currChd.ground_norm_y(), currChd.ground_norm_z())
+        : Vec3::sZero());
 
     bool shouldGrantDodgeFrames = false;
     // Resolved by the predicate from "currChd" (whose skill fields are the ones it validated), reused for the velocity below instead of
@@ -9013,6 +9064,74 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
         nextChd->set_x(currChd.x()); // [WARNING] compensation for this known caveat of Jolt with horizontal-position change while GroundNormal is kept unchanged 
     }
 
+    if (UDT_PLAYER == udt) {
+        // [LEDGE TRACE] See the comment on "cLedgeTraceMaxDumpCnt".
+        const int traceJoinIndex = (int)getUDPayload(ud);
+        const bool traceLostGroundWithoutJumping = (0 != currChd.ground_ud())
+            && (0 == nextChd->ground_ud())
+            && !currIsFlying
+            && !proactiveJumpingSet.count(currChd.ch_state())
+            && !proactiveJumpingSet.count(nextChd->ch_state())
+            && !atkedSet.count(nextChd->ch_state())
+            && !noOpSet.count(nextChd->ch_state());
+        if (traceLostGroundWithoutJumping
+            && 0 <= traceJoinIndex && traceJoinIndex < 8
+            && gLedgeTraceDumpCnt.load(std::memory_order_relaxed) < cLedgeTraceMaxDumpCnt
+            && gLedgeTraceLastDumpedRdfIds[traceJoinIndex].exchange(currRdfId, std::memory_order_relaxed) != currRdfId) {
+            gLedgeTraceDumpCnt.fetch_add(1, std::memory_order_relaxed);
+            std::ostringstream traceOss;
+            traceOss << "[LedgeTrace] rdf=" << currRdfId << " join=" << traceJoinIndex
+                     << " currCs=" << ledgeTraceStateName(currChd.ch_state()) << " currFc=" << currChd.frames_in_ch_state()
+                     << " currPos=(" << currChd.x() << ", " << currChd.y() << ")"
+                     << " currVel=(" << currChd.vel_x() << ", " << currChd.vel_y() << ")"
+                     << " currGud=" << currChd.ground_ud()
+                     << " currGnorm=(" << currChd.ground_norm_x() << ", " << currChd.ground_norm_y() << ")"
+                     << " currWud=" << currChd.wall_ud()
+                     << " | nextPos=(" << newPos.GetX() << ", " << newPos.GetY() << ")"
+                     << " nextVel=(" << newOverallVel.GetX() << ", " << newOverallVel.GetY() << ")"
+                     << " nextCs=" << ledgeTraceStateName(nextChd->ch_state())
+                     << " nextGud=" << nextChd->ground_ud() << " nextWud=" << nextChd->wall_ud()
+                     << " cvSupported=" << cvSupported << " cvInAir=" << cvInAir << " cvOnWall=" << cvOnWall
+                     << " groundState=" << CharacterBase::sToString(cvGroundState)
+                     << " inJumpStartup=" << inJumpStartup << " inBlownUpStartup=" << inBlownUpStartup
+                     << " collGroundUd=" << collector.mGroundUd
+                     << " collGroundNorm=(" << collector.mGroundNormal.GetX() << ", " << collector.mGroundNormal.GetY() << ")"
+                     << " collWallUd=" << collector.mWallUd
+                     << " collWallNorm=(" << collector.mWallNormal.GetX() << ", " << collector.mWallNormal.GetY() << ")";
+            if (nullptr == holder) {
+                traceOss << " contacts=<holder-null>";
+            } else {
+                const int traceContactCnt = holder->GetCnt_Realtime();
+                traceOss << " contacts=" << traceContactCnt << "[";
+                for (int traceJ = 0; traceJ < traceContactCnt; traceJ++) {
+                    uint64_t traceUdRhs = 0;
+                    ContactPoints traceContactPoints;
+                    Vec3 traceNormIntoPeer;
+                    BodyID tracePeerBodyID;
+                    SubShapeID tracePeerSubShapeID, traceSelfSubShapeID;
+                    if (!holder->GetUd_NotThreadSafe(traceJ, traceUdRhs, traceContactPoints, traceNormIntoPeer, tracePeerBodyID, tracePeerSubShapeID, traceSelfSubShapeID)) continue;
+                    const Vec3 traceNormIntoCh = -traceNormIntoPeer;
+                    Vec3 traceWorldPoint = Vec3(newPos);
+                    if (0 < traceContactPoints.size()) traceWorldPoint += traceContactPoints.at(0);
+                    traceOss << " #" << traceJ << "{peerUd=" << traceUdRhs << " udt=" << getUDT(traceUdRhs)
+                             << " pts=" << traceContactPoints.size()
+                             << " nIntoCh=(" << traceNormIntoCh.GetX() << ", " << traceNormIntoCh.GetY() << ")"
+                             << " dotUp=" << traceNormIntoCh.Dot(Vec3::sAxisY())
+                             << " p0=(" << traceWorldPoint.GetX() << ", " << traceWorldPoint.GetY() << ")";
+                    if (!tracePeerBodyID.IsInvalid()) {
+                        const TransformedShape& tracePeerTs = biNoLock->GetTransformedShape(tracePeerBodyID);
+                        const AABox& tracePeerAABB = tracePeerTs.GetWorldSpaceBounds();
+                        traceOss << " peerMn=(" << tracePeerAABB.mMin.GetX() << ", " << tracePeerAABB.mMin.GetY() << ")"
+                                 << " peerMx=(" << tracePeerAABB.mMax.GetX() << ", " << tracePeerAABB.mMax.GetY() << ")";
+                    }
+                    traceOss << "}";
+                }
+                traceOss << "]";
+            }
+            Debug::Log(traceOss.str(), DColor::Yellow);
+        }
+    }
+
     bool successfulDef1OrDef1BrokenExtended = (0 < newEffDef1QuotaReduction || 0 < currChd.def1_broken_rdf_countdown());
     if (0 < newEffDamage) {
         jamBtnHolding(nextChd);
@@ -9074,6 +9193,15 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
         newEffFramesToRecover = std::max(newEffFramesToRecover, effDodgeRdfCount);
         nextChd->set_frames_invincible(effDodgeRdfCount);
         nextChd->set_frames_to_omit_soft_pushback(effDodgeRdfCount);
+        // [M2-3] Perfect-dodge payout: per-species "dodge_reward_gauge_inc" (15 on BLADEGIRL/BOUNTY_HUNTER,
+        // 0 elsewhere), paid to the dodger through the existing atomic handoff so the owner's job applies it
+        // after the parallel section. The dodge still annihilates the bullet; this only adds the reward.
+        {
+            const int dodgeRewardGaugeInc = cc->dodge_reward_gauge_inc();
+            if (0 < dodgeRewardGaugeInc) {
+                transientOffenderUdToSuperAtkGaugeInc[ud] += dodgeRewardGaugeInc;
+            }
+        }
 
         const float dodgeSelfLockVelX = (nullptr == dodgeBulletConfig ? globalPrimitiveConsts->no_lock_vel() : dodgeBulletConfig->self_lock_vel_x());
         if (globalPrimitiveConsts->no_lock_vel() != dodgeSelfLockVelX) {
@@ -10139,4 +10267,3 @@ void BaseBattle::calcAimingRay(const uint64_t udt, const uint64_t ud, const Char
         }
     }
 }
-

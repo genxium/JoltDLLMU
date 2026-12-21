@@ -47,6 +47,10 @@ namespace JoltCSharp {
 
         public static uint AdhocBombId = 1042;
 
+        // DemonFireSlime's four attacks. The combo is chained through "BulletConfig.cancel_transit"
+        // from Atk1 -> Atk2 -> Atk3 -> Atk4, mirroring "Wolverine1GroundSlash1..3".
+        public static uint DemonFireSlimeCleave1Id = 1045, DemonFireSlimeSmash1Id = 1046, DemonFireSlimeFireBreath1Id = 1047, DemonFireSlimeCastSpell1Id = 1048;
+
         /*
         [WARNING] A "summonee_species_id" NPC is spawned at its carrier bullet's "HitboxOffsetX", thus these are ABSOLUTE world units (not capsule-radius multiples) and their x-components are mirrored by the summoner's facing direction.
 
@@ -90,6 +94,9 @@ namespace JoltCSharp {
         public const uint SPECIES_POLICEWOMAN1 = 28;
         public const uint SPECIES_RED_RIDINGHOOD = 29;
         public const uint SPECIES_GOLEM = 30;
+        public const uint SPECIES_DEMONFIRESLIME = 32;
+        // Acrobat1: the 3D rigged jester imported from the Acrobat A FBX; same config and state set as BlackShooter1.
+        public const uint SPECIES_ACROBAT1 = 33;
 
         public const uint SPECIES_BLACKSABER1_TEST_NO_VISION = 2049;
         public const uint SPECIES_BLACKSABER1_TEST_WITH_VISION = 2050;
@@ -109,12 +116,11 @@ namespace JoltCSharp {
         public const uint TRT_FLIP_FLOP = 12;
 
         public const uint TPT_NONE = 0;
-        public const uint TPT_SLIDING_PLATFORM = 1;
-        public const uint TPT_ROTATING_PLATFORM = 2;
         public const uint TPT_CONVEYOR_BELT = 3;
         public const uint TPT_BRICK = 5;
         public const uint TPT_BOSS_DOOR = 6;
         public const uint TPT_SPRING = 8;
+        public const uint TPT_RIGID = 10;
 
         public const int   DEFAULT_MELEE_HIT_SELF_STUN_FRAMES = (BATTLE_DYNAMICS_FPS / 15);
         public const float DEFAULT_MIN_FALLING_VEL_Y = -4.5f;
@@ -457,14 +463,14 @@ namespace JoltCSharp {
               Tpts = new TrapTypes {
                   None = TPT_NONE,
 
-                  SlidingPlatform = TPT_SLIDING_PLATFORM,
-                  RotatingPlatform = TPT_ROTATING_PLATFORM,
                   ConveyorBelt = TPT_CONVEYOR_BELT,
                   Brick = TPT_BRICK,
 
                   BossDoor = TPT_BOSS_DOOR,  
 
                   Spring = TPT_SPRING,
+
+                  RigidToy = TPT_RIGID,
               },
 
               Pkts = new PickableTypes {
@@ -498,6 +504,8 @@ namespace JoltCSharp {
 
                   Bat1 = SPECIES_BAT1,
                   Firebat1 = SPECIES_FIRE_BAT1,
+                  Demonfireslime = SPECIES_DEMONFIRESLIME,
+                  Acrobat1 = SPECIES_ACROBAT1,
                   Wolf1 = SPECIES_WOLF1,
                   Wolverine1 = SPECIES_WOLVERINE1,
 

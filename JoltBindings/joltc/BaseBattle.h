@@ -1,4 +1,4 @@
-﻿#ifndef BASE_BATTLE_H_
+#ifndef BASE_BATTLE_H_
 #define BASE_BATTLE_H_ 1
 
 #include "BaseBattleCollisionFilter.h"
@@ -459,14 +459,14 @@ public:
     ground reattachment in "stepSingleChdState" re-serve the corner like a slope instead of dropping the ground for single
     rdfs, which used to flap the state between "Walking" and "InAirIdle1NoJump" and wobble the body sub-pixel while the
     player kept pressing the direction.
-    The normal is taken from the raw contact with that body this rdf ("prevGroundContactNorm"), because a tilted corner
-    normal need not be the ground candidate that won ("collector.mGroundNormal"), and it is not a wall candidate either
-    when it leans past "cDefaultWallDotThreshold".
+    The normal starts as "currChd.ground_norm" (so it is still available on a rdf where the raw manifold drops out) and
+    is overwritten by the raw contact with that body this rdf ("prevGroundContactNorm") when one exists, because a tilted
+    corner normal need not be the ground candidate that won ("collector.mGroundNormal"), and it is not a wall candidate
+    either when it leans past "cDefaultWallDotThreshold".
     */
     inline void checkWalkingUpCorner(const CharacterDownsync& chd, const float forceX, const Vec3& prevGroundContactNorm, bool& outWalkingUpSlope, Vec3& outSlopeOutwardNorm) {
         if (0 == chd.ground_ud() || prevGroundContactNorm.IsNearZero()) {
-            // Not standing on anything, or no contact with that body this rdf ("IsNearZero()" holds for no contact, as a
-            // contact normal is unit-length).
+            // Not standing on anything, or no usable normal for that body.
             return;
         }
 
@@ -1712,10 +1712,9 @@ protected:
             return TrapState::TpIdle == trapState || TrapState::TpActivated == trapState;
         } else if (globalPrimitiveConsts->tpts().brick() == tpt) {
             return TrapState::TpIdle == trapState;
-        } else if (globalPrimitiveConsts->tpts().sliding_platform() == tpt 
-            || globalPrimitiveConsts->tpts().rotating_platform() == tpt 
-            || globalPrimitiveConsts->tpts().conveyor_belt() == tpt
-            || globalPrimitiveConsts->tpts().spring() == tpt) {
+        } else if (globalPrimitiveConsts->tpts().conveyor_belt() == tpt
+            || globalPrimitiveConsts->tpts().spring() == tpt
+            || globalPrimitiveConsts->tpts().rigid_toy() == tpt) {
             return true;
         } else {
             return false;
@@ -1814,13 +1813,11 @@ public:
         // [TODO] Check "CharacterConfig", trap visibility could be character-dependent.
         const Trap* currTp = transientUdToCurrTrap.at(udRhs);
         auto tpt = currTp->tpt();
-        if (globalPrimitiveConsts->tpts().sliding_platform() == tpt) {
-            return true;
-        } else if (globalPrimitiveConsts->tpts().rotating_platform() == tpt) {
-            return true;
-        } else if (globalPrimitiveConsts->tpts().conveyor_belt() == tpt) {
+        if (globalPrimitiveConsts->tpts().conveyor_belt() == tpt) {
             return true;
         } else if (globalPrimitiveConsts->tpts().spring() == tpt) {
+            return true;
+        } else if (globalPrimitiveConsts->tpts().rigid_toy() == tpt) {
             return true;
         } else if (globalPrimitiveConsts->tpts().boss_door() == tpt) {
             return (TrapState::TpIdle == currTp->trap_state() || TrapState::TpActivated == currTp->trap_state());
@@ -2503,7 +2500,7 @@ public:
                     const AABox& trapAABB = inBody1.GetWorldSpaceBounds();
                     const AABox& rhsAABB = inBody2.GetWorldSpaceBounds();
                     bool isConveyorBelow = (trapAABB.mMax.GetY() < rhsAABB.mMax.GetY());
-                    Vec3 conveyorInitVel(trapConfigFromTiled->init_vel_x(), trapConfigFromTiled->init_vel_y(), trapConfigFromTiled->init_vel_z());
+                    Vec3 conveyorInitVel(trapConfigFromTiled->init_linear_vel_x(), trapConfigFromTiled->init_linear_vel_y(), trapConfigFromTiled->init_linear_vel_z());
                     Vec3 body1LinearSurfaceVel = inBody1.GetRotation() * (isConveyorBelow ? conveyorInitVel : -conveyorInitVel);
                     Vec3 body2LinearSurfaceVel = inBody2.GetLinearVelocity();
                     ioSettings.mRelativeLinearSurfaceVelocity = (body2LinearSurfaceVel - body1LinearSurfaceVel);
@@ -2536,7 +2533,7 @@ public:
                     const AABox& lhsAABB = inBody1.GetWorldSpaceBounds();
                     const AABox& trapAABB = inBody2.GetWorldSpaceBounds();
                     bool isConveyorBelow = (trapAABB.mMax.GetY() < lhsAABB.mMax.GetY());
-                    Vec3 conveyorInitVel(trapConfigFromTiled->init_vel_x(), trapConfigFromTiled->init_vel_y(), trapConfigFromTiled->init_vel_z());
+                    Vec3 conveyorInitVel(trapConfigFromTiled->init_linear_vel_x(), trapConfigFromTiled->init_linear_vel_y(), trapConfigFromTiled->init_linear_vel_z());
                     Vec3 body1LinearSurfaceVel = inBody1.GetLinearVelocity();
                     Vec3 body2LinearSurfaceVel = inBody2.GetRotation() * (isConveyorBelow ? conveyorInitVel : -conveyorInitVel);
                     ioSettings.mRelativeLinearSurfaceVelocity = body2LinearSurfaceVel - body1LinearSurfaceVel;
@@ -2619,8 +2616,14 @@ public:
         }
 
         if (bothDynamic && (0.f != pseudoKinematicFactor1 || 0.f != pseudoKinematicFactor2)) {
-            ioSettings.mInvMassScale1 = max(0.f, 1.f - pseudoKinematicFactor1);
-            ioSettings.mInvMassScale2 = max(0.f, 1.f - pseudoKinematicFactor2);
+            const float invMassScale1 = max(0.f, 1.f - pseudoKinematicFactor1);
+            const float invMassScale2 = max(0.f, 1.f - pseudoKinematicFactor2);
+            ioSettings.mInvMassScale1 = invMassScale1;
+            ioSettings.mInvMassScale2 = invMassScale2;
+            // ContactSettings scales inverse mass and inverse inertia separately; keep them
+            // together so a pseudo-kinematic body is not torqued by the contact either.
+            ioSettings.mInvInertiaScale1 = invMassScale1;
+            ioSettings.mInvInertiaScale2 = invMassScale2;
         }
 
         // Others are intentionally left blank by the time of writing.

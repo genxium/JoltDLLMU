@@ -16,6 +16,9 @@ public class BattleInputManager : MonoBehaviour {
     private ulong realtimeBtnBLevel = 0;
     private ulong cachedBtnBLevel = 0;
     private bool btnBEdgeTriggerLock = false;
+    // [M2-2] A press that arrives while the ground string cannot start or cancel is latched by the map into a
+    // short buffer. This raw latch stays independent of the normal edge lock, which swallows such a press.
+    private bool rawAttackPressLatch = false;
 
     private ulong realtimeBtnCLevel = 0;
     private ulong cachedBtnCLevel = 0;
@@ -333,6 +336,9 @@ public class BattleInputManager : MonoBehaviour {
     }
 
     private void _triggerEdgeBtnB(bool rising) {
+        if (rising && 0 == realtimeBtnBLevel) {
+            rawAttackPressLatch = true;
+        }
         realtimeBtnBLevel = (rising ? 1ul : 0ul);
         if (!btnBEdgeTriggerLock && (1 - realtimeBtnBLevel) == cachedBtnBLevel) {
             cachedBtnBLevel = realtimeBtnBLevel;
@@ -347,6 +353,23 @@ public class BattleInputManager : MonoBehaviour {
             btnB.transform.DOScale(1.0f * Vector3.one, 0.8f);
         }
         */
+    }
+
+    // [M2-2] The map consumes the raw press once per simulation step and decides whether the ground string can
+    // accept it (idle or inside the active hit's cancel window). If it cannot, the map keeps the press in a
+    // short buffer and calls "queueBufferedAttackPress" when the window opens.
+    public bool ConsumeRawAttackPress() {
+        bool pressed = rawAttackPressLatch;
+        rawAttackPressLatch = false;
+        return pressed;
+    }
+
+    // Force a fresh release-then-press edge even when the player is still holding B or the original tap was
+    // swallowed by the edge lock: send 0 this step, then 1 on the next step.
+    public void queueBufferedAttackPress() {
+        realtimeBtnBLevel = 1;
+        cachedBtnBLevel = 0;
+        btnBEdgeTriggerLock = true;
     }
 
     private void _triggerEdgeBtnC(bool rising) {

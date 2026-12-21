@@ -68,6 +68,9 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
     globalNpcReactionMap[chSpecies.wolverine1()] = new Wolverine1NpcReaction();
     globalNpcReactionMap[chSpecies.wolverine1_test_with_vision()] = new Wolverine1NpcReaction();
     globalNpcReactionMap[chSpecies.golem()] = new GolemNpcReaction();
+    // DemonFireSlime's Atk1->Atk2->Atk3->Atk4 chain rides the same cancel-transit walker as Wolverine1's
+    // three-slash string; its super-atk condition stays false because the species has no "SuperAtkGauge" slot.
+    globalNpcReactionMap[chSpecies.demonfireslime()] = new Wolverine1NpcReaction();
 
     waivingConstraintHelperTpts = {
         globalPrimitiveConsts->tpts().conveyor_belt(), 

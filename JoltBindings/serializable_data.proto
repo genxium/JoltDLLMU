@@ -1,4 +1,4 @@
-﻿syntax = "proto3";
+syntax = "proto3";
 
 package jtshared;
 
@@ -432,6 +432,8 @@ message CharacterConfig {
 
     bool allows_same_team_soft_pushback = 86; 
     int32 gauge_inc_when_exhausted = 87;
+    // Super-gauge points paid on a clean perfect dodge; 0 means the species gets no dodge payout.
+    int32 dodge_reward_gauge_inc = 280;
 
     bool jumping_instead_of_walking = 88;
     uint32 vision_search_interval_pow2_minus_1_u = 89;
@@ -1103,21 +1105,17 @@ message TrapConfigFromTiled {
     float init_q_z = 13;
     float init_q_w = 14;
 
-    // "init_vel" is allowed to have different direction than "init_q", because it's for (tpCollider w.r.t. constraintHelperBody) 
-    float init_vel_x = 15;
-    float init_vel_y = 16;
-    float init_vel_z = 17;
+    // "init_linear_vel" is allowed to have different direction than "init_q", because it's for (tpCollider w.r.t. constraintHelperBody)
+    float init_linear_vel_x = 15;
+    float init_linear_vel_y = 16;
+    float init_linear_vel_z = 17;
 
-    // "init_ang_vel" is allowed to have different direction than "init_q", because it's for (tpCollider w.r.t. constraintHelperBody) 
-    float init_ang_vel_x = 18;
-    float init_ang_vel_y = 19;
-    float init_ang_vel_z = 20;
+    // COM spin angular velocity; the axis always passes through COM.
+    float init_spin_ang_vel_x = 18;
+    float init_spin_ang_vel_y = 19;
+    float init_spin_ang_vel_z = 20;
 
     int32 cooldown_rdf_count = 21;
-
-    float slider_axis_x = 22;
-    float slider_axis_y = 23;
-    float slider_axis_z = 24;
 
     BarrierColliderAttr barrier_attr = 25;  
 
@@ -1139,11 +1137,28 @@ message TrapConfigFromTiled {
 
     optional string name = 37; // Overrides the prefab name to use
 
+    // COM precession: this center and init_precession_ang_vel must be configured together,
+    // and are mutually exclusive with init_linear_vel.
+    optional float precession_center_x = 38;
+    optional float precession_center_y = 39;
+    optional float precession_center_z = 40;
+    optional float init_precession_ang_vel_x = 41;
+    optional float init_precession_ang_vel_y = 42;
+    optional float init_precession_ang_vel_z = 43;
+
+    optional bool init_not_spin = 44;
+    optional bool init_not_com_move = 45;
+    optional bool trigger_reverse_spin = 46;
+
     // Used for constraint limit assignment
     optional float limit_1 = 128;  
     optional float limit_2 = 129;  
     optional float limit_3 = 130;  
     optional float limit_4 = 131;  
+    optional float linear_limit_1 = 132;
+    optional float linear_limit_2 = 133;
+    optional float precession_limit_1 = 134;
+    optional float precession_limit_2 = 135;
 
     bool init_not_moving = 512; // thus only moves or rotates after triggered
 
@@ -1216,8 +1231,6 @@ message SteamBinding {
 }
 
 message StepResult {
-    reserved 4, 5;
-
     repeated AimingRay aiming_rays = 1;
     uint32 aiming_ray_count = 2;
     repeated Trigger fulfilled_triggers = 3;
@@ -1794,6 +1807,8 @@ message ChSpeciesConsts {
 
     uint32 bat1 = 12;
     uint32 firebat1 = 23;
+    uint32 demonfireslime = 24;
+    uint32 acrobat1 = 25;
     uint32 wolf1 = 13;
     uint32 wolverine1 = 14;
 
@@ -1819,12 +1834,11 @@ message ChSpeciesConsts {
 }
 
 message TrapTypes {
-    uint32 sliding_platform = 1; 
-    uint32 rotating_platform = 2; 
     uint32 conveyor_belt = 3; 
     uint32 spring = 5; 
     uint32 brick = 6;  
     uint32 boss_door = 7; 
+    uint32 rigid_toy = 10;
 
     uint32 none = 2048;
 }

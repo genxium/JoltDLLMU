@@ -42,6 +42,9 @@ namespace JoltCSharp {
 
             BLADEGIRL.AccMagX = 0.25f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             BLADEGIRL.AngYSpeed = 1.5f * PbPrimitivesOverride.StdYAxisAngularSpeedPerRdf * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+            // [M2-3] The perfect dodge is a deliberate last-moment read; after the reward is paid the i-frames
+            // are 8 rdf (~133 ms) instead of 12 (~200 ms), so a dodge cannot also be a long safe reposition.
+            BLADEGIRL.DodgedFramesInvincible = 8;
             BLADEGIRL.LoopingChStates.Add((int)CharacterState.Walking, 12);
             BLADEGIRL.LayDownFramesToRecover = 18;
             BLADEGIRL.GetUpInvincibleFrames = 20;
@@ -63,7 +66,7 @@ namespace JoltCSharp {
               "BOUNTYHUNTER"/"RED_RIDINGHOOD".
             - "FramesToRecover" is only consumed by "TimedMagazineIv"/"TimedIv", hence 0 here.
             - "BadgeName" is the icon the HUD loads for the badge, i.e. Addressables "IvBadges/{BadgeName}" (see "InventorySlotBadge.updateData");
-              "fastSlash" is the 3-crossed-slash-trails icon of "Assets/Resources_moved/IvBadges/fastSlash.png".
+              "fastSlash" is the 2-crossed-crimson-katanas icon (cyan clash flash on the crossing) of "Assets/Resources_moved/IvBadges/fastSlash.png".
             */
             BLADEGIRL.SuperAtkGauge = new InventorySlotConfig {
                 StockType = InventorySlotStockType.GaugedMagazineIv,
@@ -121,12 +124,56 @@ namespace JoltCSharp {
             // ("JoltChPrefabs/{SpeciesName}", see "AbstractJoltMapController.loadCharacterPrefab") and the avatars
             // ("JoltChAvatars/{SpeciesName}_1" / "_2", see "JoltAvatarUtil"). Any change here MUST be mirrored by the
             // corresponding Addressables addresses, or the character fails to load at runtime.
-            // "CopyLeft_" prefix marks art that still needs a copyright resolution, per the asset-renaming pass.
-            RED_RIDINGHOOD.SpeciesName = "CopyLeft_RedRidinghood";
+            RED_RIDINGHOOD.SpeciesName = "RedRidinghood";
             RED_RIDINGHOOD.WalkingSfxName = "FootStep1";
             RED_RIDINGHOOD.JumpingSfxName = "Jump1";
             RED_RIDINGHOOD.LandingSfxName = "Landing1";
             RED_RIDINGHOOD.LoopingChStates.Add((int)CharacterState.Sliding, 28);
+            RED_RIDINGHOOD.OnWallEnabled = true;
+            RED_RIDINGHOOD.CrouchingEnabled = true;
+            RED_RIDINGHOOD.CrouchingAtkEnabled = false;
+            // [RedRidinghood] Slide and dash inputs:
+            // - ground PatternDownE -> Sliding
+            // - ground PatternFrontE / PatternFrontEHoldB -> Dashing
+            // - air PatternFrontE / PatternFrontEHoldB -> InAirDashing
+            // Each ground action has an idle and a walking entry; the air entries use currWalking == false.
+            RED_RIDINGHOOD.EncodedPatternSkillTreeClaimMask.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, true, false, false, false, false, false, false, false),
+                primitiveConstsUnderlying.AirDashQuotaClaimMask);
+            RED_RIDINGHOOD.AirDashQuotaByClaim.Add(primitiveConstsUnderlying.AirDashQuotaClaimMask, 1);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownE, false, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownE, false, false, false, false, true, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownE, false, true, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontE, false, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontE, false, false, false, false, true, false, false, false),
+                PbSkillsOverride.RedRidinghoodDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, false, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, false, false, false, false, true, false, false, false),
+                PbSkillsOverride.RedRidinghoodDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontE, true, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodInAirDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, true, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodInAirDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false),
+                PbPrimitivesOverride.RedRidinghoodGroundPistol1Id);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false),
+                PbPrimitivesOverride.RedRidinghoodPistolAirId);
 
             /*
             [RedRidinghood] Drop her "SuperAtkGauge" entirely (base config: "GaugedMagazineIv", quota 5, "GaugeRequired" 120).
@@ -165,7 +212,7 @@ namespace JoltCSharp {
             // fodder no matter how many the level spawns.
             BLACKSABER1.Hp = 20;
             // Trash-mob kill gauge too: with per-hit pressure credit doing the heavy lifting, kills are
-            // the bonus â€” flat 10 keeps the chapter near ~6 charges against the cap of 3.
+            // the bonus — flat 10 keeps the chapter near ~6 charges against the cap of 3.
             BLACKSABER1.GaugeIncWhenExhausted = 10;
 
             var BLACKSHOOTER1 = underlying[PbPrimitivesOverride.SPECIES_BLACKSHOOTER1];
@@ -202,7 +249,10 @@ namespace JoltCSharp {
 
             var WOLVERINE1 = underlying[PbPrimitivesOverride.SPECIES_WOLVERINE1];
 
-            WOLVERINE1.Hardness = 3;
+            // [M2-4] Armoured boss: Atk1/2/3 (hardness 5/6/7) do not flinch it; only the super finisher's
+            // BlowUp (Atk4 hit4) knocks it into BlownUp1. Do not lower this to 3 again: that made every Atk1
+            // stagger the exam boss and erased the "armoured + super blow-up" question.
+            WOLVERINE1.Hardness = 8;
             WOLVERINE1.CapsuleRadius = (9.0f); // 12 -> 9: keep the head dome small enough that the player cannot perch on it for long.
             WOLVERINE1.CapsuleHalfHeight = (18.0f);
             WOLVERINE1.ShrinkedCapsuleRadius = (9.0f);
@@ -292,6 +342,19 @@ namespace JoltCSharp {
             DEFENSE_TOWER1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false), PbSkillsOverride.DefenseTower1Beam1Id);
 
             /*
+            [DemonFireSlime] The submerged canal boss is a grounded combo enemy. Only Atk1 is bound directly;
+            Atk2/3/4 are reached through "BulletConfig.cancel_transit" while the Atk1/2/3 hit is in its
+            cancellable window, the same idiom as "Wolverine1"'s three-slash string. Its NPC reaction
+            ("Wolverine1NpcReaction") walks that chain.
+            */
+            var DEMONFIRESLIME = underlying[PbPrimitivesOverride.SPECIES_DEMONFIRESLIME];
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeCleave1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.DemonFireSlimeCleave1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeCleave1Id);
+            DEMONFIRESLIME.LoopingChStates.Add((int)CharacterState.Idle1, 0);
+            DEMONFIRESLIME.LoopingChStates.Add((int)CharacterState.Walking, 0);
+
+            /*
             [Dying SFX] "SFXSourceAnimPool.CalcSfxName" returns "DyingSfxName" while "chd.ChState == Dying" and
             "SFXSourceAnimController" plays it as an anchored one-shot. Empty means silent. Humanoids share "Death1",
             beasts share "DeathBeast1", the Golem crumbles with "DeathRock1" and structures reuse "Explosion1".
@@ -325,6 +388,9 @@ namespace JoltCSharp {
             */
             var pkts = primitiveConstsUnderlying.Pkts;
 
+            // [M1-5] Fodder opener: BlackSaber1 is the first enemy and the first kill should be a one-hit
+            // demonstration (Atk1 = 8). The 2-3-string / elite band is added separately in M2.
+            BLACKSABER1.Hp = 8;
             BLACKSABER1.DropOptions = PbDropTable((pkts.Coin, 3u), (pkts.None, 1u));
             BLACKSABER2.DropOptions = PbDropTable((pkts.Coin, 3u), (pkts.None, 1u));
             BLACKTHROWER1.DropOptions = PbDropTable((pkts.Coin, 3u), (pkts.None, 1u));
@@ -333,6 +399,9 @@ namespace JoltCSharp {
             BLACKSHOOTER2.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.MpSmall, 1u), (pkts.None, 3u));
 
             BAT1.DropOptions = PbDropTable((pkts.Coin, 1u), (pkts.None, 2u));
+            // [M2-5] The shaft FireBats guard the climb before the roof exam and are easy to skip without a reward;
+            // make clearing them a rest-beat choice: a heal (HpSmall = 10) or a coin, never a dry kill.
+            underlying[PbPrimitivesOverride.SPECIES_FIRE_BAT1].DropOptions = PbDropTable((pkts.HpSmall, 1u), (pkts.Coin, 1u));
 
             WOLF1.DropOptions = PbDropTable((pkts.HpSmall, 1u), (pkts.None, 3u));
 
@@ -343,10 +412,11 @@ namespace JoltCSharp {
 
             WOLVERINE1.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 2u), (pkts.HpSmall, 1u), (pkts.None, 2u));
             GOLEM.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 3u), (pkts.MpSmall, 1u), (pkts.None, 2u));
+            DEMONFIRESLIME.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 3u), (pkts.HpSmall, 1u), (pkts.MpSmall, 1u), (pkts.None, 2u));
 
-            HEADQUARTER1.DropOptions = PbDropTable((pkts.Coin, 4u), (pkts.DragonCrystal, 1u));
-
-            BLADEGIRL.DyingSfxName = "Death1";
+   HEADQUARTER1.DropOptions = PbDropTable((pkts.Coin, 4u), (pkts.DragonCrystal, 1u));
+   
+   BLADEGIRL.DyingSfxName = "Death1";
             BOUNTYHUNTER.DyingSfxName = "Death1";
             RED_RIDINGHOOD.DyingSfxName = "Death1";
             BAT1.DyingSfxName = "DeathBeast1";
@@ -358,6 +428,7 @@ namespace JoltCSharp {
             WOLF1.DyingSfxName = "DeathBeast1";
             WOLVERINE1.DyingSfxName = "DeathBeast1";
             GOLEM.DyingSfxName = "DeathRock1";
+            DEMONFIRESLIME.DyingSfxName = "DeathBeast1";
             SHIELDGUARD1.DyingSfxName = "Death1";
             POLICEMAN1.DyingSfxName = "Death1";
             POLICEMAN2.DyingSfxName = "Death1";
