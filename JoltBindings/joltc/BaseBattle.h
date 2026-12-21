@@ -1585,6 +1585,13 @@ public:
         calcChdShapeByChState(chState, chd->ground_ud(), cc, outCapsuleRadius, outCapsuleHalfHeight);
     }
 
+    /*
+    Pose of a non-melee bullet whose hitbox offset is carried from the shooter at the Startup -> Active transition
+    ("BulletConfig.startup_carries_hitbox_offset"). Both the first Active render state and the collider placed by
+    "batchPutIntoPhySysFromCache" must call this with the same shooter state, otherwise the shot snaps on screen.
+    */
+    static void calcStartupCarryBulletPose(const CharacterDownsync& chd, const Skill* skill, const BulletConfig* bulletConfig, Vec3& outPos, Quat& outRot);
+
 protected:
 
     bool useSkill(const int currRdfId, RenderFrame* nextRdf, const CharacterDownsync& currChd, const Vec3& currChdFacing, uint64_t ud, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CharacterDownsync* nextChd, int effDx, int effDy, int patternId, bool currEffInAir, bool currCrouching, bool currOnWall, bool currDashing, bool currWalking, bool currInBlockStun, bool currAtked, bool currParalyzed, int& outSkillId, const Skill*& outSkill, const BulletConfig*& outPivotBc);
@@ -1834,6 +1841,10 @@ public:
     }
 
     virtual JPH::ValidateResult validateLhsCharacterContact(const CharacterDownsync* lhsCurrChd, const CharacterDownsync* rhsCurrChd) const {
+        // [WARNING] This overload is ALSO called by the vision/aiming-ray body filters, so the species-level
+        // "CharacterConfig.omit_soft_pushback" must NOT be added here: it would make an always-omit character permanently
+        // unseen by NPCs. The static trait is scoped to the physical-contact paths instead ("OnContactValidate" rejects and
+        // "OnContactCommon" turns into a sensor); only the transient countdown keeps its historical shared behavior.
         if (0 < lhsCurrChd->frames_to_omit_soft_pushback() || 0 < rhsCurrChd->frames_to_omit_soft_pushback()) {
             return JPH::ValidateResult::RejectContact;
         }
@@ -2490,6 +2501,8 @@ public:
 
         float pseudoKinematicFactor1 = 0.f;
         float pseudoKinematicFactor2 = 0.f;
+        const CharacterConfig* cc1 = nullptr;
+        const CharacterConfig* cc2 = nullptr;
         bool bothDynamic = inBody1.IsDynamic() && inBody2.IsDynamic();
 
         if (UDT_TRAP == udt1) {
@@ -2520,8 +2533,8 @@ public:
         } else if (UDT_PLAYER == udt1 || UDT_NPC == udt1) {
             const CharacterDownsync* currChd = immutableCurrChdPtrFromUd(udt1, ud1);
             if (bothDynamic && nullptr != currChd) {
-                const CharacterConfig* cc = getCc(currChd->species_id());
-                pseudoKinematicFactor1 = cc->pseudo_kinematic_factor();
+                cc1 = getCc(currChd->species_id());
+                pseudoKinematicFactor1 = cc1->pseudo_kinematic_factor();
             }
         }
 
@@ -2553,8 +2566,8 @@ public:
         } else if (UDT_PLAYER == udt2 || UDT_NPC == udt2) {
             const CharacterDownsync* currChd = immutableCurrChdPtrFromUd(udt2, ud2);
             if (bothDynamic && nullptr != currChd) {
-                const CharacterConfig* cc = getCc(currChd->species_id());
-                pseudoKinematicFactor2 = cc->pseudo_kinematic_factor();
+                cc2 = getCc(currChd->species_id());
+                pseudoKinematicFactor2 = cc2->pseudo_kinematic_factor();
             }
         }
         
@@ -2583,7 +2596,9 @@ public:
                 if (invincibleSet.count(lhsCurrChd->ch_state()) || invincibleSet.count(rhsCurrChd->ch_state())) {
                     ioSettings.mIsSensor = true;
                 }
-                if (0 < lhsCurrChd->frames_to_omit_soft_pushback() || 0 < rhsCurrChd->frames_to_omit_soft_pushback()) {
+                // "omit_soft_pushback" is the unconditional species trait; the countdown is the temporary dodge/melee window.
+                if (0 < lhsCurrChd->frames_to_omit_soft_pushback() || (nullptr != cc1 && cc1->omit_soft_pushback())
+                    || 0 < rhsCurrChd->frames_to_omit_soft_pushback() || (nullptr != cc2 && cc2->omit_soft_pushback())) {
                     ioSettings.mIsSensor = true;
                 }
                 if (lhsCurrChd->ground_ud() == ud2 || rhsCurrChd->ground_ud() == ud1) {
@@ -2763,6 +2778,16 @@ public:
 
         const CharacterDownsync* lhsCurrChd = (UDT_PLAYER == udt1 || UDT_NPC == udt1 ? immutableCurrChdPtrFromUd(udt1, ud1) : nullptr);
         const CharacterDownsync* rhsCurrChd = (UDT_PLAYER == udt2 || UDT_NPC == udt2 ? immutableCurrChdPtrFromUd(udt2, ud2) : nullptr);
+
+        /*
+        "CharacterConfig.omit_soft_pushback" is the species-level trait and only affects the physical character-vs-character
+        contact: unlike the transient countdown checked in "validateLhsCharacterContact(CharacterDownsync*, CharacterDownsync*)",
+        it must not hide the character from the vision / aiming-ray filters that reuse that predicate.
+        */
+        if (nullptr != lhsCurrChd && nullptr != rhsCurrChd
+            && (getCc(lhsCurrChd->species_id())->omit_soft_pushback() || getCc(rhsCurrChd->species_id())->omit_soft_pushback())) {
+            return JPH::ValidateResult::RejectContact;
+        }
 
         uint32_t lhsPartIdx = 0, rhsPartIdx = 0;
         const uint32_t lhsPartRole = decodePartTagOfShape(lhs->GetShape(), effCollisionResult.mSubShapeID1, lhsPartIdx);

@@ -31,6 +31,10 @@ public class BattleInputManager : MonoBehaviour {
     private ulong realtimeBtnELevel = 0;
     private ulong cachedBtnELevel = 0;
     private bool btnEEdgeTriggerLock = false;
+    // "queueBufferedAttackPress" injects a B pulse for the attack input buffer. It must not leave B latched:
+    // B is a modifier in EncodePatternForInitSkill ("PatternEHoldB"), so a stale B turns every later E press
+    // into a HoldB pattern and breaks e.g. BladeGirl's ground slide.
+    private bool bufferedAttackBSynthetic = false;
 
     private ulong realtimeBtnFLevel = 0;
     private ulong cachedBtnFLevel = 0;
@@ -202,6 +206,10 @@ public class BattleInputManager : MonoBehaviour {
         var btnFLevel = cachedBtnFLevel;
         var btnLLevel = cachedBtnLLevel;
         var btnRLevel = cachedBtnRLevel;
+        if (bufferedAttackBSynthetic) {
+            btnBLevel = 1;
+            bufferedAttackBSynthetic = false;
+        }
 
         cachedBtnALevel = realtimeBtnALevel;
         cachedBtnBLevel = realtimeBtnBLevel;
@@ -291,6 +299,8 @@ public class BattleInputManager : MonoBehaviour {
 
         realtimeBtnBLevel = 0;
         cachedBtnBLevel = 0;
+        rawAttackPressLatch = false;
+        bufferedAttackBSynthetic = false;
         btnBEdgeTriggerLock = false;
 
         realtimeBtnCLevel = 0;
@@ -367,9 +377,9 @@ public class BattleInputManager : MonoBehaviour {
     // Force a fresh release-then-press edge even when the player is still holding B or the original tap was
     // swallowed by the edge lock: send 0 this step, then 1 on the next step.
     public void queueBufferedAttackPress() {
-        realtimeBtnBLevel = 1;
         cachedBtnBLevel = 0;
         btnBEdgeTriggerLock = true;
+        bufferedAttackBSynthetic = true;
     }
 
     private void _triggerEdgeBtnC(bool rising) {

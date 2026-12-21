@@ -753,6 +753,9 @@ namespace JoltCSharp {
             RedRidinghoodPistolAir.Hits[0].CancelTransit.Clear();
             RedRidinghoodPistolAir.Hits[0].CancellableStFrame = 0;
             RedRidinghoodPistolAir.Hits[0].CancellableEdFrame = 0;
+            // Same startup offset carry as "BlackShooter2Pistol": the shot leaves from the current airborne muzzle offset
+            // when startup ends, instead of from where the cast began.
+            RedRidinghoodPistolAir.Hits[0].StartupCarriesHitboxOffset = true;
             underlying.Add(RedRidinghoodPistolAir.Id, RedRidinghoodPistolAir);
             HunterPistolHit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             HunterPistolHit1.AirLinearDamping = 0.5f;
