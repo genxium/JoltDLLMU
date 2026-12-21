@@ -690,7 +690,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             }
         }
 
-    protected unsafe void prepareForBattle(DownsyncSnapshot prepareSignal) {
+    protected virtual unsafe void prepareForBattle(DownsyncSnapshot prepareSignal) {
         if (PbPrimitivesOverride.ROOM_STATE_WAITING != battleState) {
             return;
         }

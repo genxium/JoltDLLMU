@@ -16,6 +16,13 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
 
     private string MATERIAL_REF_FLASH_INTENSITY = "_FlashIntensity";
     private const float DODGE_FLASH_INTENSITY = 1.0f;
+    /*
+    [3D] A prefab that ships a SkinnedMeshRenderer instead of a SpriteRenderer is a rigged character driven by the same
+    CharacterState clips. Its flash parameters go to per-instance copies of every render material, so hit/dodge flashes
+    stay isolated per character just like the 2D SpriteRenderer path.
+    */
+    private bool is3dCharacter = false;
+    private Material[] flashMaterials3d = null;
     // Fraction of the dodge window spent ramping up, and the same at the end; the middle stays at full intensity.
     private const float DODGE_FLASH_RAMP = 0.2f;
     // Extra silhouette size at full flash, as a multiplier offset (0.12 = 12% bigger). The flash alone competes against the HDR "_Color" (3.5),
@@ -45,15 +52,39 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     private int impactAnchorRdf = -1;
 
     // [AIM] Optional per-species aim child driven by "CharacterDownsync.aiming_q", see "syncAimingArm".
-    // The sprite's pivot is authored on the joint it rotates around, so "AimingPivot" sits on that joint in
-    // character local space and the child hangs off local zero; rotating the pivot aims the art around the joint.
+    // "AimingPivot" sits on the shoulder joint in character local space; rotating it aims the art around the
+    // joint. The rest arm's pivot is authored on the shoulder (child at local zero), while the appended attack
+    // frames carry the character asset's canvas pivot and hang off the shoulder by "aimingArmEmbeddedLocalPos".
     private Transform aimingPivot = null;
     private SpriteRenderer aimingArmSr = null;
     private bool aimingArmTried = false;
-    // Rest pose, and the per-body-frame slices of the "<SpeciesName>ArmAtk" sheet that let the arm play the same
+    // Rest pose, and the per-body-frame sprites appended to the character .aseprite that let the arm play the same
     // animation its body does (the authored arm frames carry the shot's recoil dip).
     private Sprite aimingArmRest = null;
     private Dictionary<string, Sprite> aimingArmFrames = null;
+    private Vector2 aimingArmEmbeddedLocalPos = Vector2.zero;
+    /*
+    [AIM] Species whose arm attack frames are appended to their character .aseprite as untagged frames after the
+    body frames. The body frame "Frame_<bodyStart..bodyEnd>" maps to the appended sprite "Frame_<armStart + offset>",
+    which uses the asset's canvas pivot (bottom-centre) instead of the shoulder pivot, so the renderer is offset by
+    "localPosition" while such a frame is shown to put the shoulder back on "AimingPivot".
+    */
+    private struct AimArmEmbeddedFrames {
+        public int bodyFrameStart;
+        public int bodyFrameEnd;
+        public int armFrameStart;
+        public Vector2 localPosition;
+    }
+    private static readonly Dictionary<string, AimArmEmbeddedFrames> AIM_ARM_EMBEDDED_FRAMES = new Dictionary<string, AimArmEmbeddedFrames> {
+        // BlackShooter2: "Frame_14".."Frame_32" (Atk1/WalkingAtk1) -> "Frame_144".."Frame_162". The arm frames were
+        // baked with the shoulder at canvas (102, 15) while the asset pivot is canvas (102.5, 0).
+        { "BlackShooter2", new AimArmEmbeddedFrames {
+            bodyFrameStart = 14,
+            bodyFrameEnd = 32,
+            armFrameStart = 144,
+            localPosition = new Vector2(0.5f / PbPrimitivesOverride.DEFAULT_PIXELS_PER_UNIT, -15f / PbPrimitivesOverride.DEFAULT_PIXELS_PER_UNIT),
+        } },
+    };
     /*
     [AIM] Species that own a "JoltChPrefabs/<SpeciesName>Arm" Sprite addressable, mapped to the height of their
     pivot joint in world units above the feet. Both values match the muzzle the engine rotates its bullet offset
@@ -94,6 +125,8 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     }
 
     private void syncAimingArm(in CharacterConfig chConfig, in CharacterDownsync chd) {
+        // The optional aim arm is 2D sprite artwork; a 3D character has no such child.
+        if (is3dCharacter) return;
         if (!aimingArmTried) {
             aimingArmTried = true;
             if (AIM_ARM_PIVOT_Y.TryGetValue(chConfig.SpeciesName, out float pivotY)) {
@@ -157,36 +190,52 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     }
 
     /*
-    Optional per-frame arm artwork. "JoltChPrefabs/<SpeciesName>ArmAtk" is a sprite sheet whose slices are named after
-    the BODY sprite they belong to ("Frame_<n>") and share one shoulder pivot, so the arm can follow the body's own
-    animation instead of holding a single pose -- the authored BlackShooter2 arm frames carry the shot's recoil dip,
-    which one still frame cannot express. Absent artwork leaves the single rest sprite in place.
+    Optional per-frame arm artwork. Species in "AIM_ARM_EMBEDDED_FRAMES" have their arm attack frames imported inside the
+    character .aseprite, so the sprites are loaded from the character asset ("JoltChPrefabs/<SpeciesName>") and the
+    appended "Frame_<n>" sprites are matched to the body "Frame_<n>" sprites they belong to. Absent artwork leaves the
+    single rest sprite in place.
     */
     private void loadAimingArmFrames(string speciesName) {
-        var address = $"JoltChPrefabs/{speciesName}ArmAtk";
+        if (!AIM_ARM_EMBEDDED_FRAMES.TryGetValue(speciesName, out var embedded)) return;
+        var address = $"JoltChPrefabs/{speciesName}";
         try {
             var locations = UnityEngine.AddressableAssets.Addressables.LoadResourceLocationsAsync(address).WaitForCompletion();
             if (null == locations || 0 == locations.Count) return;
-            // An array request is what surfaces every slice: a "Sprite" request returns only the first sub-asset.
-            var frames = UnityEngine.AddressableAssets.Addressables.LoadAssetAsync<Sprite[]>(address).WaitForCompletion();
-            if (null == frames) return;
-            var table = new Dictionary<string, Sprite>();
-            foreach (var frame in frames) {
-                if (null != frame) table[frame.name] = frame;
+            // An array request surfaces every sprite in the character asset: the body frames plus the appended arm frames.
+            var sprites = UnityEngine.AddressableAssets.Addressables.LoadAssetAsync<Sprite[]>(address).WaitForCompletion();
+            if (null == sprites) return;
+            var byName = new Dictionary<string, Sprite>();
+            foreach (var sprite in sprites) {
+                if (null != sprite) byName[sprite.name] = sprite;
             }
-            if (0 < table.Count) aimingArmFrames = table;
+            var table = new Dictionary<string, Sprite>();
+            int armCount = embedded.bodyFrameEnd - embedded.bodyFrameStart + 1;
+            for (int i = 0; i < armCount; ++i) {
+                var armName = $"Frame_{embedded.armFrameStart + i}";
+                if (byName.TryGetValue(armName, out var armSprite)) table[$"Frame_{embedded.bodyFrameStart + i}"] = armSprite;
+            }
+            if (0 < table.Count) {
+                aimingArmFrames = table;
+                aimingArmEmbeddedLocalPos = embedded.localPosition;
+            }
         } catch (System.Exception ex) {
-            UnityEngine.Debug.LogWarning($"[JoltCharacterAnimController] failed to load \"{address}\": {ex.Message}; {speciesName} keeps the single-pose arm.");
+            UnityEngine.Debug.LogWarning($"[JoltCharacterAnimController] failed to load appended arm frames from \"{address}\": {ex.Message}; {speciesName} keeps the single-pose arm.");
         }
     }
 
     private void applyAimingArmFrame() {
         if (null == aimingArmSr || null == aimingArmFrames) return;
         Sprite want = aimingArmRest;
+        bool embeddedFrame = false;
         if (null != spr && null != spr.sprite && aimingArmFrames.TryGetValue(spr.sprite.name, out var frame)) {
             want = frame;
+            embeddedFrame = true;
         }
         if (null != want && aimingArmSr.sprite != want) aimingArmSr.sprite = want;
+        // The appended arm frames carry the character asset's canvas pivot (bottom-centre), not the shoulder; move the
+        // renderer so the shoulder stays on "AimingPivot". The rest sprite's pivot is already the shoulder.
+        var localPos = embeddedFrame ? aimingArmEmbeddedLocalPos : Vector2.zero;
+        aimingArmSr.transform.localPosition = new Vector3(localPos.x, localPos.y, 0f);
     }
 
     // Muzzle tip in the arm sprite's pivot-relative pixel space: (17, -1) px for the 29x19 "BlackShooter2Arm".
@@ -199,14 +248,14 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     /// </summary>
     public bool TryGetAimingMuzzleWorld(out Vector3 muzzle) {
         muzzle = Vector3.zero;
-        if (null == aimingArmSr || null == aimingArmSr.sprite) return false;
+        if (null == aimingArmSr || null == aimingPivot || null == aimingArmSr.sprite) return false;
         var arm = aimingArmSr.sprite;
         float ppu = 0 < arm.pixelsPerUnit ? arm.pixelsPerUnit : 32f;
-        // Every slice carries its art at the same canvas position as the rest sprite, and each slice's pivot follows the
-        // shoulder, so the tip's offset from the pivot is this same constant on every frame -- no pivot-delta correction.
+        // The renderer origin moves with the active sprite's pivot (rest arm: shoulder; appended frames: canvas
+        // bottom-centre), so the muzzle is taken from the shoulder pivot transform instead.
         float dxPx = AIM_MUZZLE_OFFSET_PX_X;
         float dyPx = AIM_MUZZLE_OFFSET_PX_Y;
-        muzzle = aimingArmSr.transform.TransformPoint(new Vector3(dxPx / ppu, dyPx / ppu, 0f));
+        muzzle = aimingPivot.TransformPoint(new Vector3(dxPx / ppu, dyPx / ppu, 0f));
         return true;
     }
 
@@ -231,14 +280,32 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         if (null != lookUpTable && 0 < lookUpTable.Count) return true;
         animator = getMainAnimator();
         if (null == animator) { UnityEngine.Debug.LogError($"[DIAG] lazyInit: no Animator on '{name}'"); return false; }
-        spr = GetComponent<SpriteRenderer>();
-        if (null == spr) { UnityEngine.Debug.LogError($"[DIAG] lazyInit: no SpriteRenderer on '{name}'"); return false; }
         if (null == animator.runtimeAnimatorController) { UnityEngine.Debug.LogError($"[DIAG] lazyInit: Animator has NO controller on '{name}'"); return false; }
-        if (null != sprDefaultMaterial) {
-            spr.material = sprDefaultMaterial; // [WARNING] This assignment creates a copy of the material for the current SpriteRenderer, thus independent from other SpriteRenderers when being updated.
+        spr = GetComponent<SpriteRenderer>();
+        if (null == spr) {
+            var smr = GetComponentInChildren<SkinnedMeshRenderer>(true);
+            if (null == smr) { UnityEngine.Debug.LogError($"[DIAG] lazyInit: no SpriteRenderer or SkinnedMeshRenderer on '{name}'"); return false; }
+            is3dCharacter = true;
+            var renderers = GetComponentsInChildren<Renderer>(true);
+            var flashMats = new List<Material>();
+            foreach (var rend in renderers) {
+                if (null == rend) continue;
+                rend.sortingLayerName = "Character";
+                // "materials" returns per-renderer instances, so flashing this character never touches another one.
+                foreach (var mat in rend.materials) {
+                    if (null != mat) flashMats.Add(mat);
+                }
+            }
+            if (0 == flashMats.Count) { UnityEngine.Debug.LogError($"[DIAG] lazyInit: no materials on 3D renderers of '{name}'"); return false; }
+            flashMaterials3d = flashMats.ToArray();
+            material = flashMaterials3d[0];
+        } else {
+            if (null != sprDefaultMaterial) {
+                spr.material = sprDefaultMaterial; // [WARNING] This assignment creates a copy of the material for the current SpriteRenderer, thus independent from other SpriteRenderers when being updated.
+            }
+            material = spr.material;
+            spr.sortingLayerName = "Character";
         }
-        material = spr.material;
-        spr.sortingLayerName = "Character";
         lookUpTable = new Dictionary<CharacterState, AnimationClip>();
         foreach (AnimationClip clip in animator.runtimeAnimatorController.animationClips) {
             CharacterState chState;
@@ -279,6 +346,26 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         if (!updateAnimCore(rdfId, rdfCharacter, newCharacterState, chConfig, framesInNewState)) return false;
         applyAimingArmFrame(); // after the body clip is played, so the arm never trails the body by a frame
         return true;
+    }
+
+    /*
+    Applies the hit/dodge flash to the active renderer. The 2D path keeps using the SpriteRenderer's material; the 3D
+    path sets the same shader properties on every per-instance render material of the rigged mesh.
+    */
+    private void applyFlash(in float flashIntensity, in bool eleDamageFlash, in Color flashColor) {
+        if (is3dCharacter) {
+            if (null == flashMaterials3d) return;
+            foreach (var mat in flashMaterials3d) {
+                if (null == mat) continue;
+                mat.SetFloat(MATERIAL_REF_FLASH_INTENSITY, flashIntensity);
+                mat.SetFloat("_EleDamageFlash", eleDamageFlash ? 1f : 0f);
+                mat.SetColor("_FlashColor", flashColor);
+            }
+            return;
+        }
+        material.SetFloat(MATERIAL_REF_FLASH_INTENSITY, flashIntensity);
+        material.SetInt("_EleDamageFlash", eleDamageFlash ? 1 : 0);
+        material.SetColor("_FlashColor", flashColor);
     }
 
     private bool updateAnimCore(in int rdfId, in CharacterDownsync rdfCharacter, in CharacterState newCharacterState, in CharacterConfig chConfig, in int framesInNewState) {
@@ -341,18 +428,19 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
                 dodgePopApplied = false;
             }
         }
-        material.SetFloat(MATERIAL_REF_FLASH_INTENSITY, flashIntensity);
-        material.SetInt("_EleDamageFlash", 0);
-        material.SetColor("_FlashColor", ELE_DAMAGED_COLOR[PbPrimitivesOverride.Instance.getUnderlying().Elets.None]);
+        var primitivesForFlash = PbPrimitivesOverride.Instance.getUnderlying();
+        var flashColor = ELE_DAMAGED_COLOR[primitivesForFlash.Elets.None];
+        bool eleDamageFlash = false;
         if (0 < flashIntensity && !dodgeFlashActive) {
-            if (PbPrimitivesOverride.Instance.getUnderlying().Elets.Fire == rdfCharacter.DamagedElementalAttrs) {
-                material.SetInt("_EleDamageFlash", 1);
-                material.SetColor("_FlashColor", ELE_DAMAGED_COLOR[PbPrimitivesOverride.Instance.getUnderlying().Elets.Fire]);
-            } else if (PbPrimitivesOverride.Instance.getUnderlying().Elets.Thunder == rdfCharacter.DamagedElementalAttrs) {
-                material.SetInt("_EleDamageFlash", 1);
-                material.SetColor("_FlashColor", ELE_DAMAGED_COLOR[PbPrimitivesOverride.Instance.getUnderlying().Elets.Thunder]);
+            if (primitivesForFlash.Elets.Fire == rdfCharacter.DamagedElementalAttrs) {
+                eleDamageFlash = true;
+                flashColor = ELE_DAMAGED_COLOR[primitivesForFlash.Elets.Fire];
+            } else if (primitivesForFlash.Elets.Thunder == rdfCharacter.DamagedElementalAttrs) {
+                eleDamageFlash = true;
+                flashColor = ELE_DAMAGED_COLOR[primitivesForFlash.Elets.Thunder];
             }
         }
+        applyFlash(flashIntensity, eleDamageFlash, flashColor);
         /*
         [WARNING] "CharacterState.TurnAround" no longer exists in "serializable_data.proto" -- a 2D sprite cannot be correct for it.
 

@@ -75,6 +75,7 @@ namespace JoltCSharp {
                 Hardness = 5,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 DodgedFramesInvincible = 12,
+                DodgeRewardGaugeInc = 15,
                 GaugeIncWhenExhausted = 80,
                 Ifc = IfaceCat.Flesh,
                 TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
@@ -116,6 +117,7 @@ namespace JoltCSharp {
                 Hardness = 5,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 DodgedFramesInvincible = 12,
+                DodgeRewardGaugeInc = 15,
                 Atk1UsesMagazine = true,
                 Atk1Magazine = new InventorySlotConfig {
                     StockType = InventorySlotStockType.TimedMagazineIv,
@@ -267,6 +269,50 @@ namespace JoltCSharp {
                 VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
                 VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
                 CapsuleRadius = (6.0f), 
+                CapsuleHalfHeight = (8.0f),
+                ShrinkedCapsuleRadius = (6.0f),
+                ShrinkedCapsuleHalfHeight = (8.0f),
+                LayDownCapsuleRadius = (6.0f),
+                LayDownCapsuleHalfHeight = (4.0f),
+                DyingCapsuleRadius = (6.0f),
+                DyingCapsuleHalfHeight = (4.0f),
+                Hardness = 6,
+                ColliderDensity = 10.0f,
+                MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                GaugeIncWhenExhausted = 50,
+                Ifc = IfaceCat.Metal,
+                TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
+                InplacePromptYOffset = (12.0f),
+            };
+
+            /*
+            ACROBAT1: the 3D rigged "Acrobat A" jester. It ships an FBX prefab with the same ten playable
+            CharacterState clips as BlackShooter1, so it clones BlackShooter1's gameplay config and skill wiring.
+            */
+            CharacterConfig ACROBAT1 = new CharacterConfig {
+                SpeciesId = SPECIES_ACROBAT1,
+                SpeciesName = "Acrobat1",
+                Hp = 40,
+                Mp = 300,
+                MpRegenPerInterval = 60,
+                MpRegenInterval = 70,
+                LayDownFramesToRecover = 12,
+                GetUpInvincibleFrames = 19,
+                GetUpFramesToRecover = 14,
+                Speed = 0.6f * BATTLE_DYNAMICS_FPS,
+                JumpAccMagY = 4.6f * GRAVITY_Y_MAGNITUDE,
+                JumpStartupFrames = 2,
+                AccMagX = 0.05f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
+                AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
+                VisionOffsetX = (32.0f),
+                VisionOffsetY = (10.0f),
+                VisionHalfHeight = (96.0f),
+                VisionTopRadius = (32.0f),
+                VisionBottomRadius = (48.0f),
+                HasVisionReaction = true,
+                VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
+                VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
+                CapsuleRadius = (6.0f),
                 CapsuleHalfHeight = (8.0f),
                 ShrinkedCapsuleRadius = (6.0f),
                 ShrinkedCapsuleHalfHeight = (8.0f),
@@ -927,6 +973,14 @@ namespace JoltCSharp {
                 },
                 GaugeIncWhenExhausted = 80,
                 Ifc = IfaceCat.Flesh,
+                VisionOffsetX = (64.0f),
+                VisionOffsetY = (10.0f),
+                VisionHalfHeight = (144.0f),
+                VisionTopRadius = (32.0f),
+                VisionBottomRadius = (48.0f),
+                HasVisionReaction = true,
+                VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
+                VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
 
                 InplacePromptYOffset = (22.0f),
             };
@@ -995,6 +1049,57 @@ namespace JoltCSharp {
                 Ifc = IfaceCat.Flesh,
 
                 InplacePromptYOffset = (22.0f),
+            };
+
+            /*
+            [DEMONFIRESLIME] The submerged canal boss: one capsule, four ground attacks chained by cancel transit
+            (cleave -> smash -> fire breath -> cast spell), and no jump. All four skills and the "Atk1".."Atk4" tags
+            live in "PbSkills"/"PbSkillsOverride" and "DemonFireSlime.aseprite" respectively.
+            */
+            CharacterConfig DEMONFIRESLIME = new CharacterConfig {
+                SpeciesId = SPECIES_DEMONFIRESLIME,
+                SpeciesName = "DemonFireSlime",
+                Hp = 720,
+                Mp = 100,
+                MpRegenPerInterval = 0,
+                MpRegenInterval = 60,
+                LayDownFramesToRecover = 24,
+                GetUpInvincibleFrames = 34,
+                GetUpFramesToRecover = 30,
+                Speed = 1.0f * BATTLE_DYNAMICS_FPS,
+                AccMagX = 0.10f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
+                AngYSpeed = 0.35f * StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
+                JumpAccMagY = 0.0f,
+                JumpStartupFrames = 2,
+                OnWallEnabled = false,
+                CrouchingEnabled = false,
+                CrouchingAtkEnabled = false,
+                VisionOffsetX = (48.0f),
+                VisionOffsetY = (16.0f),
+                VisionHalfHeight = (160.0f),
+                VisionTopRadius = (32.0f),
+                VisionBottomRadius = (64.0f),
+                HasVisionReaction = true,
+                VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
+                VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
+                CapsuleRadius = (24.0f),
+                CapsuleHalfHeight = (42.0f),
+                ShrinkedCapsuleRadius = (24.0f),
+                ShrinkedCapsuleHalfHeight = (30.0f),
+                LayDownCapsuleRadius = (24.0f),
+                LayDownCapsuleHalfHeight = (24.0f),
+                DyingCapsuleRadius = (24.0f),
+                DyingCapsuleHalfHeight = (24.0f),
+                DimmedCapsuleRadius = (24.0f),
+                DimmedCapsuleHalfHeight = (24.0f),
+                Hardness = 8,
+                ColliderDensity = 24.0f,
+                MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                GaugeIncWhenExhausted = 80,
+                Ifc = IfaceCat.Flesh,
+                PseudoKinematicFactor = 0.8f,
+                TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
+                InplacePromptYOffset = (48.0f),
             };
 
             /*
@@ -1263,12 +1368,25 @@ namespace JoltCSharp {
             BLACKSHOOTER1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter1RapidFireId);
             underlying.Add(BLACKSHOOTER1.SpeciesId, BLACKSHOOTER1);
 
+            // ACROBAT1
+            ACROBAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), BlackShooter1RapidFireId);
+            ACROBAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), BlackShooter1RapidFireId);
+            ACROBAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter1RapidFireId);
+            underlying.Add(ACROBAT1.SpeciesId, ACROBAT1);
+
             // BLACKSHOOTER2
             BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), BlackShooter2PistolId);
             BLACKSHOOTER2.AimingRayAtTarget = true;
             BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), BlackShooter2PistolId);
             BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter2PistolId);
             underlying.Add(BLACKSHOOTER2.SpeciesId, BLACKSHOOTER2);
+
+            // POLICEMAN1: the existing Atk1 shoot frames back a pistol shot; it has no jump/air attack need.
+            // Vision/aim numbers are copied from BLACKSHOOTER2 so the allied NPC actually hunts and fires.
+            POLICEMAN1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), BlackShooter2PistolId);
+            POLICEMAN1.AimingRayAtTarget = true;
+            POLICEMAN1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), BlackShooter2PistolId);
+            POLICEMAN1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter2PistolId);
 
             // DEFENSE_TOWER1
             // No "InitSkillTransit" here: the beam is bound in "PbCharactersOverride", next to the skill id it
@@ -1343,6 +1461,7 @@ namespace JoltCSharp {
 
             underlying.Add(RED_RIDINGHOOD.SpeciesId, RED_RIDINGHOOD);
             underlying.Add(GOLEM.SpeciesId, GOLEM);
+            underlying.Add(DEMONFIRESLIME.SpeciesId, DEMONFIRESLIME);
 
             // POLICE characters
             underlying.Add(PARIS_POLICE_CHIEF.SpeciesId, PARIS_POLICE_CHIEF);

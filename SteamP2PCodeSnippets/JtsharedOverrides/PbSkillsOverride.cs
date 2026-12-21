@@ -13,6 +13,11 @@ namespace JoltCSharp {
         // [DefenseTower1] The vision-guided dark beam fired from the emitter head; ids 1..15 and 9001 are taken, and
         // "PbPrimitives.AdhocBombId == 1042" is the last base reservation, hence 1043.
         public static uint DefenseTower1Beam1Id = 1043;
+        // [RedRidinghood] Slide/dash movement skills cloned from BladeGirl's movement skills; ids 1..15, 1024..1048
+        // and 9001 are taken, hence 1049..1051.
+        public static uint RedRidinghoodSlidingId = 1049;
+        public static uint RedRidinghoodDashingId = 1050;
+        public static uint RedRidinghoodInAirDashingId = 1051;
         /////////////////////////////////////////////////////////////////////////////////////////
         public PbSkillsOverride(PrimitiveConsts primitiveConsts) : base(primitiveConsts) {
         }
@@ -63,6 +68,10 @@ namespace JoltCSharp {
             BladeGirlDiverImpactHit1.MeleeHitSelfStunFrames = PbPrimitivesOverride.DEFAULT_MELEE_HIT_SELF_STUN_FRAMES;
             BladeGirlDiverImpactHit1.HitVfxAnimName = "MeleeSlashDive"; // downward ground-slam burst, see "MeleeSlash*.aseprite"
             BladeGirlGroundSlash1Hit1.Damage = 8;
+            // [M2-4] Atk1 must be able to make ordinary trash flinch (the old hardness 5 bounced off hardness-6
+            // trash, so the first hit landed without a reaction). The boss stays at hardness 8 and still ignores
+            // this; only the Armour + super finisher blow-up rule staggers it.
+            BladeGirlGroundSlash1Hit1.Hardness = 6;
             BladeGirlGroundSlash1Hit1.HitboxOffsetX = 24.5f; // "Atk1" f34: loose-red box 53..86 x 38..76 (995 px, 75.0%)
             BladeGirlGroundSlash1Hit1.HitboxOffsetY = 30.5f;
             BladeGirlGroundSlash1Hit1.HitboxHalfSizeX = 17f;
@@ -175,7 +184,10 @@ namespace JoltCSharp {
             "BaseBattle::validateLhsCharacterContact" likewise looks up "hits[3]"'s config when deciding whether to reject the
             character-vs-character contact. "hits[0..2]"'s values are therefore inert here -- they are set anyway so the four
             hits stay uniform and a future change of the burst shape cannot silently drop the flag.
-            The lunge is 1.2 * BATTLE_DYNAMICS_FPS == 72 px/s == 2.25 world units/s (4x the previous 0.3): that forward drive
+            "applySkillById" arms "frames_to_omit_soft_pushback" from "Skill.recovery_frames" at the cast, so with
+            "OmitSoftPushback = true" on every hit it stays active from the 0-th startup frame (frames_in_ch_state == 0) through
+            the whole 72-rdf skill.
+            The lunge is 2.4 * BATTLE_DYNAMICS_FPS == 144 px/s == 4.5 world units/s (2x the previous 1.2): that forward drive
             is what lets her slide THROUGH an enemy while "OmitSoftPushback" is in effect.
             "Skill.RecoveryFrames" == the clip length in rdf (1200 ms), the same way the other "Atk*" skills are tuned
             (e.g. "Atk3": 18 + 16 + 25 == 59 rdf == 981 ms == its clip length).
@@ -208,9 +220,9 @@ namespace JoltCSharp {
                 .SetHitboxOffsets(15.5f, 15f)
                 .SetHitboxHalfSizes(29f, 9f)
                 .SetPushbacks(0.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
-                // 4x the previous lunge (0.5 -> 2.0): the forward drive that carries her THROUGH an enemy, see the
+                // 2x the previous lunge (2.0 -> 4.0): the forward drive that carries her THROUGH an enemy, see the
                 // "SelfLockVel / OmitSoftPushback" note above.
-                .SetSelfLockVel(2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
+                .SetSelfLockVel(4.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
                 .SetOmitSoftPushback(true)
                 .SetRemainsUponHit(true)
                 .SetEmissionInduced(true) // [WARNING] MANDATORY on this one too -- without it "postPhysicsUpdateMTBarrier2" force-vanishes hits[0] on the first rdf after the cast (the cast pins "active_skill_hit" to 4, and 1 != 4)
@@ -229,7 +241,7 @@ namespace JoltCSharp {
                 .SetHitboxOffsets(5f, 16.5f)
                 .SetHitboxHalfSizes(30f, 12f)
                 .SetPushbacks(0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
-                .SetSelfLockVel(1.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 4x (0.3 -> 1.2)
+                .SetSelfLockVel(2.4f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 2x (1.2 -> 2.4)
                 .SetOmitSoftPushback(true)
                 .SetRemainsUponHit(true)
                 .SetMhType(MultiHitType.None)
@@ -247,7 +259,7 @@ namespace JoltCSharp {
                 .SetHitboxOffsets(1.5f, 21f)
                 .SetHitboxHalfSizes(35.5f, 9.5f)
                 .SetPushbacks(0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
-                .SetSelfLockVel(1.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 4x (0.3 -> 1.2)
+                .SetSelfLockVel(2.4f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 2x (1.2 -> 2.4)
                 .SetOmitSoftPushback(true)
                 .SetRemainsUponHit(true)
                 .SetMhType(MultiHitType.None)
@@ -268,7 +280,7 @@ namespace JoltCSharp {
                 .SetHitboxOffsets(4.5f, 18f)    // canvas x 5..50
                 .SetHitboxHalfSizes(22.5f, 12f) // canvas y 57.5..81.5
                 .SetPushbacks(0 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
-                .SetSelfLockVel(1.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 4x (0.3 -> 1.2); THIS is the one the engine reads, see the note above
+                .SetSelfLockVel(2.4f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 2x (1.2 -> 2.4); THIS is the one the engine reads, see the note above
                 .SetOmitSoftPushback(true)
                 .SetRemainsUponHit(true)
                 .SetEmissionInduced(true)
@@ -577,18 +589,122 @@ namespace JoltCSharp {
             DefenseTower1Beam1
                 .AddHit(DefenseTower1Beam1Hit1);
             underlying.Add(DefenseTower1Beam1.Id, DefenseTower1Beam1);
+
+            /*
+            [DemonFireSlime] Shipped tuning for the four-attack canal boss string. The base "PbSkills" entries
+            are the authoring skeleton; the hitboxes here are fitted to the 288x160 "DemonFireSlime.aseprite"
+            frames (canvas pixels, divided by "rectifyByPPU" below):
+            - Atk1 "d_cleave": arm sweep reaches ~150 px in front of the body axis.
+            - Atk2 "d_smash": both arms slam the ground, wider than Atk1.
+            - Atk3 "d_fire_breath": projectile spawns at the mouth, ~44 px above the feet.
+            - Atk4 "d_cast_spell": lobbed bomb, explosion radius ~28 px around the impact point.
+            */
+            var DemonFireSlimeCleave1 = underlying[PbPrimitivesOverride.DemonFireSlimeCleave1Id];
+            var DemonFireSlimeCleave1Hit1 = DemonFireSlimeCleave1.Hits[0];
+            DemonFireSlimeCleave1Hit1.Damage = 18;
+            DemonFireSlimeCleave1Hit1.HitboxOffsetX = 36f;
+            DemonFireSlimeCleave1Hit1.HitboxOffsetY = 38f;
+            DemonFireSlimeCleave1Hit1.HitboxHalfSizeX = 36f;
+            DemonFireSlimeCleave1Hit1.HitboxHalfSizeY = 28f;
+
+            var DemonFireSlimeSmash1 = underlying[PbPrimitivesOverride.DemonFireSlimeSmash1Id];
+            var DemonFireSlimeSmash1Hit1 = DemonFireSlimeSmash1.Hits[0];
+            DemonFireSlimeSmash1Hit1.Damage = 28;
+            DemonFireSlimeSmash1Hit1.HitboxOffsetX = 30f;
+            DemonFireSlimeSmash1Hit1.HitboxOffsetY = 28f;
+            DemonFireSlimeSmash1Hit1.HitboxHalfSizeX = 50f;
+            DemonFireSlimeSmash1Hit1.HitboxHalfSizeY = 34f;
+
+            var DemonFireSlimeFireBreath1 = underlying[PbPrimitivesOverride.DemonFireSlimeFireBreath1Id];
+            var DemonFireSlimeFireBreath1Hit1 = DemonFireSlimeFireBreath1.Hits[0];
+            DemonFireSlimeFireBreath1Hit1.Damage = 12;
+            DemonFireSlimeFireBreath1Hit1.HitboxOffsetX = 42f;
+            DemonFireSlimeFireBreath1Hit1.HitboxOffsetY = 46f;
+            DemonFireSlimeFireBreath1Hit1.HitboxHalfSizeX = 9f;
+            DemonFireSlimeFireBreath1Hit1.HitboxHalfSizeY = 9f;
+            DemonFireSlimeFireBreath1Hit1.Speed = 9.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+
+            var DemonFireSlimeCastSpell1 = underlying[PbPrimitivesOverride.DemonFireSlimeCastSpell1Id];
+            var DemonFireSlimeCastSpell1Hit2 = DemonFireSlimeCastSpell1.Hits[1];
+            DemonFireSlimeCastSpell1Hit2.Damage = 26;
+            DemonFireSlimeCastSpell1Hit2.HitboxHalfSizeX = 28f;
+            DemonFireSlimeCastSpell1Hit2.HitboxHalfSizeY = 28f;
+
+            /*
+            [RedRidinghood] Slide and dash skills, cloned from BladeGirl's movement skills so her cancel maps cannot leak
+            into RedRidinghood (BladeGirlSliding otherwise carries PatternB/DownB -> BladeGirlCrouchSlashId).
+            Keep BladeGirl's 21-rdf recovery and self-lock speed so the travel distance matches hers; the
+            RedRidinghood clips are longer, so their tail is not reached before the state ends.
+            */
+            var BladeGirlAirDashing = underlying[PbPrimitivesOverride.BladeGirlAirDashingId];
+            var RedRidinghoodSliding = new Skill(BladeGirlSliding) {
+                Id = RedRidinghoodSlidingId,
+                RecoveryFrames = 21,
+                RecoveryFramesOnBlock = 21,
+                RecoveryFramesOnHit = 21,
+                CancellableStFramesCompensation = 0,
+            };
+            RedRidinghoodSliding.Hits[0].CancelTransit.Clear();
+            underlying.Add(RedRidinghoodSliding.Id, RedRidinghoodSliding);
+            var RedRidinghoodInAirDashing = new Skill(BladeGirlAirDashing) {
+                Id = RedRidinghoodInAirDashingId,
+                RecoveryFrames = 21,
+                RecoveryFramesOnBlock = 21,
+                RecoveryFramesOnHit = 21,
+            };
+            underlying.Add(RedRidinghoodInAirDashing.Id, RedRidinghoodInAirDashing);
+            var RedRidinghoodDashing = new Skill(BladeGirlAirDashing) {
+                Id = RedRidinghoodDashingId,
+                RecoveryFrames = 21,
+                RecoveryFramesOnBlock = 21,
+                RecoveryFramesOnHit = 21,
+                BoundChState = CharacterState.Dashing,
+                AirDashQuotaDelta = 0,
+            };
+            var RedRidinghoodDashingHit1 = RedRidinghoodDashing.Hits[0];
+            RedRidinghoodDashingHit1.SelfLockVelX = 4.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+            RedRidinghoodDashingHit1.SelfLockVelY = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel;
+            RedRidinghoodDashingHit1.SelfLockVelYWhenFlying = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel;
+            RedRidinghoodDashingHit1.AnimName = "";
+            RedRidinghoodDashingHit1.VanishingAnimRdfCnt = 0;
+            underlying.Add(RedRidinghoodDashing.Id, RedRidinghoodDashing);
+
             var RedRidinghoodGroundPistol1 = underlying[PbPrimitivesOverride.RedRidinghoodGroundPistol1Id];
             var RedRidinghoodGroundPistol1Hit1 = RedRidinghoodGroundPistol1.Hits[0];
             RedRidinghoodGroundPistol1Hit1.StartupFrames = 12; // "Atk1" fires at the 6th frame (idx 5) out of 12.
             RedRidinghoodGroundPistol1.RecoveryFrames = RedRidinghoodGroundPistol1Hit1.StartupFrames + RedRidinghoodGroundPistol1Hit1.CooldownFrames;
             RedRidinghoodGroundPistol1.RecoveryFramesOnHit = RedRidinghoodGroundPistol1.RecoveryFrames;
             RedRidinghoodGroundPistol1.RecoveryFramesOnBlock = RedRidinghoodGroundPistol1.RecoveryFrames;
+            // Open the cancel window 2 rdf after startup and keep it open through the last cooldown rdf.
+            // The PatternB -> next-pistol cancel transit is inherited from PbSkills.
+            RedRidinghoodGroundPistol1Hit1.CancellableStFrame = RedRidinghoodGroundPistol1Hit1.StartupFrames + 2;
+            RedRidinghoodGroundPistol1Hit1.CancellableEdFrame = RedRidinghoodGroundPistol1Hit1.StartupFrames + RedRidinghoodGroundPistol1Hit1.CooldownFrames + 1;
+            RedRidinghoodGroundPistol1Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
+                RedRidinghoodSlidingId);
+            RedRidinghoodGroundPistol1Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, false, false, false, false),
+                RedRidinghoodDashingId);
+            RedRidinghoodGroundPistol1Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontEHoldB, false, false, false, false, false),
+                RedRidinghoodDashingId);
             var RedRidinghoodGroundPistol2 = underlying[PbPrimitivesOverride.RedRidinghoodGroundPistol2Id];
             var RedRidinghoodGroundPistol2Hit1 = RedRidinghoodGroundPistol2.Hits[0];
             RedRidinghoodGroundPistol2Hit1.StartupFrames = 15; // "Atk2" fires at the 7th frame (idx 6) out of 16.
             RedRidinghoodGroundPistol2.RecoveryFrames = RedRidinghoodGroundPistol2Hit1.StartupFrames + RedRidinghoodGroundPistol2Hit1.CooldownFrames;
             RedRidinghoodGroundPistol2.RecoveryFramesOnHit = RedRidinghoodGroundPistol2.RecoveryFrames;
             RedRidinghoodGroundPistol2.RecoveryFramesOnBlock = RedRidinghoodGroundPistol2.RecoveryFrames;
+            RedRidinghoodGroundPistol2Hit1.CancellableStFrame = RedRidinghoodGroundPistol2Hit1.StartupFrames + 2;
+            RedRidinghoodGroundPistol2Hit1.CancellableEdFrame = RedRidinghoodGroundPistol2Hit1.StartupFrames + RedRidinghoodGroundPistol2Hit1.CooldownFrames + 1;
+            RedRidinghoodGroundPistol2Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
+                RedRidinghoodSlidingId);
+            RedRidinghoodGroundPistol2Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontE, false, false, false, false, false),
+                RedRidinghoodDashingId);
+            RedRidinghoodGroundPistol2Hit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternFrontEHoldB, false, false, false, false, false),
+                RedRidinghoodDashingId);
             var RedRidinghoodGroundPistol3 = underlying[PbPrimitivesOverride.RedRidinghoodGroundPistol3Id];
             var RedRidinghoodGroundPistol3Hit1 = RedRidinghoodGroundPistol3.Hits[0];
             RedRidinghoodGroundPistol3Hit1.StartupFrames = 20; // "Atk3" fires at the 17th frame (idx 16) out of 25.
@@ -628,8 +744,16 @@ namespace JoltCSharp {
             RedRidinghoodGroundPistol2Hit1.AirLinearDamping = 0.5f;
             RedRidinghoodGroundPistol3Hit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             RedRidinghoodGroundPistol3Hit1.AirLinearDamping = 0.5f;
-            // [NOTE] "RedRidinghoodPistolAirId" has no entry in the skill table (engine-side skill), so there is
-            // nothing to assign here; it keeps its original values.
+            // [RedRidinghood] InAirAtk1 is a deep clone of the fully tuned ground Atk1 skill, with no cancel transit
+            // or cancel window on its bullet.
+            var RedRidinghoodPistolAir = new Skill(RedRidinghoodGroundPistol1) {
+                Id = PbPrimitivesOverride.RedRidinghoodPistolAirId,
+                BoundChState = CharacterState.InAirAtk1,
+            };
+            RedRidinghoodPistolAir.Hits[0].CancelTransit.Clear();
+            RedRidinghoodPistolAir.Hits[0].CancellableStFrame = 0;
+            RedRidinghoodPistolAir.Hits[0].CancellableEdFrame = 0;
+            underlying.Add(RedRidinghoodPistolAir.Id, RedRidinghoodPistolAir);
             HunterPistolHit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             HunterPistolHit1.AirLinearDamping = 0.5f;
             HunterPistolHit1.Damage = 4;
@@ -743,7 +867,3 @@ namespace JoltCSharp {
         }
     }
 }
-
-
-
-

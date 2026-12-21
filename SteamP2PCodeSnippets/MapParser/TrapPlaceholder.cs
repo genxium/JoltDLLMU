@@ -9,11 +9,10 @@ public class TrapPlaceholder : MonoBehaviour {
     public uint tpt;
     public OptionalInt quota;
 
-    public Vector3 initVel;
-
-    public Vector3 initAngVel;
+    public Vector3 initLinearVel;
+    public Vector3 initSpinAngVel;
+    public Vector3 initPrecessionAngVel;
     public OptionalInt cooldownRdfCount;
-    public Vector3 sliderAxis;
 
     public OptionalFloat pseudoKinematicFactor;
 
@@ -33,8 +32,21 @@ public class TrapPlaceholder : MonoBehaviour {
     public OptionalFloat limit2;
     public OptionalFloat limit3;
     public OptionalFloat limit4;
+    public OptionalFloat linearLimit1;
+    public OptionalFloat linearLimit2;
+    public OptionalFloat precessionLimit1;
+    public OptionalFloat precessionLimit2;
 
-    public bool initNotMoving; // thus only moves or rotates after triggered
+    // World-space center of the COM precession orbit. The trap's
+    // transform position remains the dynamic cabin's initial position.
+    public OptionalFloat precessionCenterX;
+    public OptionalFloat precessionCenterY;
+    public OptionalFloat precessionCenterZ;
+
+    public bool initNotMoving; // ConveyorBelt compatibility; rigid traps use initNotComMove/initNotSpin
+    public bool initNotSpin;
+    public bool initNotComMove;
+    public bool triggerReverseSpin;
 
     public MapColliderOptions colliderOptions;
 
@@ -72,21 +84,24 @@ public class TrapPlaceholder : MonoBehaviour {
             InitQZ = gameObject.transform.rotation.z,
             InitQW = gameObject.transform.rotation.w,
 
-            InitVelX = initVel.x,
-            InitVelY = initVel.y,
-            InitVelZ = initVel.z,
+            InitLinearVelX = initLinearVel.x,
+            InitLinearVelY = initLinearVel.y,
+            InitLinearVelZ = initLinearVel.z,
 
-            InitAngVelX = initAngVel.x,
-            InitAngVelY = initAngVel.y,
-            InitAngVelZ = initAngVel.z,
+            InitSpinAngVelX = initSpinAngVel.x,
+            InitSpinAngVelY = initSpinAngVel.y,
+            InitSpinAngVelZ = initSpinAngVel.z,
 
-            SliderAxisX = sliderAxis.x,
-            SliderAxisY = sliderAxis.y,
-            SliderAxisZ = sliderAxis.z,
+            InitPrecessionAngVelX = initPrecessionAngVel.x,
+            InitPrecessionAngVelY = initPrecessionAngVel.y,
+            InitPrecessionAngVelZ = initPrecessionAngVel.z,
 
             Destructible = destructible,
             AllowsRotationFromPhySys = allowsRotationFromPhySys,
             InitNotMoving = initNotMoving,
+            InitNotSpin = initNotSpin,
+            InitNotComMove = initNotComMove,
+            TriggerReverseSpin = triggerReverseSpin,
 
             BarrierAttr = colliderAttr,
         };
@@ -147,6 +162,34 @@ public class TrapPlaceholder : MonoBehaviour {
 
         if (limit4.configured) {
             ret.Limit4 = limit4.value;
+        }
+
+        if (linearLimit1.configured) {
+            ret.LinearLimit1 = linearLimit1.value;
+        }
+
+        if (linearLimit2.configured) {
+            ret.LinearLimit2 = linearLimit2.value;
+        }
+
+        if (precessionLimit1.configured) {
+            ret.PrecessionLimit1 = precessionLimit1.value;
+        }
+
+        if (precessionLimit2.configured) {
+            ret.PrecessionLimit2 = precessionLimit2.value;
+        }
+
+        if (precessionCenterX.configured) {
+            ret.PrecessionCenterX = precessionCenterX.value;
+        }
+
+        if (precessionCenterY.configured) {
+            ret.PrecessionCenterY = precessionCenterY.value;
+        }
+
+        if (precessionCenterZ.configured) {
+            ret.PrecessionCenterZ = precessionCenterZ.value;
         }
 
         var animatorChild = gameObject.GetComponentInChildren<Animator>();

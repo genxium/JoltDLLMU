@@ -31,8 +31,8 @@ namespace JoltCSharp {
                 return true;
             }
             bool res = base.lazyInit();
-            var SliderPlatformTrap = underlying[PbPrimitivesOverride.Instance.getUnderlying().Tpts.SlidingPlatform];
-            SliderPlatformTrap.Friction = (0.04f / PbPrimitivesOverride.Instance.getUnderlying().DefaultChFriction);
+            var RigidTrap = underlying[PbPrimitivesOverride.Instance.getUnderlying().Tpts.RigidToy];
+            RigidTrap.Friction = (0.04f / PbPrimitivesOverride.Instance.getUnderlying().DefaultChFriction);
 
             rectifyByPPU();
 

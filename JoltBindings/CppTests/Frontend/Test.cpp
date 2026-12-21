@@ -1,8 +1,9 @@
-﻿#include "TestHelper.h"
+#include "TestHelper.h"
 #include "DebugLog.h"
 
 #include "FrontendBattle.h"
 #include "NpcReactionConsts.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -361,7 +362,7 @@ RenderFrame* mockSliderTrapTestStartRdf1(google::protobuf::Arena* theAllocator) 
 
     auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
-    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
+    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
     
     startRdf->set_npc_id_counter(npcIdCounter);
@@ -449,7 +450,7 @@ RenderFrame* mockSliderTrapTestStartRdf2(google::protobuf::Arena* theAllocator) 
 
     auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
-    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
+    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     startRdf->set_npc_id_counter(npcIdCounter);
@@ -537,12 +538,12 @@ RenderFrame* mockSliderTrapTestStartRdf3(google::protobuf::Arena* theAllocator) 
 
     auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
-    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
+    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     auto dynamicTrap2 = startRdf->mutable_dynamic_traps(1);
     dynamicTrap2->set_id(43);
-    dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
+    dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     startRdf->set_npc_id_counter(npcIdCounter);
@@ -766,12 +767,12 @@ RenderFrame* mockRollbackChasingAlignTestStartRdf2(google::protobuf::Arena* theA
     int dynamicTrapCount = 0;
     auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
-    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
+    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     auto dynamicTrap2 = startRdf->mutable_dynamic_traps(1);
     dynamicTrap2->set_id(43);
-    dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
+    dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     startRdf->set_dynamic_trap_count(dynamicTrapCount);
@@ -1658,7 +1659,7 @@ RenderFrame* mockConveyorBeltTestStartRdf(google::protobuf::Arena* theAllocator)
 
     auto dynamicTrap2 = startRdf->mutable_dynamic_traps(1);
     dynamicTrap2->set_id(43);
-    dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().rotating_platform());
+    dynamicTrap2->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     startRdf->set_npc_id_counter(npcIdCounter);
@@ -1741,7 +1742,7 @@ RenderFrame* mockCrouchTestStartRdf(google::protobuf::Arena* theAllocator) {
 
     auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
-    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
+    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     startRdf->set_npc_id_counter(npcIdCounter);
@@ -2160,7 +2161,7 @@ RenderFrame* mockNpcSpawnerRdf2(google::protobuf::Arena* theAllocator) {
     return startRdf;
 }
 
-RenderFrame* mockRotatingPlatformForceCrouchingTestStartRdf(google::protobuf::Arena* theAllocator) {
+RenderFrame* mockRigidSpinForceCrouchingTestStartRdf(google::protobuf::Arena* theAllocator) {
     auto chSpecies = globalPrimitiveConsts->ch_species();
     const int roomCapacity = 1;
     auto* startRdf = TestHelper::NewPreallocatedRdf(roomCapacity, 8, 8, theAllocator);
@@ -2204,7 +2205,7 @@ RenderFrame* mockRotatingPlatformForceCrouchingTestStartRdf(google::protobuf::Ar
 
     auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
-    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rotating_platform());
+    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     startRdf->set_npc_id_counter(npcIdCounter);
@@ -2218,7 +2219,7 @@ RenderFrame* mockRotatingPlatformForceCrouchingTestStartRdf(google::protobuf::Ar
     return startRdf;
 }
 
-RenderFrame* mockRotatingPlatformForceCrouchingTestStartRdf2(google::protobuf::Arena* theAllocator) {
+RenderFrame* mockRigidSpinForceCrouchingTestStartRdf2(google::protobuf::Arena* theAllocator) {
     auto chSpecies = globalPrimitiveConsts->ch_species();
     const int roomCapacity = 1;
     auto* startRdf = TestHelper::NewPreallocatedRdf(roomCapacity, 8, 8, theAllocator);
@@ -2262,7 +2263,7 @@ RenderFrame* mockRotatingPlatformForceCrouchingTestStartRdf2(google::protobuf::A
 
     auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
-    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rotating_platform());
+    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     startRdf->set_npc_id_counter(npcIdCounter);
@@ -2444,7 +2445,7 @@ RenderFrame* mockTriggerTrapInteractionTestStartRdf(google::protobuf::Arena* the
 
     auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
-    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rotating_platform());
+    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     startRdf->set_npc_id_counter(npcIdCounter);
@@ -3051,7 +3052,7 @@ RenderFrame* mockTerrainSpikeStartRdf(google::protobuf::Arena* theAllocator) {
 
     auto dynamicTrap1 = startRdf->mutable_dynamic_traps(0);
     dynamicTrap1->set_id(42);
-    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().sliding_platform());
+    dynamicTrap1->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
     ++dynamicTrapCount;
 
     startRdf->set_npc_id_counter(npcIdCounter);
@@ -3858,6 +3859,15 @@ std::map<int, uint64_t> testCmds37 = {
     {1024, 0},
 };
 
+std::map<int, uint64_t> testCmds76 = {
+    {0, 0},
+    {63, 0},
+    {64, 1},
+    {294, 1},
+    {295, 0},
+    {1024, 0},
+};
+
 std::map<int, uint64_t> testCmds38 = {
     {0, 0},
     {59, 0},
@@ -4114,6 +4124,8 @@ std::unordered_map<int, WsReq*> incomingUpsyncSnapshotReqs23Intime;
 std::unordered_map<int, WsReq*> incomingUpsyncSnapshotReqs23Rollback;
 
 std::unordered_map<int, WsReq*> incomingUpsyncSnapshotReqs37Intime;
+
+std::unordered_map<int, WsReq*> incomingUpsyncSnapshotReqs76Intime;
 
 void initTest1Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
     auto* startRdf = mockStartRdf(theAllocator);
@@ -4765,7 +4777,7 @@ void initTest9Data(WsReq* initializerMapData, std::vector<std::vector<float>>& h
     initializerMapData->set_allocated_self_parsed_rdf(startRdf);
 
     auto trapConfigFromTiled1 = initializerMapData->add_trap_config_from_tile_list();
-    Vec3 initVel(3.f * globalPrimitiveConsts->battle_dynamics_fps(), 4.f * globalPrimitiveConsts->battle_dynamics_fps(), 0);
+    Vec3 initVel(3.f * globalPrimitiveConsts->battle_dynamics_fps(), 0.f, 0);
     trapConfigFromTiled1->set_id(startRdf->dynamic_traps(0).id());
     trapConfigFromTiled1->set_tpt(startRdf->dynamic_traps(0).tpt());
     trapConfigFromTiled1->set_linear_speed(initVel.Length());
@@ -4776,21 +4788,18 @@ void initTest9Data(WsReq* initializerMapData, std::vector<std::vector<float>>& h
     trapConfigFromTiled1->set_init_q_z(0);
     trapConfigFromTiled1->set_init_q_w(1);
 
-    trapConfigFromTiled1->set_init_vel_x(initVel.GetX());
-    trapConfigFromTiled1->set_init_vel_y(initVel.GetY());
-    trapConfigFromTiled1->set_init_vel_z(initVel.GetZ());
+    trapConfigFromTiled1->set_init_linear_vel_x(initVel.GetX());
+    trapConfigFromTiled1->set_init_linear_vel_y(initVel.GetY());
+    trapConfigFromTiled1->set_init_linear_vel_z(initVel.GetZ());
 
-    trapConfigFromTiled1->set_slider_axis_x(1);
-    trapConfigFromTiled1->set_slider_axis_y(0);
-    trapConfigFromTiled1->set_slider_axis_z(0);
 
     trapConfigFromTiled1->set_init_x(0);
     trapConfigFromTiled1->set_init_y(1500);
     trapConfigFromTiled1->set_init_z(0);
 
     trapConfigFromTiled1->set_cooldown_rdf_count(120);
-    trapConfigFromTiled1->set_limit_1(-500.0f);
-    trapConfigFromTiled1->set_limit_2(+500.0f);
+    trapConfigFromTiled1->set_linear_limit_1(-500.0f);
+    trapConfigFromTiled1->set_linear_limit_2(+500.0f);
 }
 
 void initTest10Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
@@ -5411,21 +5420,18 @@ void initTest16Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled2->set_init_q_z(0);
     trapConfigFromTiled2->set_init_q_w(1);
 
-    trapConfigFromTiled2->set_init_vel_x(initVel.GetX());
-    trapConfigFromTiled2->set_init_vel_y(initVel.GetY());
-    trapConfigFromTiled2->set_init_vel_z(initVel.GetZ());
+    trapConfigFromTiled2->set_init_linear_vel_x(initVel.GetX());
+    trapConfigFromTiled2->set_init_linear_vel_y(initVel.GetY());
+    trapConfigFromTiled2->set_init_linear_vel_z(initVel.GetZ());
 
-    trapConfigFromTiled2->set_slider_axis_x(4);
-    trapConfigFromTiled2->set_slider_axis_y(3);
-    trapConfigFromTiled2->set_slider_axis_z(0);
 
     trapConfigFromTiled2->set_init_x(+0);
     trapConfigFromTiled2->set_init_y(2000);
     trapConfigFromTiled2->set_init_z(0);
 
     trapConfigFromTiled2->set_cooldown_rdf_count(10);
-    trapConfigFromTiled2->set_limit_1(-100.f);
-    trapConfigFromTiled2->set_limit_2(+100.0f);
+    trapConfigFromTiled2->set_linear_limit_1(-100.f);
+    trapConfigFromTiled2->set_linear_limit_2(+100.0f);
 }
 
 void initTest17Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
@@ -5446,21 +5452,18 @@ void initTest17Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled1->set_init_q_w(1);
     trapConfigFromTiled1->set_friction(0.3f);
 
-    trapConfigFromTiled1->set_init_vel_x(initVel1.GetX());
-    trapConfigFromTiled1->set_init_vel_y(initVel1.GetY());
-    trapConfigFromTiled1->set_init_vel_z(initVel1.GetZ());
+    trapConfigFromTiled1->set_init_linear_vel_x(initVel1.GetX());
+    trapConfigFromTiled1->set_init_linear_vel_y(initVel1.GetY());
+    trapConfigFromTiled1->set_init_linear_vel_z(initVel1.GetZ());
 
-    trapConfigFromTiled1->set_slider_axis_x(1);
-    trapConfigFromTiled1->set_slider_axis_y(0);
-    trapConfigFromTiled1->set_slider_axis_z(0);
 
     trapConfigFromTiled1->set_init_x(0);
     trapConfigFromTiled1->set_init_y(105);
     trapConfigFromTiled1->set_init_z(0);
 
     trapConfigFromTiled1->set_cooldown_rdf_count(120);
-    trapConfigFromTiled1->set_limit_1(-300.0f);
-    trapConfigFromTiled1->set_limit_2(+300.0f);
+    trapConfigFromTiled1->set_linear_limit_1(-300.0f);
+    trapConfigFromTiled1->set_linear_limit_2(+300.0f);
 
     auto trapConfigFromTiled2 = initializerMapData->add_trap_config_from_tile_list();
     Vec3 initVel2(+1.f * globalPrimitiveConsts->battle_dynamics_fps(), 0.f * globalPrimitiveConsts->battle_dynamics_fps(), 0);
@@ -5474,21 +5477,18 @@ void initTest17Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled2->set_init_q_z(0);
     trapConfigFromTiled2->set_init_q_w(1);
 
-    trapConfigFromTiled2->set_init_vel_x(initVel2.GetX());
-    trapConfigFromTiled2->set_init_vel_y(initVel2.GetY());
-    trapConfigFromTiled2->set_init_vel_z(initVel2.GetZ());
+    trapConfigFromTiled2->set_init_linear_vel_x(initVel2.GetX());
+    trapConfigFromTiled2->set_init_linear_vel_y(initVel2.GetY());
+    trapConfigFromTiled2->set_init_linear_vel_z(initVel2.GetZ());
 
-    trapConfigFromTiled2->set_slider_axis_x(1);
-    trapConfigFromTiled2->set_slider_axis_y(0);
-    trapConfigFromTiled2->set_slider_axis_z(0);
 
     trapConfigFromTiled2->set_init_x(64);
     trapConfigFromTiled2->set_init_y(128);
     trapConfigFromTiled2->set_init_z(0);
 
     trapConfigFromTiled2->set_cooldown_rdf_count(120);
-    trapConfigFromTiled2->set_limit_1(-200.0f);
-    trapConfigFromTiled2->set_limit_2(+200.0f);
+    trapConfigFromTiled2->set_linear_limit_1(-200.0f);
+    trapConfigFromTiled2->set_linear_limit_2(+200.0f);
 }
 
 void initTest18Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
@@ -5509,21 +5509,18 @@ void initTest18Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled1->set_init_q_z(0);
     trapConfigFromTiled1->set_init_q_w(1);
 
-    trapConfigFromTiled1->set_init_vel_x(initVel1.GetX());
-    trapConfigFromTiled1->set_init_vel_y(initVel1.GetY());
-    trapConfigFromTiled1->set_init_vel_z(initVel1.GetZ());
+    trapConfigFromTiled1->set_init_linear_vel_x(initVel1.GetX());
+    trapConfigFromTiled1->set_init_linear_vel_y(initVel1.GetY());
+    trapConfigFromTiled1->set_init_linear_vel_z(initVel1.GetZ());
 
-    trapConfigFromTiled1->set_slider_axis_x(1);
-    trapConfigFromTiled1->set_slider_axis_y(0);
-    trapConfigFromTiled1->set_slider_axis_z(0);
 
     trapConfigFromTiled1->set_init_x(-40);
     trapConfigFromTiled1->set_init_y(105);
     trapConfigFromTiled1->set_init_z(0);
 
     trapConfigFromTiled1->set_cooldown_rdf_count(120);
-    trapConfigFromTiled1->set_limit_1(-20.0f);
-    trapConfigFromTiled1->set_limit_2(+20.0f);
+    trapConfigFromTiled1->set_linear_limit_1(-20.0f);
+    trapConfigFromTiled1->set_linear_limit_2(+20.0f);
 
     auto trapConfigFromTiled2 = initializerMapData->add_trap_config_from_tile_list();
     Vec3 initVel2(+2.f * globalPrimitiveConsts->battle_dynamics_fps(), 0.f * globalPrimitiveConsts->battle_dynamics_fps(), 0);
@@ -5537,21 +5534,18 @@ void initTest18Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled2->set_init_q_z(0);
     trapConfigFromTiled2->set_init_q_w(1);
 
-    trapConfigFromTiled2->set_init_vel_x(initVel2.GetX());
-    trapConfigFromTiled2->set_init_vel_y(initVel2.GetY());
-    trapConfigFromTiled2->set_init_vel_z(initVel2.GetZ());
+    trapConfigFromTiled2->set_init_linear_vel_x(initVel2.GetX());
+    trapConfigFromTiled2->set_init_linear_vel_y(initVel2.GetY());
+    trapConfigFromTiled2->set_init_linear_vel_z(initVel2.GetZ());
 
-    trapConfigFromTiled2->set_slider_axis_x(1);
-    trapConfigFromTiled2->set_slider_axis_y(0);
-    trapConfigFromTiled2->set_slider_axis_z(0);
 
     trapConfigFromTiled2->set_init_x(+40);
     trapConfigFromTiled2->set_init_y(150);
     trapConfigFromTiled2->set_init_z(0);
 
     trapConfigFromTiled2->set_cooldown_rdf_count(120);
-    trapConfigFromTiled2->set_limit_1(-20.0f);
-    trapConfigFromTiled2->set_limit_2(+20.0f);
+    trapConfigFromTiled2->set_linear_limit_1(-20.0f);
+    trapConfigFromTiled2->set_linear_limit_2(+20.0f);
 
     initializerMapData->set_allocated_self_parsed_rdf(startRdf);
     {
@@ -6146,9 +6140,9 @@ void initTest25Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled1->set_init_q_z(0);
     trapConfigFromTiled1->set_init_q_w(1);
 
-    trapConfigFromTiled1->set_init_vel_x(initVel1.GetX());
-    trapConfigFromTiled1->set_init_vel_y(initVel1.GetY());
-    trapConfigFromTiled1->set_init_vel_z(initVel1.GetZ());
+    trapConfigFromTiled1->set_init_linear_vel_x(initVel1.GetX());
+    trapConfigFromTiled1->set_init_linear_vel_y(initVel1.GetY());
+    trapConfigFromTiled1->set_init_linear_vel_z(initVel1.GetZ());
     
     trapConfigFromTiled1->set_init_x(0);
     trapConfigFromTiled1->set_init_y(256);
@@ -6166,13 +6160,10 @@ void initTest25Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled2->set_init_q_z(0);
     trapConfigFromTiled2->set_init_q_w(1);
 
-    trapConfigFromTiled2->set_init_ang_vel_x(initAngVel2.GetX());
-    trapConfigFromTiled2->set_init_ang_vel_y(initAngVel2.GetY());
-    trapConfigFromTiled2->set_init_ang_vel_z(initAngVel2.GetZ());
+    trapConfigFromTiled2->set_init_spin_ang_vel_x(initAngVel2.GetX());
+    trapConfigFromTiled2->set_init_spin_ang_vel_y(initAngVel2.GetY());
+    trapConfigFromTiled2->set_init_spin_ang_vel_z(initAngVel2.GetZ());
 
-    trapConfigFromTiled2->set_slider_axis_x(initHingeAxis.GetX());
-    trapConfigFromTiled2->set_slider_axis_y(initHingeAxis.GetY());
-    trapConfigFromTiled2->set_slider_axis_z(initHingeAxis.GetZ());
 
     trapConfigFromTiled2->set_init_x(320);
     trapConfigFromTiled2->set_init_y(512);
@@ -6199,21 +6190,18 @@ void initTest26Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled1->set_init_q_z(0);
     trapConfigFromTiled1->set_init_q_w(1);
 
-    trapConfigFromTiled1->set_init_vel_x(initVel.GetX());
-    trapConfigFromTiled1->set_init_vel_y(initVel.GetY());
-    trapConfigFromTiled1->set_init_vel_z(initVel.GetZ());
+    trapConfigFromTiled1->set_init_linear_vel_x(initVel.GetX());
+    trapConfigFromTiled1->set_init_linear_vel_y(initVel.GetY());
+    trapConfigFromTiled1->set_init_linear_vel_z(initVel.GetZ());
 
-    trapConfigFromTiled1->set_slider_axis_x(1);
-    trapConfigFromTiled1->set_slider_axis_y(0);
-    trapConfigFromTiled1->set_slider_axis_z(0);
 
     trapConfigFromTiled1->set_init_x(700);
     trapConfigFromTiled1->set_init_y(188);
     trapConfigFromTiled1->set_init_z(0);
 
     trapConfigFromTiled1->set_cooldown_rdf_count(120);
-    trapConfigFromTiled1->set_limit_1(-100.0f);
-    trapConfigFromTiled1->set_limit_2(+100.0f);
+    trapConfigFromTiled1->set_linear_limit_1(-100.0f);
+    trapConfigFromTiled1->set_linear_limit_2(+100.0f);
 }
 
 void initTest27Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
@@ -6293,7 +6281,7 @@ void initTest31Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
 }
 
 void initTest32Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
-    auto startRdf = mockRotatingPlatformForceCrouchingTestStartRdf(theAllocator);
+    auto startRdf = mockRigidSpinForceCrouchingTestStartRdf(theAllocator);
     TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
     initializerMapData->set_allocated_self_parsed_rdf(startRdf);
 
@@ -6308,9 +6296,9 @@ void initTest32Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled1->set_init_q_z(0);
     trapConfigFromTiled1->set_init_q_w(1);
 
-    trapConfigFromTiled1->set_init_ang_vel_x(initAngVel1.GetX());
-    trapConfigFromTiled1->set_init_ang_vel_y(initAngVel1.GetY());
-    trapConfigFromTiled1->set_init_ang_vel_z(initAngVel1.GetZ());
+    trapConfigFromTiled1->set_init_spin_ang_vel_x(initAngVel1.GetX());
+    trapConfigFromTiled1->set_init_spin_ang_vel_y(initAngVel1.GetY());
+    trapConfigFromTiled1->set_init_spin_ang_vel_z(initAngVel1.GetZ());
 
     trapConfigFromTiled1->set_init_x(0);
     trapConfigFromTiled1->set_init_y(154);
@@ -6318,7 +6306,7 @@ void initTest32Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
 }
 
 void initTest33Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
-    auto startRdf = mockRotatingPlatformForceCrouchingTestStartRdf2(theAllocator);
+    auto startRdf = mockRigidSpinForceCrouchingTestStartRdf2(theAllocator);
     TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
     initializerMapData->set_allocated_self_parsed_rdf(startRdf);
 
@@ -6333,9 +6321,9 @@ void initTest33Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled1->set_init_q_z(0);
     trapConfigFromTiled1->set_init_q_w(1);
 
-    trapConfigFromTiled1->set_init_ang_vel_x(initAngVel1.GetX());
-    trapConfigFromTiled1->set_init_ang_vel_y(initAngVel1.GetY());
-    trapConfigFromTiled1->set_init_ang_vel_z(initAngVel1.GetZ());
+    trapConfigFromTiled1->set_init_spin_ang_vel_x(initAngVel1.GetX());
+    trapConfigFromTiled1->set_init_spin_ang_vel_y(initAngVel1.GetY());
+    trapConfigFromTiled1->set_init_spin_ang_vel_z(initAngVel1.GetZ());
 
     trapConfigFromTiled1->set_init_x(0);
     trapConfigFromTiled1->set_init_y(154);
@@ -6656,13 +6644,10 @@ void initTest36Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled1->set_init_q_z(0);
     trapConfigFromTiled1->set_init_q_w(1);
 
-    trapConfigFromTiled1->set_init_ang_vel_x(initAngVel1.GetX());
-    trapConfigFromTiled1->set_init_ang_vel_y(initAngVel1.GetY());
-    trapConfigFromTiled1->set_init_ang_vel_z(initAngVel1.GetZ());
+    trapConfigFromTiled1->set_init_spin_ang_vel_x(initAngVel1.GetX());
+    trapConfigFromTiled1->set_init_spin_ang_vel_y(initAngVel1.GetY());
+    trapConfigFromTiled1->set_init_spin_ang_vel_z(initAngVel1.GetZ());
 
-    trapConfigFromTiled1->set_slider_axis_x(initHingeAxis.GetX());
-    trapConfigFromTiled1->set_slider_axis_y(initHingeAxis.GetY());
-    trapConfigFromTiled1->set_slider_axis_z(initHingeAxis.GetZ());
 
     trapConfigFromTiled1->set_init_x(128);
     trapConfigFromTiled1->set_init_y(1024);
@@ -6807,6 +6792,142 @@ void initTest37Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
             peerUpsyncSnapshot->add_cmd_list(0);
         }
         incomingUpsyncSnapshotReqs37Intime[receivedTimerRdfId] = req;
+    }
+}
+
+void initTest76Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
+    auto startRdf = mockDef1Rdf(theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    {
+        int receivedEdIfdId = 2;
+        int receivedStIfdId = 0;
+        int receivedTimerRdfId = globalPrimitiveConsts->starting_render_frame_id() + 2;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(0);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
+    }
+    {
+        int receivedEdIfdId = 6;
+        int receivedStIfdId = 2;
+        int receivedTimerRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(receivedStIfdId) - 1;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(0);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
+    }
+    {
+        int receivedEdIfdId = 17;
+        int receivedStIfdId = 6;
+        int receivedTimerRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(receivedStIfdId) - 1;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(0);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
+    }
+    {
+        int receivedEdIfdId = 33;
+        int receivedStIfdId = 17;
+        int receivedTimerRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(receivedStIfdId) - 1;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(32);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
+    }
+    {
+        int receivedEdIfdId = 48;
+        int receivedStIfdId = 33;
+        int receivedTimerRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(receivedStIfdId) - 1;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(32);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
+    }
+    {
+        int receivedEdIfdId = 58;
+        int receivedStIfdId = 48;
+        int receivedTimerRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(receivedStIfdId) - 1;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(0);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
+    }
+    {
+        int receivedEdIfdId = 59;
+        int receivedStIfdId = 58;
+        int receivedTimerRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(receivedStIfdId) - 1;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(32);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
+    }
+    {
+        int receivedEdIfdId = 69;
+        int receivedStIfdId = 59;
+        int receivedTimerRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(receivedStIfdId) - 1;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(0);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
+    }
+    {
+        int receivedEdIfdId = 71;
+        int receivedStIfdId = 69;
+        int receivedTimerRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(receivedStIfdId) - 1;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(32);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
+    }
+    {
+        int receivedEdIfdId = 128;
+        int receivedStIfdId = 71;
+        int receivedTimerRdfId = BaseBattle::ConvertToFirstUsedRenderFrameId(receivedStIfdId) - 1;
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        req->set_join_index(2);
+        auto peerUpsyncSnapshot = req->mutable_upsync_snapshot();
+        peerUpsyncSnapshot->set_st_ifd_id(receivedStIfdId);
+        for (int ifdId = receivedStIfdId; ifdId < receivedEdIfdId; ifdId++) {
+            peerUpsyncSnapshot->add_cmd_list(0);
+        }
+        incomingUpsyncSnapshotReqs76Intime[receivedTimerRdfId] = req;
     }
 }
 
@@ -6992,7 +7113,7 @@ void initTest43Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled1->set_limit_2(+6.0f);
     trapConfigFromTiled1->set_limit_3(4.0f *globalPrimitiveConsts->battle_dynamics_fps() * globalPrimitiveConsts->battle_dynamics_fps());
     trapConfigFromTiled1->set_limit_4(0.01f);
-    trapConfigFromTiled1->set_slider_axis_y(+1.0f);
+    trapConfigFromTiled1->set_init_linear_vel_y(+1.0f);
     trapConfigFromTiled1->set_init_not_moving(true);
 
     auto trapConfigFromTiled2 = initializerMapData->add_trap_config_from_tile_list();
@@ -7040,21 +7161,19 @@ void initTest44Data(WsReq* initializerMapData, std::vector<std::vector<float>>& 
     trapConfigFromTiled1->set_init_q_z(0);
     trapConfigFromTiled1->set_init_q_w(1);
 
-    trapConfigFromTiled1->set_init_vel_x(initVel.GetX());
-    trapConfigFromTiled1->set_init_vel_y(initVel.GetY());
-    trapConfigFromTiled1->set_init_vel_z(initVel.GetZ());
+    trapConfigFromTiled1->set_init_linear_vel_x(initVel.GetX());
+    trapConfigFromTiled1->set_init_linear_vel_y(initVel.GetY());
+    trapConfigFromTiled1->set_init_linear_vel_z(initVel.GetZ());
 
-    trapConfigFromTiled1->set_slider_axis_x(1);
-    trapConfigFromTiled1->set_slider_axis_y(0);
-    trapConfigFromTiled1->set_slider_axis_z(0);
 
     trapConfigFromTiled1->set_init_x(100);
     trapConfigFromTiled1->set_init_y(130);
     trapConfigFromTiled1->set_init_z(0);
 
+    trapConfigFromTiled1->set_friction(0.09f / globalPrimitiveConsts->default_ch_friction());
     trapConfigFromTiled1->set_cooldown_rdf_count(120);
-    trapConfigFromTiled1->set_limit_1(-30.0f);
-    trapConfigFromTiled1->set_limit_2(+30.0f);
+    trapConfigFromTiled1->set_linear_limit_1(-30.0f);
+    trapConfigFromTiled1->set_linear_limit_2(+30.0f);
 
     {
         auto* barrierAttr = trapConfigFromTiled1->mutable_barrier_attr();
@@ -11845,7 +11964,7 @@ bool runTestCase40(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 != flatToDownstairsTransitRdfId);
     JPH_ASSERT(0 != downstairsToGroundTransitRdfId);
     JPH_ASSERT(0 != groundToStairsPTransitRdfId);
-    JPH_ASSERT(0 != stairsPToFlatTransitRdfId); // [REMINDER] BeforeÃ‚Â theÃ‚Â fixÃ‚Â ofÃ‚Â "BaseBattle::rectifyGroundNormal",Ã‚Â thisÃ‚Â seeminglyÃ‚Â trivialÃ‚Â assertionÃ‚Â wouldÃ‚Â fail.
+    JPH_ASSERT(0 != stairsPToFlatTransitRdfId);
 
     std::cout << "Passed TestCase40: Basic regular slope mechanics\n" << std::endl;
     theAllocator->Reset();
@@ -14533,6 +14652,108 @@ bool runTestCase75(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     return true;
 }
 
+bool runTestCase76(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    /*
+    [TESTCASE] TestCase37 releases "up" before its Def1Broken countdown ends, so its broken exit goes
+    through Idle1/Walking. This case keeps "up" held for the whole broken window to assert that
+    Def1 -> Def1Broken zeroes the quota and restarts frames_in_ch_state, that Def1Broken -> Def1 is
+    direct with the quota replenished, and that releasing "up" cancels Def1 with the quota zeroed and
+    frames_in_ch_state restarted.
+    */
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTest76Data(initializerMapData, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = 320;
+    int newChaserRdfId = 0, newUdpLcacIfdId = -1, maxPlayerInputFrontId = 0, minPlayerInputFrontId = 0;
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+    int firstDef1StartedRdfId = 0;
+    int firstDef1BrokenRdfId = 0;
+    int firstDef1BrokenRecoveredRdfId = 0;
+    int firstDef1CancelledRdfId = 0;
+    CharacterState oldP1ChdState = Idle1;
+
+    while (loopRdfCnt > outerTimerRdfId) {
+        if (incomingUpsyncSnapshotReqs76Intime.count(outerTimerRdfId)) {
+            auto req = incomingUpsyncSnapshotReqs76Intime[outerTimerRdfId];
+            auto peerUpsyncSnapshot = req->upsync_snapshot();
+            reusedBattle->OnUpsyncSnapshotReceived(req->join_index(), peerUpsyncSnapshot, &newChaserRdfId, &newUdpLcacIfdId, &maxPlayerInputFrontId, &minPlayerInputFrontId);
+        }
+
+        uint64_t inSingleInput = getSelfCmdByRdfId(testCmds76, outerTimerRdfId);
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId);
+        if (!cmdInjected) {
+            std::cerr << "TestCase76/Failed to inject cmd for outerTimerRdfId=" << outerTimerRdfId << ", inSingleInput=" << inSingleInput << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+
+        RenderFrame* outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        auto& p1 = outerTimerRdf->players(0);
+        auto& p1Chd = p1.chd();
+        auto& p1Cc = characterConfigs.at(p1Chd.species_id());
+        CharacterState curState = p1Chd.ch_state();
+
+        if (0 == firstDef1StartedRdfId && Idle1 == oldP1ChdState && Def1 == curState) {
+            firstDef1StartedRdfId = outerTimerRdfId;
+        }
+
+        if (0 != firstDef1StartedRdfId && 0 == firstDef1BrokenRdfId) {
+            if (Def1 == oldP1ChdState && 0 < p1Chd.def1_broken_rdf_countdown()) {
+                firstDef1BrokenRdfId = outerTimerRdfId;
+                JPH_ASSERT(Def1 == oldP1ChdState);
+                JPH_ASSERT(atkedSet.count(curState));
+                JPH_ASSERT(0 == p1Chd.remaining_def1_quota());
+                JPH_ASSERT(0 == p1Chd.frames_in_ch_state());
+                JPH_ASSERT(0 < p1Chd.def1_broken_rdf_countdown());
+                JPH_ASSERT(p1Chd.def1_broken_rdf_countdown() == p1Chd.frames_to_recover());
+            }
+        } else if (0 != firstDef1BrokenRdfId && 0 == firstDef1BrokenRecoveredRdfId) {
+            if (!atkedSet.count(curState)) {
+                firstDef1BrokenRecoveredRdfId = outerTimerRdfId;
+                JPH_ASSERT(Def1 == curState);
+                JPH_ASSERT(0 == p1Chd.def1_broken_rdf_countdown());
+                JPH_ASSERT(0 == p1Chd.frames_in_ch_state());
+                JPH_ASSERT(0 == p1Chd.frames_to_recover());
+                JPH_ASSERT(p1Cc.default_def1_quota() == p1Chd.remaining_def1_quota());
+                JPH_ASSERT(1 == inSingleInput);
+            } else {
+                JPH_ASSERT(1 == inSingleInput);
+                JPH_ASSERT(0 < p1Chd.def1_broken_rdf_countdown());
+            }
+        }
+
+        if (0 != firstDef1BrokenRecoveredRdfId && 0 == firstDef1CancelledRdfId) {
+            if (Def1 == oldP1ChdState && Def1 != curState) {
+                firstDef1CancelledRdfId = outerTimerRdfId;
+                JPH_ASSERT(0 == inSingleInput);
+                JPH_ASSERT(Idle1 == curState);
+                JPH_ASSERT(0 == p1Chd.frames_in_ch_state());
+                JPH_ASSERT(0 == p1Chd.remaining_def1_quota());
+                JPH_ASSERT(0 == p1Chd.frames_to_recover());
+            }
+        }
+
+        oldP1ChdState = curState;
+        outerTimerRdfId++;
+    }
+
+    JPH_ASSERT(0 != firstDef1StartedRdfId);
+    JPH_ASSERT(0 != firstDef1BrokenRdfId);
+    JPH_ASSERT(0 != firstDef1BrokenRecoveredRdfId);
+    JPH_ASSERT(0 != firstDef1CancelledRdfId);
+    std::cout << "TestCase76/def1Started=" << firstDef1StartedRdfId << ", def1Broken=" << firstDef1BrokenRdfId
+              << ", def1BrokenRecovered=" << firstDef1BrokenRecoveredRdfId
+              << ", def1Cancelled=" << firstDef1CancelledRdfId << std::endl;
+
+    std::cout << "Passed TestCase76: Def1Broken returns directly to Def1 with quota replenished while up is held, and releasing up cancels Def1 with quota zeroed\n" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
 /*
 [CASES] "FrontendBattle::ProduceDownsyncSnapshot" is the frontend's downsync snapshot producer.
 Its "DownsyncSnapshot" borrows "ref_rdf" / "ref_step_result" / every "ifd_batch" entry from the
@@ -14736,6 +14957,627 @@ bool runTestCase66(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         exit(1);
     }
     std::cout << "Passed TestCase66: frontend downsync snapshot production borrows ring cells and releases them\n" << std::endl;
+    return true;
+}
+
+static bool probeRigidPrecessionScenario(FrontendBattle* battle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator, float& outMaxRadiusErr, float& outMaxSpeedErr) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockSliderTrapTestStartRdf1(theAllocator);
+    auto* startTrap = startRdf->mutable_dynamic_traps(0);
+    startTrap->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    const float centerX = 0.0f, centerY = 1500.0f, centerZ = 100.0f, radius = 100.0f;
+    const float omegaPerAxis = 2.0f * 3.14159265358979323846f * globalPrimitiveConsts->battle_dynamics_fps() / 720.0f; // half orbit over the 360 rdf below
+    const Vec3 omega(0.0f, omegaPerAxis, omegaPerAxis); // perpendicular to the initial X radius
+    auto* cfg = initializerMapData->add_trap_config_from_tile_list();
+    cfg->set_id(startTrap->id());
+    cfg->set_tpt(startTrap->tpt());
+    cfg->set_box_half_size_x(16.0f);
+    cfg->set_box_half_size_y(16.0f);
+    cfg->set_init_x(centerX + radius);
+    cfg->set_init_y(centerY);
+    cfg->set_init_z(centerZ);
+    cfg->set_init_q_x(0.0f);
+    cfg->set_init_q_y(0.0f);
+    cfg->set_init_q_z(0.0f);
+    cfg->set_init_q_w(1.0f);
+    cfg->set_precession_center_x(centerX);
+    cfg->set_precession_center_y(centerY);
+    cfg->set_precession_center_z(centerZ);
+    cfg->set_init_precession_ang_vel_x(omega.GetX());
+    cfg->set_init_precession_ang_vel_y(omega.GetY());
+    cfg->set_init_precession_ang_vel_z(omega.GetZ());
+
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    bool ok = true;
+    float maxRadiusErr = 0.0f, maxSpeedErr = 0.0f;
+    float maxAbsVelZ = 0.0f;
+    int prevFrames = -1;
+    for (int i = 0; i < 360; ++i) {
+        int newChaserRdfId = 0;
+        if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(battle);
+        auto* rdf = battle->rdfBuffer.GetByFrameId(battle->timerRdfId);
+        if (nullptr == rdf || 0 >= rdf->dynamic_trap_count()) {
+            ok = false;
+            break;
+        }
+        const auto& tp = rdf->dynamic_traps(0);
+        const float dx = tp.x() - centerX;
+        const float dy = tp.y() - centerY;
+        const float dz = tp.z() - centerZ;
+        const float r = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const float speed = std::sqrt(tp.vel_x() * tp.vel_x() + tp.vel_y() * tp.vel_y() + tp.vel_z() * tp.vel_z());
+        const float radialSpeed = (r > 1.0e-6f ? (dx * tp.vel_x() + dy * tp.vel_y() + dz * tp.vel_z()) / r : 0.0f);
+        const float expectedSpeed = omega.Length() * radius;
+        maxRadiusErr = std::max(maxRadiusErr, std::fabs(r - radius));
+        maxSpeedErr = std::max(maxSpeedErr, std::fabs(speed - expectedSpeed));
+        maxAbsVelZ = std::max(maxAbsVelZ, std::fabs(tp.vel_z()));
+
+        if (2 <= i) {
+            if (std::fabs(r - radius) > 2.0f || std::fabs(speed - expectedSpeed) > 2.0f || std::fabs(radialSpeed) > 5.0f) ok = false;
+            if (TrapState::TpWalking != tp.trap_state()) ok = false;
+            if (0.0f != tp.q_x() || 0.0f != tp.q_y() || 0.0f != tp.q_z() || 1.0f != tp.q_w()) ok = false;
+        }
+        if (prevFrames >= 0 && tp.frames_in_trap_state() < prevFrames) ok = false;
+        prevFrames = tp.frames_in_trap_state();
+    }
+    if (prevFrames <= 0 || maxAbsVelZ <= 0.0f) ok = false;
+    outMaxRadiusErr = maxRadiusErr;
+    outMaxSpeedErr = maxSpeedErr;
+    return ok;
+}
+
+static bool probeFerrisWheelTriggerReversal(FrontendBattle* battle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator, bool rigidMode) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockTriggerTrapInteractionTestStartRdf(theAllocator);
+    auto* startTrap = startRdf->mutable_dynamic_traps(0);
+    startTrap->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    auto* triggerCfg = initializerMapData->add_trigger_config_from_tile_list();
+    triggerCfg->set_id(startRdf->triggers(0).id());
+    triggerCfg->set_trt(startRdf->triggers(0).trt());
+    triggerCfg->set_delayed_frames((globalPrimitiveConsts->battle_dynamics_fps() >> 1));
+    triggerCfg->set_sub_cycle_trigger_frames(20);
+    triggerCfg->set_init_q_x(0);
+    triggerCfg->set_init_q_y(0);
+    triggerCfg->set_init_q_z(0);
+    triggerCfg->set_init_q_w(1);
+    triggerCfg->set_quota(12);
+    triggerCfg->set_box_half_size_x(30.0f);
+    triggerCfg->set_box_half_size_y(50.0f);
+    triggerCfg->set_recovery_frames(120);
+    triggerCfg->set_new_revival_x(startRdf->triggers(0).x());
+    triggerCfg->set_new_revival_y(startRdf->triggers(0).y());
+
+    const float centerX = 128.0f, centerY = 1500.0f, radius = 100.0f, omega = 1.0f;
+    auto* cfg = initializerMapData->add_trap_config_from_tile_list();
+    cfg->set_id(startTrap->id());
+    cfg->set_tpt(startTrap->tpt());
+    cfg->set_box_half_size_x(16.0f);
+    cfg->set_box_half_size_y(16.0f);
+    cfg->set_init_x(centerX + radius);
+    cfg->set_init_y(centerY);
+    cfg->set_init_z(0.0f);
+    cfg->set_init_q_x(0.0f);
+    cfg->set_init_q_y(0.0f);
+    cfg->set_init_q_z(0.0f);
+    cfg->set_init_q_w(1.0f);
+    cfg->set_precession_center_x(centerX);
+    cfg->set_precession_center_y(centerY);
+    cfg->set_precession_center_z(0.0f);
+    cfg->set_init_precession_ang_vel_z(omega);
+    if (rigidMode) {
+        cfg->set_init_spin_ang_vel_x(2.0f);
+        cfg->set_init_not_spin(true);
+        cfg->set_init_not_com_move(true);
+        cfg->set_trigger_reverse_spin(true);
+    } else {
+        cfg->set_init_not_moving(true);
+    }
+    cfg->set_subscribes_to_trigger_id(startRdf->triggers(0).id());
+
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int startId = globalPrimitiveConsts->starting_render_frame_id();
+    int prevQuota = 12, tickCnt = 0;
+    bool ok = true, sawIdleBeforeFirstTick = false;
+    for (int rdfId = startId; rdfId < startId + 600 && tickCnt < 2; ++rdfId) {
+        int newChaserRdfId = 0;
+        uint64_t inSingleInput = getSelfCmdByRdfId(testCmds36, rdfId);
+        if (!FRONTEND_UpsertSelfCmd(battle, inSingleInput, &newChaserRdfId)) {
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(battle);
+        auto* rdf = battle->rdfBuffer.GetByFrameId(rdfId);
+        if (nullptr == rdf || 0 >= rdf->dynamic_trap_count() || 0 >= rdf->trigger_count()) {
+            ok = false;
+            break;
+        }
+        const auto& tp = rdf->dynamic_traps(0);
+        const int quota = rdf->triggers(0).quota();
+        const float speed = std::sqrt(tp.vel_x() * tp.vel_x() + tp.vel_y() * tp.vel_y() + tp.vel_z() * tp.vel_z());
+        const float angSpeed = std::sqrt(tp.ang_vel_x() * tp.ang_vel_x() + tp.ang_vel_y() * tp.ang_vel_y() + tp.ang_vel_z() * tp.ang_vel_z());
+        if (0 == tickCnt && quota == prevQuota) {
+            if (TrapState::TpIdle != tp.trap_state() || speed > 1.0f || (rigidMode && angSpeed > 0.01f)) ok = false;
+            sawIdleBeforeFirstTick = true;
+        }
+        if (quota < prevQuota) {
+            ++tickCnt;
+            const Vec3 radiusVec(tp.x() - centerX, tp.y() - centerY, tp.z());
+            const Vec3 baseVel = (Vec3(0, 0, omega)).Cross(radiusVec);
+            const float dirDot = tp.vel_x() * baseVel.GetX() + tp.vel_y() * baseVel.GetY() + tp.vel_z() * baseVel.GetZ();
+            if (1 == tickCnt) {
+                if (TrapState::TpWalking != tp.trap_state() || dirDot <= 0.0f) ok = false;
+                if (rigidMode && tp.ang_vel_x() <= 0.0f) ok = false;
+            } else {
+                if (TrapState::TpWalking != tp.trap_state() || dirDot >= 0.0f) ok = false;
+                if (rigidMode && tp.ang_vel_x() >= 0.0f) ok = false;
+            }
+        }
+        prevQuota = quota;
+    }
+    return ok && sawIdleBeforeFirstTick && 2 == tickCnt;
+}
+
+static bool probeRigidSpinPrecession(FrontendBattle* battle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockSliderTrapTestStartRdf1(theAllocator);
+    auto* startTrap = startRdf->mutable_dynamic_traps(0);
+    startTrap->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    const float centerX = 0.0f, centerY = 1500.0f, centerZ = 100.0f, radius = 100.0f;
+    const float omegaPerAxis = 2.0f * 3.14159265358979323846f * globalPrimitiveConsts->battle_dynamics_fps() / 720.0f;
+    const Vec3 precessionVel(0.0f, omegaPerAxis, omegaPerAxis);
+    const float spinSpeed = 2.0f;
+    auto* cfg = initializerMapData->add_trap_config_from_tile_list();
+    cfg->set_id(startTrap->id());
+    cfg->set_tpt(startTrap->tpt());
+    cfg->set_box_half_size_x(16.0f);
+    cfg->set_box_half_size_y(16.0f);
+    cfg->set_init_x(centerX + radius);
+    cfg->set_init_y(centerY);
+    cfg->set_init_z(centerZ);
+    cfg->set_init_q_x(0.0f);
+    cfg->set_init_q_y(0.0f);
+    cfg->set_init_q_z(0.0f);
+    cfg->set_init_q_w(1.0f);
+    cfg->set_precession_center_x(centerX);
+    cfg->set_precession_center_y(centerY);
+    cfg->set_precession_center_z(centerZ);
+    cfg->set_init_precession_ang_vel_x(precessionVel.GetX());
+    cfg->set_init_precession_ang_vel_y(precessionVel.GetY());
+    cfg->set_init_precession_ang_vel_z(precessionVel.GetZ());
+    cfg->set_init_spin_ang_vel_x(spinSpeed);
+
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    bool ok = true;
+    float maxRadiusErr = 0.0f, maxSpeedErr = 0.0f, maxSpinErr = 0.0f, maxAbsZDiff = 0.0f;
+    const float expectedSpeed = precessionVel.Length() * radius;
+    int prevFrames = -1;
+    for (int i = 0; i < 360; ++i) {
+        int newChaserRdfId = 0;
+        if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(battle);
+        auto* rdf = battle->rdfBuffer.GetByFrameId(battle->timerRdfId);
+        if (nullptr == rdf || 0 >= rdf->dynamic_trap_count()) {
+            ok = false;
+            break;
+        }
+        const auto& tp = rdf->dynamic_traps(0);
+        const float dx = tp.x() - centerX;
+        const float dy = tp.y() - centerY;
+        const float dz = tp.z() - centerZ;
+        const float r = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const float speed = std::sqrt(tp.vel_x() * tp.vel_x() + tp.vel_y() * tp.vel_y() + tp.vel_z() * tp.vel_z());
+        maxRadiusErr = std::max(maxRadiusErr, std::fabs(r - radius));
+        maxSpeedErr = std::max(maxSpeedErr, std::fabs(speed - expectedSpeed));
+        maxSpinErr = std::max(maxSpinErr, std::fabs(tp.ang_vel_x() - spinSpeed));
+        maxAbsZDiff = std::max(maxAbsZDiff, std::fabs(dz));
+        if (2 <= i) {
+            if (std::fabs(r - radius) > 2.0f || std::fabs(speed - expectedSpeed) > 2.0f) ok = false;
+            if (std::fabs(tp.ang_vel_x() - spinSpeed) > 0.5f) ok = false;
+            if (TrapState::TpWalking != tp.trap_state()) ok = false;
+        }
+        if (prevFrames >= 0 && tp.frames_in_trap_state() < prevFrames) ok = false;
+        prevFrames = tp.frames_in_trap_state();
+    }
+    if (prevFrames <= 0 || maxAbsZDiff <= 1.0f) ok = false;
+    std::cout << "TestCase77/rigid: radiusErr=" << maxRadiusErr << ", speedErr=" << maxSpeedErr << ", spinErr=" << maxSpinErr << ", maxAbsZDiff=" << maxAbsZDiff << std::endl;
+    return ok;
+}
+
+static bool probeRigidSpinLinear(FrontendBattle* battle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockSliderTrapTestStartRdf1(theAllocator);
+    auto* startTrap = startRdf->mutable_dynamic_traps(0);
+    startTrap->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    const float startX = 0.0f, startY = 1500.0f, startZ = 100.0f;
+    const float linearSpeed = 1.0f, spinSpeed = 2.0f;
+    auto* cfg = initializerMapData->add_trap_config_from_tile_list();
+    cfg->set_id(startTrap->id());
+    cfg->set_tpt(startTrap->tpt());
+    cfg->set_box_half_size_x(16.0f);
+    cfg->set_box_half_size_y(16.0f);
+    cfg->set_init_x(startX);
+    cfg->set_init_y(startY);
+    cfg->set_init_z(startZ);
+    cfg->set_init_q_x(0.0f);
+    cfg->set_init_q_y(0.0f);
+    cfg->set_init_q_z(0.0f);
+    cfg->set_init_q_w(1.0f);
+    cfg->set_init_linear_vel_x(linearSpeed);
+    cfg->set_init_spin_ang_vel_x(spinSpeed);
+    cfg->set_linear_limit_1(-100.0f);
+    cfg->set_linear_limit_2(100.0f);
+
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    bool ok = true;
+    float maxVelErr = 0.0f, maxSpinErr = 0.0f, maxQDiff = 0.0f;
+    float lastX = 0.0f, lastQx = 0.0f, lastQw = 1.0f, lastVelX = 0.0f, lastAngX = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        int newChaserRdfId = 0;
+        if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(battle);
+        auto* rdf = battle->rdfBuffer.GetByFrameId(battle->timerRdfId);
+        if (nullptr == rdf || 0 >= rdf->dynamic_trap_count()) {
+            ok = false;
+            break;
+        }
+        const auto& tp = rdf->dynamic_traps(0);
+        lastX = tp.x();
+        lastQx = tp.q_x();
+        lastQw = tp.q_w();
+        lastVelX = tp.vel_x();
+        lastAngX = tp.ang_vel_x();
+        maxVelErr = std::max(maxVelErr, std::fabs(tp.vel_x() - linearSpeed));
+        maxSpinErr = std::max(maxSpinErr, std::fabs(tp.ang_vel_x() - spinSpeed));
+        maxQDiff = std::max(maxQDiff, std::fabs(tp.q_x()) + std::fabs(tp.q_y()) + std::fabs(tp.q_z()) + std::fabs(tp.q_w() - 1.0f));
+        if (2 <= i) {
+            if (std::fabs(tp.vel_x() - linearSpeed) > 0.1f || std::fabs(tp.ang_vel_x() - spinSpeed) > 0.5f) ok = false;
+            if (TrapState::TpWalking != tp.trap_state()) ok = false;
+        }
+    }
+    if (maxQDiff <= 0.01f) ok = false;
+    const int targetRdfId = battle->timerRdfId;
+    battle->chaserRdfId = std::max(1, targetRdfId - 90);
+    battle->chaserRdfIdLowerBound = battle->chaserRdfId;
+    int newChaserRdfId = 0;
+    if (!FRONTEND_ChaseRolledBackRdfs(battle, &newChaserRdfId, true)) ok = false;
+    auto* rolledRdf = battle->rdfBuffer.GetByFrameId(targetRdfId);
+    float rollbackDiff = 0.0f;
+    if (nullptr == rolledRdf || 0 >= rolledRdf->dynamic_trap_count()) {
+        ok = false;
+    } else {
+        const auto& tp = rolledRdf->dynamic_traps(0);
+        rollbackDiff = std::fabs(tp.x() - lastX) + std::fabs(tp.q_x() - lastQx) + std::fabs(tp.q_w() - lastQw) + std::fabs(tp.vel_x() - lastVelX) + std::fabs(tp.ang_vel_x() - lastAngX);
+        if (rollbackDiff > 1.0e-2f) ok = false;
+    }
+    std::cout << "TestCase77/rigidSpinLinear: velErr=" << maxVelErr << ", spinErr=" << maxSpinErr << ", qDiff=" << maxQDiff << ", rollbackDiff=" << rollbackDiff << std::endl;
+    return ok;
+}
+
+static bool probeRigidSpinLinearOrthogonal(FrontendBattle* battle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockSliderTrapTestStartRdf1(theAllocator);
+    auto* startTrap = startRdf->mutable_dynamic_traps(0);
+    startTrap->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    const float startX = 0.0f, startY = 1500.0f, startZ = 100.0f;
+    const float linearSpeed = 1.0f, spinSpeed = 2.0f;
+    auto* cfg = initializerMapData->add_trap_config_from_tile_list();
+    cfg->set_id(startTrap->id());
+    cfg->set_tpt(startTrap->tpt());
+    cfg->set_box_half_size_x(16.0f);
+    cfg->set_box_half_size_y(16.0f);
+    cfg->set_init_x(startX);
+    cfg->set_init_y(startY);
+    cfg->set_init_z(startZ);
+    cfg->set_init_q_x(0.0f);
+    cfg->set_init_q_y(0.0f);
+    cfg->set_init_q_z(0.0f);
+    cfg->set_init_q_w(1.0f);
+    cfg->set_init_linear_vel_x(linearSpeed);
+    cfg->set_init_spin_ang_vel_z(spinSpeed);
+    cfg->set_linear_limit_1(-100.0f);
+    cfg->set_linear_limit_2(100.0f);
+
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    bool ok = true;
+    float maxVelErr = 0.0f, maxSpinErr = 0.0f, maxQDiff = 0.0f;
+    float lastX = 0.0f, lastQz = 0.0f, lastQw = 1.0f, lastVelX = 0.0f, lastAngZ = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        int newChaserRdfId = 0;
+        if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(battle);
+        auto* rdf = battle->rdfBuffer.GetByFrameId(battle->timerRdfId);
+        if (nullptr == rdf || 0 >= rdf->dynamic_trap_count()) {
+            ok = false;
+            break;
+        }
+        const auto& tp = rdf->dynamic_traps(0);
+        lastX = tp.x();
+        lastQz = tp.q_z();
+        lastQw = tp.q_w();
+        lastVelX = tp.vel_x();
+        lastAngZ = tp.ang_vel_z();
+        maxVelErr = std::max(maxVelErr, std::fabs(tp.vel_x() - linearSpeed));
+        maxSpinErr = std::max(maxSpinErr, std::fabs(tp.ang_vel_z() - spinSpeed));
+        maxQDiff = std::max(maxQDiff, std::fabs(tp.q_x()) + std::fabs(tp.q_y()) + std::fabs(tp.q_z()) + std::fabs(tp.q_w() - 1.0f));
+        if (2 <= i) {
+            if (std::fabs(tp.vel_x() - linearSpeed) > 0.1f || std::fabs(tp.ang_vel_z() - spinSpeed) > 0.5f) ok = false;
+            if (TrapState::TpWalking != tp.trap_state()) ok = false;
+        }
+    }
+    if (maxQDiff <= 0.01f) ok = false;
+    const int targetRdfId = battle->timerRdfId;
+    battle->chaserRdfId = std::max(1, targetRdfId - 90);
+    battle->chaserRdfIdLowerBound = battle->chaserRdfId;
+    int newChaserRdfId = 0;
+    if (!FRONTEND_ChaseRolledBackRdfs(battle, &newChaserRdfId, true)) ok = false;
+    auto* rolledRdf = battle->rdfBuffer.GetByFrameId(targetRdfId);
+    float rollbackDiff = 0.0f;
+    if (nullptr == rolledRdf || 0 >= rolledRdf->dynamic_trap_count()) {
+        ok = false;
+    } else {
+        const auto& tp = rolledRdf->dynamic_traps(0);
+        rollbackDiff = std::fabs(tp.x() - lastX) + std::fabs(tp.q_z() - lastQz) + std::fabs(tp.q_w() - lastQw) + std::fabs(tp.vel_x() - lastVelX) + std::fabs(tp.ang_vel_z() - lastAngZ);
+        if (rollbackDiff > 1.0e-2f) ok = false;
+    }
+    std::cout << "TestCase77/rigidSpinLinearOrthogonal: velErr=" << maxVelErr << ", spinErr=" << maxSpinErr << ", qDiff=" << maxQDiff << ", rollbackDiff=" << rollbackDiff << std::endl;
+    return ok;
+}
+
+static bool probeRigidSpinLinearSkew(FrontendBattle* battle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockSliderTrapTestStartRdf1(theAllocator);
+    auto* startTrap = startRdf->mutable_dynamic_traps(0);
+    startTrap->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    const float linearX = 0.6f, linearY = 0.8f, spinYZ = 1.41421356f;
+    auto* cfg = initializerMapData->add_trap_config_from_tile_list();
+    cfg->set_id(startTrap->id());
+    cfg->set_tpt(startTrap->tpt());
+    cfg->set_box_half_size_x(16.0f);
+    cfg->set_box_half_size_y(16.0f);
+    cfg->set_init_x(0.0f);
+    cfg->set_init_y(1500.0f);
+    cfg->set_init_z(100.0f);
+    cfg->set_init_q_w(1.0f);
+    cfg->set_init_linear_vel_x(linearX);
+    cfg->set_init_linear_vel_y(linearY);
+    cfg->set_init_spin_ang_vel_y(spinYZ);
+    cfg->set_init_spin_ang_vel_z(spinYZ);
+    cfg->set_linear_limit_1(-100.0f);
+    cfg->set_linear_limit_2(100.0f);
+
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    bool ok = true;
+    float maxVelErr = 0.0f, maxSpinErr = 0.0f, maxQDiff = 0.0f;
+    float lastX = 0.0f, lastY = 0.0f, lastQy = 0.0f, lastQz = 0.0f, lastQw = 1.0f;
+    float lastVelX = 0.0f, lastVelY = 0.0f, lastAngY = 0.0f, lastAngZ = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        int newChaserRdfId = 0;
+        if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(battle);
+        auto* rdf = battle->rdfBuffer.GetByFrameId(battle->timerRdfId);
+        if (nullptr == rdf || 0 >= rdf->dynamic_trap_count()) {
+            ok = false;
+            break;
+        }
+        const auto& tp = rdf->dynamic_traps(0);
+        lastX = tp.x();
+        lastY = tp.y();
+        lastQy = tp.q_y();
+        lastQz = tp.q_z();
+        lastQw = tp.q_w();
+        lastVelX = tp.vel_x();
+        lastVelY = tp.vel_y();
+        lastAngY = tp.ang_vel_y();
+        lastAngZ = tp.ang_vel_z();
+        maxVelErr = std::max(maxVelErr, std::fabs(tp.vel_x() - linearX) + std::fabs(tp.vel_y() - linearY));
+        maxSpinErr = std::max(maxSpinErr, std::fabs(tp.ang_vel_y() - spinYZ) + std::fabs(tp.ang_vel_z() - spinYZ));
+        maxQDiff = std::max(maxQDiff, std::fabs(tp.q_x()) + std::fabs(tp.q_y()) + std::fabs(tp.q_z()) + std::fabs(tp.q_w() - 1.0f));
+        if (2 <= i) {
+            if (maxVelErr > 0.1f || maxSpinErr > 0.5f) ok = false;
+            if (TrapState::TpWalking != tp.trap_state()) ok = false;
+        }
+    }
+    if (maxQDiff <= 0.01f) ok = false;
+    const int targetRdfId = battle->timerRdfId;
+    battle->chaserRdfId = std::max(1, targetRdfId - 90);
+    battle->chaserRdfIdLowerBound = battle->chaserRdfId;
+    int newChaserRdfId = 0;
+    if (!FRONTEND_ChaseRolledBackRdfs(battle, &newChaserRdfId, true)) ok = false;
+    auto* rolledRdf = battle->rdfBuffer.GetByFrameId(targetRdfId);
+    float rollbackDiff = 0.0f;
+    if (nullptr == rolledRdf || 0 >= rolledRdf->dynamic_trap_count()) {
+        ok = false;
+    } else {
+        const auto& tp = rolledRdf->dynamic_traps(0);
+        rollbackDiff = std::fabs(tp.x() - lastX) + std::fabs(tp.y() - lastY) + std::fabs(tp.q_y() - lastQy) + std::fabs(tp.q_z() - lastQz) + std::fabs(tp.q_w() - lastQw) + std::fabs(tp.vel_x() - lastVelX) + std::fabs(tp.vel_y() - lastVelY) + std::fabs(tp.ang_vel_y() - lastAngY) + std::fabs(tp.ang_vel_z() - lastAngZ);
+        if (rollbackDiff > 1.0e-2f) ok = false;
+    }
+    std::cout << "TestCase77/rigidSpinLinearSkew: velErr=" << maxVelErr << ", spinErr=" << maxSpinErr << ", qDiff=" << maxQDiff << ", rollbackDiff=" << rollbackDiff << std::endl;
+    return ok;
+}
+
+static bool probeRigidLinearOnly(FrontendBattle* battle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockSliderTrapTestStartRdf1(theAllocator);
+    auto* startTrap = startRdf->mutable_dynamic_traps(0);
+    startTrap->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    const float linearSpeed = 1.0f;
+    auto* cfg = initializerMapData->add_trap_config_from_tile_list();
+    cfg->set_id(startTrap->id());
+    cfg->set_tpt(startTrap->tpt());
+    cfg->set_box_half_size_x(16.0f);
+    cfg->set_box_half_size_y(16.0f);
+    cfg->set_init_x(0.0f);
+    cfg->set_init_y(1500.0f);
+    cfg->set_init_z(100.0f);
+    cfg->set_init_q_w(1.0f);
+    cfg->set_init_linear_vel_x(linearSpeed);
+    cfg->set_linear_limit_1(-100.0f);
+    cfg->set_linear_limit_2(100.0f);
+
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    bool ok = true;
+    float maxVelErr = 0.0f, maxAngSpeed = 0.0f, maxQDiff = 0.0f, maxX = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        int newChaserRdfId = 0;
+        if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(battle);
+        auto* rdf = battle->rdfBuffer.GetByFrameId(battle->timerRdfId);
+        if (nullptr == rdf || 0 >= rdf->dynamic_trap_count()) {
+            ok = false;
+            break;
+        }
+        const auto& tp = rdf->dynamic_traps(0);
+        maxVelErr = std::max(maxVelErr, std::fabs(tp.vel_x() - linearSpeed));
+        maxAngSpeed = std::max(maxAngSpeed, std::sqrt(tp.ang_vel_x() * tp.ang_vel_x() + tp.ang_vel_y() * tp.ang_vel_y() + tp.ang_vel_z() * tp.ang_vel_z()));
+        maxQDiff = std::max(maxQDiff, std::fabs(tp.q_x()) + std::fabs(tp.q_y()) + std::fabs(tp.q_z()) + std::fabs(tp.q_w() - 1.0f));
+        maxX = std::max(maxX, tp.x());
+        if (2 <= i) {
+            if (std::fabs(tp.vel_x() - linearSpeed) > 0.1f || maxAngSpeed > 0.01f) ok = false;
+            if (TrapState::TpWalking != tp.trap_state()) ok = false;
+        }
+    }
+    if (maxX < 0.5f || maxQDiff > 0.01f) ok = false;
+    std::cout << "TestCase77/rigidLinearOnly: velErr=" << maxVelErr << ", maxAngSpeed=" << maxAngSpeed << ", qDiff=" << maxQDiff << ", maxX=" << maxX << std::endl;
+    return ok;
+}
+
+static bool probeRigidSpinOnly(FrontendBattle* battle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockSliderTrapTestStartRdf1(theAllocator);
+    auto* startTrap = startRdf->mutable_dynamic_traps(0);
+    startTrap->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    const float spinSpeed = 2.0f;
+    auto* cfg = initializerMapData->add_trap_config_from_tile_list();
+    cfg->set_id(startTrap->id());
+    cfg->set_tpt(startTrap->tpt());
+    cfg->set_box_half_size_x(16.0f);
+    cfg->set_box_half_size_y(16.0f);
+    cfg->set_init_x(0.0f);
+    cfg->set_init_y(1500.0f);
+    cfg->set_init_z(100.0f);
+    cfg->set_init_q_w(1.0f);
+    cfg->set_init_spin_ang_vel_x(spinSpeed);
+
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    bool ok = true;
+    float maxPosDiff = 0.0f, maxSpinErr = 0.0f, maxQDiff = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        int newChaserRdfId = 0;
+        if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(battle);
+        auto* rdf = battle->rdfBuffer.GetByFrameId(battle->timerRdfId);
+        if (nullptr == rdf || 0 >= rdf->dynamic_trap_count()) {
+            ok = false;
+            break;
+        }
+        const auto& tp = rdf->dynamic_traps(0);
+        maxPosDiff = std::max(maxPosDiff, std::fabs(tp.x()) + std::fabs(tp.y() - 1500.0f) + std::fabs(tp.z() - 100.0f));
+        maxSpinErr = std::max(maxSpinErr, std::fabs(tp.ang_vel_x() - spinSpeed));
+        maxQDiff = std::max(maxQDiff, std::fabs(tp.q_x()) + std::fabs(tp.q_y()) + std::fabs(tp.q_z()) + std::fabs(tp.q_w() - 1.0f));
+        if (2 <= i) {
+            if (maxPosDiff > 0.01f || std::fabs(tp.ang_vel_x() - spinSpeed) > 0.5f) ok = false;
+            if (TrapState::TpWalking != tp.trap_state()) ok = false;
+        }
+    }
+    if (maxQDiff <= 0.01f) ok = false;
+    std::cout << "TestCase77/rigidSpinOnly: posDiff=" << maxPosDiff << ", spinErr=" << maxSpinErr << ", qDiff=" << maxQDiff << std::endl;
+    return ok;
+}
+
+bool runTestCase77(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, std::vector<std::vector<float>>& wideMapHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    float radiusErr1 = 0, speedErr1 = 0, radiusErr2 = 0, speedErr2 = 0;
+    bool ok1 = probeRigidPrecessionScenario(reusedBattle, hulls, inSingleJoinIndex, theAllocator, radiusErr1, speedErr1);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    bool ok2 = probeRigidPrecessionScenario(reusedBattle, hulls, inSingleJoinIndex, theAllocator, radiusErr2, speedErr2);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    bool ok3 = probeFerrisWheelTriggerReversal(reusedBattle, wideMapHulls, inSingleJoinIndex, theAllocator, true);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    bool ok4 = probeRigidSpinPrecession(reusedBattle, hulls, inSingleJoinIndex, theAllocator);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    bool ok5 = probeRigidSpinLinear(reusedBattle, hulls, inSingleJoinIndex, theAllocator);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    bool ok6 = probeRigidLinearOnly(reusedBattle, hulls, inSingleJoinIndex, theAllocator);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    bool ok7 = probeRigidSpinOnly(reusedBattle, hulls, inSingleJoinIndex, theAllocator);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    bool ok8 = probeRigidSpinLinearOrthogonal(reusedBattle, hulls, inSingleJoinIndex, theAllocator);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    bool ok9 = probeRigidSpinLinearSkew(reusedBattle, hulls, inSingleJoinIndex, theAllocator);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    std::cout << "TestCase77/rigidPrecession: run1(radiusErr=" << radiusErr1 << ", speedErr=" << speedErr1
+              << "), run2(radiusErr=" << radiusErr2 << ", speedErr=" << speedErr2 << "), triggerReversal=" << (ok3 ? "yes" : "no")
+              << ", rigidSpinPrecession=" << (ok4 ? "yes" : "no") << ", rigidSpinLinear=" << (ok5 ? "yes" : "no")
+              << ", rigidLinearOnly=" << (ok6 ? "yes" : "no") << ", rigidSpinOnly=" << (ok7 ? "yes" : "no")
+              << ", rigidSpinLinearOrthogonal=" << (ok8 ? "yes" : "no") << ", rigidSpinLinearSkew=" << (ok9 ? "yes" : "no") << std::endl;
+    if (!ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 || !ok9) {
+        std::cerr << "Failed TestCase77: Rigid trap motion combination invariants failed" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase77: Rigid trap precession and linear/spin combinations preserve their invariants\n" << std::endl;
     return true;
 }
 
@@ -15291,6 +16133,8 @@ int main(int argc, char** argv)
     runTestCase73(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase74(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase75(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase76(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase77(battle, hulls, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
 
     // clean up
     // [REMINDER] "startRdf" and "startRdf" will be automatically deallocated by the destructor of "wsReq"
@@ -15543,6 +16387,7 @@ bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::v
     int newChaserRdfId = 0;
     int minP1Hp = cc1.hp();
     bool sawDodgeFrames = false;
+    int maxDodgeGaugeCharged = 0;
     bool scenarioOk = true;
     while (outerTimerRdfId < loopRdfCnt) {
         bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
@@ -15553,6 +16398,11 @@ bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::v
         JPH_ASSERT(nullptr != outerTimerRdf);
         auto& p1Chd = outerTimerRdf->players(0).chd();
         if (0 < p1Chd.frames_invincible()) sawDodgeFrames = true;
+        if (p1Chd.has_super_atk_gauge()) {
+            if (p1Chd.super_atk_gauge().gauge_charged() > maxDodgeGaugeCharged) {
+                maxDodgeGaugeCharged = p1Chd.super_atk_gauge().gauge_charged();
+            }
+        }
         if (inDodgingState) {
             if (cc1.hp() != p1Chd.hp()) {
                 std::cerr << "DodgeAnnihilate(" << label << ")/dodge must annihilate ALL bullet damage, but hp=" << p1Chd.hp() << " at rdf=" << outerTimerRdfId << std::endl;
@@ -15570,11 +16420,15 @@ bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::v
         std::cerr << "DodgeAnnihilate(" << label << ")/dodge frames were never granted" << std::endl;
         scenarioOk = false;
     }
+    if (inDodgingState && maxDodgeGaugeCharged != cc1.dodge_reward_gauge_inc()) {
+        std::cerr << "DodgeAnnihilate(" << label << ")/perfect dodge paid " << maxDodgeGaugeCharged << " gauge, expected CharacterConfig.DodgeRewardGaugeInc=" << cc1.dodge_reward_gauge_inc() << std::endl;
+        scenarioOk = false;
+    }
     if (!inDodgingState && minP1Hp >= cc1.hp()) {
         std::cerr << "DodgeAnnihilate(" << label << ")/contrast case: bullets never dealt damage, so the dodge case proves nothing" << std::endl;
         scenarioOk = false;
     }
-    std::cout << "DodgeAnnihilate(" << label << ")/hpAtStart=" << cc1.hp() << ", hpAtEnd=" << minP1Hp << ", sawDodgeFrames=" << sawDodgeFrames << std::endl;
+    std::cout << "DodgeAnnihilate(" << label << ")/hpAtStart=" << cc1.hp() << ", hpAtEnd=" << minP1Hp << ", sawDodgeFrames=" << sawDodgeFrames << ", maxDodgeGaugeCharged=" << maxDodgeGaugeCharged << std::endl;
     theAllocator->Reset();
     reusedBattle->Clear();
     return scenarioOk;

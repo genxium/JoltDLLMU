@@ -484,7 +484,7 @@ public class SteamP2PSessionManager {
         return false;
     }
 
-    protected void onLobbyDataUpdated(LobbyDataUpdate_t callback) {
+    protected virtual void onLobbyDataUpdated(LobbyDataUpdate_t callback) {
         CSteamID incomingLobbyId = new CSteamID(callback.m_ulSteamIDLobby);
         if (incomingLobbyId != m_currentLobbyId) {
             // Invalid incoming message.

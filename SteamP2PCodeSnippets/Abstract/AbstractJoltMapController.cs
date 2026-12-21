@@ -1063,24 +1063,54 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     }
     protected float hitStopSecondsRemaining = 0.0f;
     private JoltCharacterAnimController hitStopPausedCtrl = null;
+    private JoltCharacterAnimController hitStopPausedAttackerCtrl = null;
+    private readonly Dictionary<ulong, int> lastHpByLookupKey = new Dictionary<ulong, int>();
 
     /// <summary>
-    /// Hitstop duration per damage event. 50 ms is the arcade sweet spot: perceptible as weight, short enough that
-    /// rapid fire never feels like it is stuttering.
+    /// Baseline hitstop duration, kept for callers that do not know hit severity. Damage events use the ladder
+    /// below: light 35 ms, medium 55 ms, heavy 80 ms, kill 110 ms, boss kill 160 ms. The light end stays under
+    /// two frames at 60 fps so rapid string hits do not turn into stutter; the kill beat is long enough to read
+    /// with the eyes closed.
     /// </summary>
     public const float HIT_STOP_SECONDS = 0.050f;
+    private const float LIGHT_HIT_STOP_SECONDS = 0.035f;
+    private const float MEDIUM_HIT_STOP_SECONDS = 0.055f;
+    private const float HEAVY_HIT_STOP_SECONDS = 0.080f;
+    private const float KILL_HIT_STOP_SECONDS = 0.110f;
+    private const float BOSS_KILL_HIT_STOP_SECONDS = 0.160f;
+    private const int MEDIUM_HIT_DAMAGE = 9;
+    private const int HEAVY_HIT_DAMAGE = 15;
+
+    /// <summary>Last hitstop that was actually requested, for the live feel probe.</summary>
+    public float LastHitStopSeconds { get; private set; }
+    public string LastHitStopKind { get; private set; } = "";
+    /// <summary>Last killing-blow hitstop, kept apart from the newest event because a counter-hit can follow it.</summary>
+    public float LastKillHitStopSeconds { get; private set; }
+    public string LastKillHitStopKind { get; private set; } = "";
 
     /// <summary>
     /// Requests a hitstop. Camera position is held and the damaged character's animation is paused for the
-    /// duration; nothing about the sim (positions, HP, RDF stepping) is touched.
+    /// duration; the attacker's animation is paused as well when it is a different character (the player on an
+    /// NPC hit). Nothing about the sim (positions, HP, RDF stepping) is touched.
     /// </summary>
-    public void requestHitStop(float seconds, JoltCharacterAnimController chAnimCtrl) {
+    public void requestHitStop(float seconds, JoltCharacterAnimController chAnimCtrl, JoltCharacterAnimController attackerAnimCtrl = null, string kind = "") {
         if (seconds <= 0.0f) return;
         hitStopSecondsRemaining = Mathf.Max(hitStopSecondsRemaining, seconds);
-        if (null != chAnimCtrl && chAnimCtrl != hitStopPausedCtrl) {
-            if (null != hitStopPausedCtrl) hitStopPausedCtrl.pause(false);
-            hitStopPausedCtrl = chAnimCtrl;
+        LastHitStopSeconds = seconds;
+        LastHitStopKind = kind;
+        if (null != hitStopPausedCtrl && hitStopPausedCtrl != chAnimCtrl) {
+            hitStopPausedCtrl.pause(false);
+        }
+        hitStopPausedCtrl = chAnimCtrl;
+        if (null != chAnimCtrl) {
             chAnimCtrl.pause(true);
+        }
+        if (null != hitStopPausedAttackerCtrl && hitStopPausedAttackerCtrl != attackerAnimCtrl && hitStopPausedAttackerCtrl != chAnimCtrl) {
+            hitStopPausedAttackerCtrl.pause(false);
+        }
+        hitStopPausedAttackerCtrl = (null != attackerAnimCtrl && attackerAnimCtrl != chAnimCtrl) ? attackerAnimCtrl : null;
+        if (null != hitStopPausedAttackerCtrl) {
+            hitStopPausedAttackerCtrl.pause(true);
         }
     }
 
@@ -1093,6 +1123,10 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             if (null != hitStopPausedCtrl) {
                 hitStopPausedCtrl.pause(false);
                 hitStopPausedCtrl = null;
+            }
+            if (null != hitStopPausedAttackerCtrl) {
+                hitStopPausedAttackerCtrl.pause(false);
+                hitStopPausedAttackerCtrl = null;
             }
             return false;
         }
@@ -1256,6 +1290,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         activeChdDictionary.Clear();
         activeTriggerDictionary.Clear();
         shouldShakeCamera = false;
+        JoltCharacterAnimController selfAnimCtrl = null;
         for (int k = 0; k < roomCapacity; k++) {
             var player = rdf.Players[k];
             ulong playerUd = Bindings.APP_CalcPlayerUserData(player.JoinIndex);
@@ -1344,6 +1379,9 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
             var (chAnimCtrlRaw, oldUd) = playerAnimPool.GetOrCreateAnimNode(playerUd, currCharacterDownsync.SpeciesId, chConfig, underlyingMap.transform);
             var chAnimCtrl = chAnimCtrlRaw as JoltCharacterAnimController;
+            if (player.JoinIndex == selfJoinIndex) {
+                selfAnimCtrl = chAnimCtrl;
+            }
             var origPlayerSpeciesId = cachedWsReqForStartRdf.SelfParsedRdf.Players[k].Chd.SpeciesId; // In case Character used "Transform".
             var material = chAnimCtrl.GetMaterial();
             if (characterUdToColorSwapRuleLock.ContainsKey(playerUd)) {
@@ -1407,7 +1445,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 sfxHolder.updateAnim(rdfId, playerUd, currCharacterDownsync, currCharacterDownsync.ChState, chConfig, currCharacterDownsync.FramesInChState);
             }
 
-            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, playerUd, material, false);
+            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, playerUd, material, false, null);
         }
 
         for (int k = 0; k < rdf.NpcCount; k++) {
@@ -1470,7 +1508,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
             // Add character vfx
             float distanceAttenuationZ = Math.Abs(wx - selfPlayerWx) + Math.Abs(wy - selfPlayerWy);
-            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, npcUd, material, isActiveBossNpc(in npc));
+            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, npcUd, material, isActiveBossNpc(in npc), selfAnimCtrl);
 
             assignShouldShakeCameraIfApplicable(in npc);
         }
@@ -1630,7 +1668,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             // "PickableConfig" carries no SFX field, so the pickup jingle is a frontend concern: fire a
             // one-shot on the first render frame that sees this pickable consumed by SELF. The consumed
             // record lives for about one frame before "leftShiftDeadPickables" culls it, and rollback can
-            // replay that frame â€” the id set dedups both cases.
+            // replay that frame — the id set dedups both cases.
             if (PickableState.Pconsumed == pickable.PkState && GetSelfUd() == pickable.PickerUd && locallyConsumedPickableIds.Add(pickable.Id)) {
                 playPickupSfx();
             }
@@ -1814,7 +1852,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         inplaceHpBarAnimCtrl.updateAnim(rdfId, lookupKey, currCharacterDownsync, currCharacterDownsync.ChState, chConfig, currCharacterDownsync.FramesInChState);
     }
 
-    public bool playCharacterDamagedVfx(int rdfId, CharacterDownsync currCharacterDownsync, CharacterConfig chConfig, GameObject theGameObj, float wx, float wy, JoltCharacterAnimController chAnimCtrl, ulong lookupKey, Material material, bool isActiveBoss) {
+    public bool playCharacterDamagedVfx(int rdfId, CharacterDownsync currCharacterDownsync, CharacterConfig chConfig, GameObject theGameObj, float wx, float wy, JoltCharacterAnimController chAnimCtrl, ulong lookupKey, Material material, bool isActiveBoss, JoltCharacterAnimController attackerAnimCtrl = null) {
         var spr = theGameObj.GetComponent<SpriteRenderer>();
         material.SetFloat("_CrackOpacity", 0f);
 
@@ -1828,16 +1866,35 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         lastDamageHintCountdown.TryGetValue(lookupKey, out prevCd);
         lastDamageHintCountdown[lookupKey] = cd;
 
+        // Severity comes from the actual HP drop, so light/medium/heavy/kill are not guesses about the animation.
+        int hp = currCharacterDownsync.Hp;
+        int prevHp;
+        bool hadPrevHp = lastHpByLookupKey.TryGetValue(lookupKey, out prevHp);
+        lastHpByLookupKey[lookupKey] = hp;
+        bool isKillEvent = (0 >= hp) && (!hadPrevHp || 0 < prevHp);
         bool isNewDamageEvent = (0 < cd) && (prevCd <= 0 || cd > prevCd);
-        if (isNewDamageEvent && CharacterState.Dying != currCharacterDownsync.ChState) {
-            int lastFxRdfId;
-            bool alreadyShown = lastDamageFxRdfId.TryGetValue(lookupKey, out lastFxRdfId) && rdfId <= lastFxRdfId;
-            if (!alreadyShown) {
-                lastDamageFxRdfId[lookupKey] = rdfId;
-                // NOTE: the hit spark is driven by the bullet's own "Vanishing" clip in JoltBulletAnimController,
-                // which tracks its position and lifetime. Only the hitstop is driven from the victim's damage event.
-                if (supportsHitStop) {
-                    requestHitStop(HIT_STOP_SECONDS, chAnimCtrl);
+        int lastFxRdfId;
+        bool alreadyShown = lastDamageFxRdfId.TryGetValue(lookupKey, out lastFxRdfId) && rdfId <= lastFxRdfId;
+        // A killing blow can land in the same frame the character enters Dying, where the ordinary "countdown
+        // went up" event is unreliable; detect it from the HP crossing zero instead and give it its own beat.
+        // NOTE: the hit spark is driven by the bullet's own "Vanishing" clip in JoltBulletAnimController.
+        if (!alreadyShown && supportsHitStop && (isKillEvent || (isNewDamageEvent && CharacterState.Dying != currCharacterDownsync.ChState))) {
+            lastDamageFxRdfId[lookupKey] = rdfId;
+            if (isKillEvent) {
+                LastKillHitStopSeconds = isActiveBoss ? BOSS_KILL_HIT_STOP_SECONDS : KILL_HIT_STOP_SECONDS;
+                LastKillHitStopKind = isActiveBoss ? "boss-kill" : "kill";
+                requestHitStop(LastKillHitStopSeconds, chAnimCtrl, attackerAnimCtrl, LastKillHitStopKind);
+            } else {
+                int damage = hadPrevHp ? prevHp - hp : 0;
+                if (0 > damage) {
+                    damage = 0;
+                }
+                if (damage >= HEAVY_HIT_DAMAGE) {
+                    requestHitStop(HEAVY_HIT_STOP_SECONDS, chAnimCtrl, attackerAnimCtrl, "heavy");
+                } else if (damage >= MEDIUM_HIT_DAMAGE) {
+                    requestHitStop(MEDIUM_HIT_STOP_SECONDS, chAnimCtrl, attackerAnimCtrl, "medium");
+                } else {
+                    requestHitStop(LIGHT_HIT_STOP_SECONDS, chAnimCtrl, attackerAnimCtrl, "light");
                 }
             }
         }
