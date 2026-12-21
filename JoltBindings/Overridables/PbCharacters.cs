@@ -509,6 +509,8 @@ namespace JoltCSharp {
                 AccMagX = 0.1f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
                 AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
                 OmitGravity = true,
+                // Always non-solid to other characters; it never dodges ("DodgedFramesInvincible" stays 0).
+                OmitSoftPushback = true,
                 VisionOffsetX = (8.0f),
                 VisionOffsetY = (3.0f),
                 VisionHalfHeight = (64.0f),
@@ -541,7 +543,8 @@ namespace JoltCSharp {
             // Bat1's stronger sibling. Identical stats except for the three deliberate differences: it never goes
             // anti-gravity (so it must keep moving under its own power instead of hovering when idle), its body is
             // 1.5x Bat1's in every length, and it is unpushable -- "PseudoKinematicFactor" 1.0 makes the physics system
-            // treat it as kinematic, so bullets and other characters cannot shove it around.
+            // treat it as kinematic, so bullets and other characters cannot shove it around. Like Bat1 it always omits
+            // soft pushback ("OmitSoftPushback") and never dodges ("DodgedFramesInvincible" stays 0).
             // Vision is left at Bat1's values: it is a detection range, not part of the body.
             CharacterConfig FIRE_BAT1 = new CharacterConfig {
                 SpeciesId = SPECIES_FIRE_BAT1,
@@ -559,6 +562,7 @@ namespace JoltCSharp {
                 AccMagX = 0.1f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
                 AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
                 OmitGravity = true,
+                OmitSoftPushback = true,
                 VisionOffsetX = (8.0f),
                 VisionOffsetY = (3.0f),
                 VisionHalfHeight = (64.0f),
@@ -642,6 +646,58 @@ namespace JoltCSharp {
                 MaxAscendingVelY = -DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
                 AntiGravityWhenIdle = true,
                 AntiGravityFramesLingering = 10*BATTLE_DYNAMICS_FPS,
+                GaugeIncWhenExhausted = 10,
+                Ifc = IfaceCat.Flesh,
+                TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
+
+                InplacePromptYOffset = (8.0f),
+            };
+
+            // Test clone of FireBat1 with a non-zero "DodgedFramesInvincible": pins that "OmitSoftPushback" and the
+            // dodge capability are orthogonal -- the body is always non-solid, yet a bullet hit during a slide still
+            // grants the dodge frames (FrontendTest/TestCase78).
+            CharacterConfig FIRE_BAT1_TEST_WITH_VISION = new CharacterConfig {
+                IsTestCh = true,
+                SpeciesId = SPECIES_FIRE_BAT1_TEST_WITH_VISION,
+                SpeciesName = "FireBat1",
+                Hp = 9,
+                Mp = 0,
+                MpRegenPerInterval = 0,
+                MpRegenInterval = 0,
+                LayDownFramesToRecover = 0,
+                GetUpInvincibleFrames = 0,
+                GetUpFramesToRecover = 0,
+                Speed = 1.0f * BATTLE_DYNAMICS_FPS,
+                JumpAccMagY = 0,
+                JumpStartupFrames = 0,
+                AccMagX = 0.1f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
+                AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
+                OmitGravity = true,
+                OmitSoftPushback = true,
+                DodgedFramesInvincible = 8,
+                VisionOffsetX = (8.0f),
+                VisionOffsetY = (3.0f),
+                VisionHalfHeight = (64.0f),
+                VisionTopRadius = (32.0f),
+                VisionBottomRadius = (48.0f),
+                HasVisionReaction = true,
+                VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
+                VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
+                CapsuleRadius = (6.0f),
+                CapsuleHalfHeight = (4.5f),
+                ShrinkedCapsuleRadius = (6.0f),
+                ShrinkedCapsuleHalfHeight = (4.5f),
+                LayDownCapsuleRadius = (6.0f),
+                LayDownCapsuleHalfHeight = (4.5f),
+                DyingCapsuleRadius = (6.0f),
+                DyingCapsuleHalfHeight = (4.5f),
+                Hardness = 1,
+                ColliderDensity = 12.0f,
+                MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                MaxAscendingVelY = -DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                AntiGravityWhenIdle = false,
+                AntiGravityFramesLingering = 0,
+                PseudoKinematicFactor = 1.0f,
                 GaugeIncWhenExhausted = 10,
                 Ifc = IfaceCat.Flesh,
                 TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
@@ -1430,6 +1486,11 @@ namespace JoltCSharp {
             BAT1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), Bat1BiteId);
             BAT1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), Bat1BiteId);
             underlying.Add(BAT1_TEST_WITH_VISION.SpeciesId, BAT1_TEST_WITH_VISION);
+
+            FIRE_BAT1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), FireBat1BiteId);
+            FIRE_BAT1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), FireBat1BiteId);
+            FIRE_BAT1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), FireBat1BiteId);
+            underlying.Add(FIRE_BAT1_TEST_WITH_VISION.SpeciesId, FIRE_BAT1_TEST_WITH_VISION);
 
             // Wolf and Wolverine 
             underlying.Add(WOLF1.SpeciesId, WOLF1);

@@ -103,6 +103,7 @@ namespace JoltCSharp {
         public const uint SPECIES_WOLVERINE1_TEST_WITH_VISION = 2051;
         public const uint SPECIES_BLACKTHROWER1_TEST_WITH_VISION = 2052;
         public const uint SPECIES_BAT1_TEST_WITH_VISION = 2053;
+        public const uint SPECIES_FIRE_BAT1_TEST_WITH_VISION = 2054;
 
         public const uint TRT_NONE = 0;
         public const uint TRT_BY_INIT_DELAY = 1;
@@ -522,6 +523,7 @@ namespace JoltCSharp {
                   Blackthrower1TestWithVision = SPECIES_BLACKTHROWER1_TEST_WITH_VISION,
                   Wolverine1TestWithVision = SPECIES_WOLVERINE1_TEST_WITH_VISION,
                   Bat1TestWithVision = SPECIES_BAT1_TEST_WITH_VISION,
+                  Firebat1TestWithVision = SPECIES_FIRE_BAT1_TEST_WITH_VISION,
               },
 
               DebuffSpecies = new DebuffSpecies {

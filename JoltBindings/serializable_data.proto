@@ -394,6 +394,10 @@ message CharacterConfig {
     int32 anti_gravity_frames_lingering = 46;
 
     bool omit_gravity = 47;
+    // Static counterpart of "CharacterDownsync.frames_to_omit_soft_pushback": this species' character-vs-character
+    // contacts are always sensors, regardless of the transient countdown. Dodging is unaffected -- it remains valid
+    // whenever 0 < "dodged_frames_invincible".
+    bool omit_soft_pushback = 281;
 
     int32 hardness = 50;
     float vision_offset_x = 51;
@@ -1831,6 +1835,7 @@ message ChSpeciesConsts {
     uint32 wolverine1_test_with_vision = 2051;
     uint32 blackthrower1_test_with_vision = 2052;
     uint32 bat1_test_with_vision = 2053;
+    uint32 firebat1_test_with_vision = 2054;
 }
 
 message TrapTypes {

@@ -15581,6 +15581,154 @@ bool runTestCase77(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     return true;
 }
 
+/*
+[OMIT_SOFT_PUSHBACK] Scoped to FIRE_BAT1_TEST_WITH_VISION, the species that declares both the unconditional
+"CharacterConfig.omit_soft_pushback" trait and 0 < "DodgedFramesInvincible": the trait must let characters pass through
+with a zero "CharacterDownsync.frames_to_omit_soft_pushback" countdown, and the dodge must still fire.
+The existing dodge regressions (TestCase56, TestCase61) cover the other dodge-capable species.
+*/
+RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::protobuf::Arena* theAllocator);
+
+static bool probeConfigOmitSoftPushbackPassThrough(std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* arena, int* outCrossRdfId, float* outMinGap, int32_t* outMaxFosp, int32_t* outMaxFri) {
+    *outCrossRdfId = -1;
+    *outMinGap = 1.0e9f;
+    *outMaxFosp = 0;
+    *outMaxFri = 0;
+
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    const uint32_t npcSpecies = chSpecies.firebat1_test_with_vision();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const auto npcCc = characterConfigs[npcSpecies];
+
+    FrontendBattle* battle = static_cast<FrontendBattle*>(FRONTEND_CreateBattle(512, true));
+    WsReq* req = google::protobuf::Arena::Create<WsReq>(arena);
+    RenderFrame* startRdf = mockBlackShooterTestStartRdf(arena);
+    startRdf->mutable_npcs(0)->set_goal_as_npc(NpcGoal::NIdle);
+    auto* npcChd = startRdf->mutable_npcs(0)->mutable_chd();
+    npcChd->set_species_id(npcSpecies);
+    npcChd->set_hp(npcCc.hp());
+    npcChd->set_speed(npcCc.speed());
+    npcChd->set_frames_invincible(0);
+    npcChd->set_frames_to_omit_soft_pushback(0);
+    npcChd->set_x(400);
+    npcChd->set_y(100);
+    TestHelper::AddHullsToWsReq(req, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    req->set_allocated_self_parsed_rdf(startRdf);
+    battle->ResetStartRdf(req, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int startingRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    int newChaserRdfId = 0;
+    for (int rdfId = startingRdfId; rdfId < startingRdfId + 120; rdfId++) {
+        uint64_t inSingleInput = (startingRdfId + 20 <= rdfId) ? 3u : 0u; // hold "right"
+        FRONTEND_UpsertSelfCmd(battle, inSingleInput, &newChaserRdfId);
+        FRONTEND_Step(battle);
+
+        auto* rdf = battle->rdfBuffer.GetByFrameId(rdfId);
+        if (nullptr == rdf || 0 >= rdf->players_size() || 0 >= rdf->npc_count()) break;
+        const CharacterDownsync& p1Chd = rdf->players(0).chd();
+        const CharacterDownsync& npcChdNow = rdf->npcs(0).chd();
+        *outMaxFosp = std::max(*outMaxFosp, p1Chd.frames_to_omit_soft_pushback());
+        *outMaxFri = std::max(*outMaxFri, p1Chd.frames_invincible());
+        float gap = npcChdNow.x() - p1Chd.x();
+        if (p1Chd.x() > 340.f && gap < *outMinGap) *outMinGap = gap;
+        if (0 > *outCrossRdfId && p1Chd.x() > npcChdNow.x() + 20.f) *outCrossRdfId = rdfId;
+    }
+
+    arena->Reset();
+    battle->Clear();
+    APP_DestroyBattle(battle);
+    return (0 <= *outCrossRdfId) && (0.f > *outMinGap);
+}
+
+static bool probeConfigOmitStillDodges(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* arena, std::string& outDetail) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    const uint32_t playerSpecies = chSpecies.firebat1_test_with_vision();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const auto cc = characterConfigs[playerSpecies];
+    const int expectedDodgeRdfCnt = cc.dodged_frames_invincible();
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(arena);
+    auto* startRdf = mockDodgeAnnihilateStartRdf(true, arena);
+    auto* p1Chd = startRdf->mutable_players(0)->mutable_chd();
+    p1Chd->set_species_id(playerSpecies);
+    p1Chd->set_hp(cc.hp());
+    p1Chd->set_speed(cc.speed());
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int startingRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = startingRdfId + 12;
+    int newChaserRdfId = 0;
+    int32_t maxFri = 0, maxFosp = 0;
+    int32_t minHp = cc.hp();
+    bool sawAtked1 = false;
+    bool ok = true;
+    for (int outerTimerRdfId = startingRdfId; outerTimerRdfId < loopRdfCnt; ++outerTimerRdfId) {
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) { ok = false; break; }
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+        auto* outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        if (nullptr == outerTimerRdf || 0 >= outerTimerRdf->players_size()) { ok = false; break; }
+        const auto& chd = outerTimerRdf->players(0).chd();
+        maxFri = std::max(maxFri, chd.frames_invincible());
+        maxFosp = std::max(maxFosp, chd.frames_to_omit_soft_pushback());
+        minHp = std::min(minHp, chd.hp());
+        if (CharacterState::Atked1 == chd.ch_state()) sawAtked1 = true;
+    }
+
+    std::ostringstream oss;
+    oss << "expectedDodgeRdfCnt=" << expectedDodgeRdfCnt << ", maxFri=" << maxFri << ", maxFosp=" << maxFosp
+        << ", minHp=" << minHp << "/" << cc.hp() << ", sawAtked1=" << (sawAtked1 ? "yes" : "no");
+    outDetail = oss.str();
+
+    if (0 >= expectedDodgeRdfCnt) ok = false;
+    if (maxFri != expectedDodgeRdfCnt) ok = false;
+    if (maxFosp != expectedDodgeRdfCnt) ok = false;
+    if (minHp != cc.hp()) ok = false;
+    if (sawAtked1) ok = false;
+
+    arena->Reset();
+    reusedBattle->Clear();
+    return ok;
+}
+
+bool runTestCase78(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, std::vector<std::vector<float>>& wideMapHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase78/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const auto firebat1TestCc = characterConfigs[chSpecies.firebat1_test_with_vision()];
+    check(firebat1TestCc.omit_soft_pushback() && 0 < firebat1TestCc.dodged_frames_invincible(), "FIRE_BAT1_TEST_WITH_VISION: omit_soft_pushback == true and dodged_frames_invincible > 0");
+
+    int crossRdfId = -1;
+    float minGap = 1.0e9f;
+    int32_t maxFosp = 0, maxFri = 0;
+    probeConfigOmitSoftPushbackPassThrough(wideMapHulls, inSingleJoinIndex, theAllocator, &crossRdfId, &minGap, &maxFosp, &maxFri);
+    check(0 <= crossRdfId, "FIRE_BAT1_TEST_WITH_VISION must let the player pass through with frames_to_omit_soft_pushback == 0 on both sides");
+    check(0.f > minGap, "the crossing must overlap the FIRE_BAT1_TEST_WITH_VISION body (gap < 0)");
+    check(0 == maxFosp && 0 == maxFri, "the pass-through must not involve any frames_to_omit_soft_pushback / frames_invincible countdown");
+    std::cout << "TestCase78/staticOmit: crossRdf=" << crossRdfId << ", minGap=" << minGap << ", maxFosp=" << maxFosp << ", maxFri=" << maxFri << std::endl;
+
+    std::string dodgeDetail;
+    const bool dodgeOk = probeConfigOmitStillDodges(reusedBattle, hulls, inSingleJoinIndex, theAllocator, dodgeDetail);
+    check(dodgeOk, "FIRE_BAT1_TEST_WITH_VISION (omit_soft_pushback == true, dodged_frames_invincible > 0) must still dodge an Active bullet hit during Sliding");
+    std::cout << "TestCase78/dodgeWithOmit: " << dodgeDetail << std::endl;
+
+    if (!ok) {
+        std::cerr << "Failed TestCase78: omit_soft_pushback is not orthogonal to dodge" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase78: FIRE_BAT1_TEST_WITH_VISION always omits soft pushback (zero countdown) while 0 < dodged_frames_invincible still dodges" << std::endl << std::endl;
+    return true;
+}
+
 // Earlier cases mutate shared native tables; this restores the baseline for later isolated scenarios.
 void reloadNativeConfigBaseline() {
     std::ifstream primitiveConstsFin(executableFolder.string() + "/PrimitiveConsts.pb", std::ios::in | std::ios::binary);
@@ -16135,6 +16283,7 @@ int main(int argc, char** argv)
     runTestCase75(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase76(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase77(battle, hulls, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase78(battle, hulls, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
 
     // clean up
     // [REMINDER] "startRdf" and "startRdf" will be automatically deallocated by the destructor of "wsReq"

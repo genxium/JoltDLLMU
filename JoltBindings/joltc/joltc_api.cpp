@@ -64,6 +64,7 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
     globalNpcReactionMap[chSpecies.bat1()] = new Bat1NpcReaction();
     globalNpcReactionMap[chSpecies.bat1_test_with_vision()] = new Bat1NpcReaction();
     globalNpcReactionMap[chSpecies.firebat1()] = new FireBat1NpcReaction();
+    globalNpcReactionMap[chSpecies.firebat1_test_with_vision()] = new FireBat1NpcReaction();
 
     globalNpcReactionMap[chSpecies.wolverine1()] = new Wolverine1NpcReaction();
     globalNpcReactionMap[chSpecies.wolverine1_test_with_vision()] = new Wolverine1NpcReaction();

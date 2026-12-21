@@ -1556,6 +1556,28 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
                 }
             }
 
+            /*
+            [REMINDER] "elapse1RdfForRdf" above has already turned a startup-ending bullet into "Active(0)" in
+            "nextRdf", while its collider is only re-anchored one step later in "batchPutIntoPhySysFromCache". Apply the
+            same carried muzzle pose to this nextRdf bullet now, so the first Active frame (the first frame the
+            animator shows for a sprite with no StartUp clip) already matches where the hitbox becomes active.
+            */
+            if (BulletState::StartUp == currBl.bl_state()
+                && BulletState::Active == nextBl->bl_state()
+                && 0 == nextBl->frames_in_bl_state()
+                && true == lhsBlConfig->startup_carries_hitbox_offset()
+                && nullptr != offenderNextChd) {
+                Vec3 carriedPos(nextBl->x(), nextBl->y(), nextBl->z());
+                Quat carriedRot(nextBl->q_x(), nextBl->q_y(), nextBl->q_z(), nextBl->q_w());
+                calcStartupCarryBulletPose(*offenderNextChd, lhsSkill, lhsBlConfig, carriedPos, carriedRot);
+                nextBl->set_x(carriedPos.GetX());
+                nextBl->set_y(carriedPos.GetY());
+                nextBl->set_q_x(carriedRot.GetX());
+                nextBl->set_q_y(carriedRot.GetY());
+                nextBl->set_q_z(carriedRot.GetZ());
+                nextBl->set_q_w(carriedRot.GetW());
+            }
+
             auto itCollisionHolder = transientUdToCollisionUdHolder.find(ud);
             if (itCollisionHolder != transientUdToCollisionUdHolder.end()) {
                 CollisionUdHolder_ThreadSafe* holder = itCollisionHolder->second;
@@ -4781,6 +4803,27 @@ InputFrameDownsync* BaseBattle::getOrPrefabInputFrameDownsync(int inIfdId, uint3
     return ret;
 }
 
+void BaseBattle::calcStartupCarryBulletPose(const CharacterDownsync& chd, const Skill* skill, const BulletConfig* bulletConfig, Vec3& outPos, Quat& outRot) {
+    Quat chdQ;
+    Vec3 chdFacing;
+    BaseBattleCollisionFilter::calcChdFacing(chd, chdQ, chdFacing);
+    Quat offenderEffQ = 0 < chdFacing.GetX() ? cIdentityQ : cTurnbackAroundYAxis;
+    if (OnWallAtk1 == skill->bound_ch_state()) {
+        offenderEffQ = cTurnbackAroundYAxis*offenderEffQ;
+    }
+    Quat offenderEffAimingQ = Quat(chd.aiming_q_x(), chd.aiming_q_y(), chd.aiming_q_z(), chd.aiming_q_w())*offenderEffQ;
+    Vec3 blInitOffset(bulletConfig->hitbox_offset_x(), bulletConfig->hitbox_offset_y(), 0);
+    Vec3 blEffOffset = offenderEffAimingQ*blInitOffset;
+    outPos.SetX(chd.x() + blEffOffset.GetX());
+    outPos.SetY(chd.y() + blEffOffset.GetY());
+    if (bulletConfig->has_init_q()) {
+        auto& initQ = bulletConfig->init_q();
+        outRot = Quat(initQ.x(), initQ.y(), initQ.z(), initQ.w()) * offenderEffAimingQ;
+    } else {
+        outRot = offenderEffAimingQ;
+    }
+}
+
 void BaseBattle::batchPutIntoPhySysFromCache(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, const float dt) {
     /** [WARNING] 
     Intentionally left "bi->SetLinearVelocity(...)" to the multi-threaded "xxx-pre-physics-update" jobs, because changes to "LinearVelocity" and "AngularVelocity" DON'T induce any "BroadPhaseQuadTree AABB change". 
@@ -5007,24 +5050,7 @@ void BaseBattle::batchPutIntoPhySysFromCache(const int currRdfId, const RenderFr
                     continue;
                 }
                 const CharacterDownsync& currChd = *offenderChd;
-                Quat currChdQ;
-                Vec3 currChdFacing;
-                BaseBattleCollisionFilter::calcChdFacing(currChd, currChdQ, currChdFacing);
-                Quat offenderEffQ = 0 < currChdFacing.GetX() ? cIdentityQ : cTurnbackAroundYAxis;
-                if (OnWallAtk1 == skill->bound_ch_state()) {
-                    offenderEffQ = cTurnbackAroundYAxis*offenderEffQ;
-                }
-                Quat offenderEffAimingQ = Quat(currChd.aiming_q_x(), currChd.aiming_q_y(), currChd.aiming_q_z(), currChd.aiming_q_w())*offenderEffQ;
-                Vec3 blInitOffset(bulletConfig->hitbox_offset_x(), bulletConfig->hitbox_offset_y(), 0);
-                Vec3 blEffOffset = offenderEffAimingQ*blInitOffset; 
-                newPos.SetX(currChd.x() + blEffOffset.GetX());
-                newPos.SetY(currChd.y() + blEffOffset.GetY());
-                if (bulletConfig->has_init_q()) {
-                    auto& initQ = bulletConfig->init_q();
-                    newRot = Quat(initQ.x(), initQ.y(), initQ.z(), initQ.w()) * offenderEffAimingQ;
-                } else {
-                    newRot = offenderEffAimingQ;
-                }
+                calcStartupCarryBulletPose(currChd, skill, bulletConfig, newPos, newRot);
             } else if (TerrainMelee == bulletConfig->b_type()) {
                 // [TODO] Support other shapes (e.g. ConvexHullShape)
                 if (UDT_TRAP == offenderUdt && transientUdToCurrTrap.count(offenderUd)) {
@@ -8538,9 +8564,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
     The per-peer verdict tables below are array-backed maps keyed by "peerUd" instead of
     "std::unordered_map" or "JPH::UnorderedMap" (a SwissTable that could be pooled via "ClearAndKeepMemory"). Distinct
     peers per character per frame are single-digit and capped at 32 -- team/invincibility/type-pair/layer filters keep
-    occupancy low -- so the contiguous linear scan costs less than a hash probe and zero heap traffic; both hash maps
-    also iterate in bucket order, while the second round must apply bullets in first-occurrence order to keep float
-    accumulation order identical across simulation passes for rollback.
+    occupancy low -- so the contiguous linear scan costs less than a hash probe and zero heap traffic.
     */
     uint64_t blVerdictUds[cMaxBlVerdictCnt];
     int32_t blVerdictYields[cMaxBlVerdictCnt];
@@ -9191,8 +9215,8 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
         int effDodgeRdfCount = 0; 
         grantDodgeFrames(cc, nextChd, effDodgeRdfCount);
         newEffFramesToRecover = std::max(newEffFramesToRecover, effDodgeRdfCount);
-        nextChd->set_frames_invincible(effDodgeRdfCount);
-        nextChd->set_frames_to_omit_soft_pushback(effDodgeRdfCount);
+        nextChd->set_frames_invincible(std::max(nextChd->frames_invincible(), effDodgeRdfCount));
+        nextChd->set_frames_to_omit_soft_pushback(std::max(nextChd->frames_to_omit_soft_pushback(), effDodgeRdfCount));
         // [M2-3] Perfect-dodge payout: per-species "dodge_reward_gauge_inc" (15 on BLADEGIRL/BOUNTY_HUNTER,
         // 0 elsewhere), paid to the dodger through the existing atomic handoff so the owner's job applies it
         // after the parallel section. The dodge still annihilates the bullet; this only adds the reward.

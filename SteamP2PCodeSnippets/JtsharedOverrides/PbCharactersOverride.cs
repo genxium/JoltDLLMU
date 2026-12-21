@@ -89,6 +89,28 @@ namespace JoltCSharp {
             BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, false, false, false, false), PbSkillsOverride.BladeGirlGroundSlash4Id);
             BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, true, false, false, false), PbSkillsOverride.BladeGirlGroundSlash4Id);
 
+            /*
+            [BladeGirl] Ground slide while attack (B) is held. "EncodePatternForInitSkill" turns a held B into the
+            "Pattern*EHoldB" cells; without these entries L would silently map to an unbound pattern as soon as the
+            attack button is down (the attack input buffer can also leave a one-step synthetic B on the frame of a
+            replay). Mirror the base ground/crouch slide bindings, plus the walking variants.
+            */
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternEHoldB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternEHoldB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownEHoldB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownEHoldB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternEHoldB, false, true, false, false, false, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternEHoldB, false, true, false, false, true, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, false, true, false, false, false, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, false, true, false, false, true, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownEHoldB, false, true, false, false, false, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownEHoldB, false, true, false, false, true, false, false, false), PbPrimitivesOverride.BladeGirlSlidingId);
+            // Air dash while attack (B) is held, mirroring RedRidinghood's air HoldB entries.
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternEHoldB, true, false, false, false, false, false, false, false), PbPrimitivesOverride.BladeGirlAirDashingId);
+            BLADEGIRL.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, true, false, false, false, false, false, false, false), PbPrimitivesOverride.BladeGirlAirDashingId);
+
             var BOUNTYHUNTER = underlying[PbPrimitivesOverride.SPECIES_BOUNTYHUNTER];
             BOUNTYHUNTER.AccMagX = 0.13f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             BOUNTYHUNTER.AngYSpeed = 1.5f * PbPrimitivesOverride.StdYAxisAngularSpeedPerRdf * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
@@ -132,11 +154,13 @@ namespace JoltCSharp {
             RED_RIDINGHOOD.OnWallEnabled = true;
             RED_RIDINGHOOD.CrouchingEnabled = true;
             RED_RIDINGHOOD.CrouchingAtkEnabled = false;
-            // [RedRidinghood] Slide and dash inputs:
-            // - ground PatternDownE -> Sliding
-            // - ground PatternFrontE / PatternFrontEHoldB -> Dashing
-            // - air PatternFrontE / PatternFrontEHoldB -> InAirDashing
-            // Each ground action has an idle and a walking entry; the air entries use currWalking == false.
+            RED_RIDINGHOOD.DodgedFramesInvincible = 8;
+            // [RedRidinghood] Dodge inputs:
+            // - standing/walking: PatternE / PatternFrontE -> Dashing, PatternDownE -> Sliding
+            // - crouching: PatternE / PatternFrontE / PatternDownE -> Sliding
+            // - air: PatternE / PatternFrontE -> InAirDashing; PatternDownE stays unbound
+            // Ground entries cover both idle and walking; air entries use currWalking == false.
+            // The Pattern*EHoldB variants follow the same state matrix for dodge inputs while B is held.
             RED_RIDINGHOOD.EncodedPatternSkillTreeClaimMask.Add(
                 PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, true, false, false, false, false, false, false, false),
                 primitiveConstsUnderlying.AirDashQuotaClaimMask);
@@ -151,11 +175,50 @@ namespace JoltCSharp {
                 PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownE, false, true, false, false, false, false, false, false),
                 PbSkillsOverride.RedRidinghoodSlidingId);
             RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownEHoldB, false, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownEHoldB, false, false, false, false, true, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownEHoldB, false, true, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, false, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, false, false, false, false, true, false, false, false),
+                PbSkillsOverride.RedRidinghoodDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, false, true, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, true, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodInAirDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternEHoldB, false, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternEHoldB, false, false, false, false, true, false, false, false),
+                PbSkillsOverride.RedRidinghoodDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternEHoldB, false, true, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternEHoldB, true, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodInAirDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
                 PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontE, false, false, false, false, false, false, false, false),
                 PbSkillsOverride.RedRidinghoodDashingId);
             RED_RIDINGHOOD.InitSkillTransit.Add(
                 PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontE, false, false, false, false, true, false, false, false),
                 PbSkillsOverride.RedRidinghoodDashingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontE, false, true, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontE, true, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodInAirDashingId);
             RED_RIDINGHOOD.InitSkillTransit.Add(
                 PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, false, false, false, false, false, false, false, false),
                 PbSkillsOverride.RedRidinghoodDashingId);
@@ -163,8 +226,8 @@ namespace JoltCSharp {
                 PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, false, false, false, false, true, false, false, false),
                 PbSkillsOverride.RedRidinghoodDashingId);
             RED_RIDINGHOOD.InitSkillTransit.Add(
-                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontE, true, false, false, false, false, false, false, false),
-                PbSkillsOverride.RedRidinghoodInAirDashingId);
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, false, true, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodSlidingId);
             RED_RIDINGHOOD.InitSkillTransit.Add(
                 PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternFrontEHoldB, true, false, false, false, false, false, false, false),
                 PbSkillsOverride.RedRidinghoodInAirDashingId);
