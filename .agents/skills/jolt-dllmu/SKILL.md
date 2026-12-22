@@ -7,8 +7,8 @@ whenToUse: Before planning or making any change to JoltDLLMU C++ game logic, esp
 # JoltDLLMU core game logic (BaseBattle)
 
 Rollback-netcode-compatible game dynamics. Most C++ core logic lives in
-`JoltBindings/joltc/BaseBattle.cpp` and its header
-`JoltBindings/joltc/BaseBattle.h`, with derived classes
+`JoltDLLMU/JoltBindings/joltc/BaseBattle.cpp` and its header
+`JoltDLLMU/JoltBindings/joltc/BaseBattle.h`, with derived classes
 `FrontendBattle.cpp` / `BackendBattle.cpp` in the same directory.
 
 ## Hard constraints (do not violate)
@@ -29,7 +29,7 @@ Rollback-netcode-compatible game dynamics. Most C++ core logic lives in
 3. **Atomic counters** index into collection-typed helper classes/structs to
    guarantee thread safety. Follow the same pattern for any new shared
    collection (e.g. `inactiveJoinMask`, `transientOffenderUdToSuperAtkGaugeInc`
-   which is `unordered_map<uint64_t, atomic<int>>`).
+   which is `ReusableHashMap<uint64_t, BattleAtomicInt>`).
 
 4. Per frame, prepare/re-provision rollback-compatible states via
    `BaseBattle::batchPutIntoPhySysFromCache` and
@@ -130,9 +130,16 @@ Rollback-netcode-compatible game dynamics. Most C++ core logic lives in
    helper that drives its own scenario. Multi-phase tests do the pair at *every*
    phase boundary (`runTestCase6:8569`, `11:9049`, `18:9663`, `23:10084`), not
    once per test. The rule is stated in `main`'s warning comment in
-   `JoltBindings/CppTests/Frontend/Test.cpp`; measured proof: tests 52, 58/59's scenario
+   `CppTests/Frontend/Test.cpp`; measured proof: tests 52, 58/59's scenario
    helper, 67 and 68 violated it, and normalising exactly those four sites turned
    a full-suite abort at `TestCase60` into 72/72 passing.
+   The order rule alone does not make caller-arena protobuf messages safe across
+   the DLL boundary with static protobuf/Abseil/CRT: generated `CopyFrom` and
+   destructor code in `joltc.dll` allocates through the DLL heap, while the test
+   exe's `Arena::Reset()` frees through its own CRT heap. Keep `joltc_api.h` on
+   serialized bytes, scalars and opaque handles; in C++ tests keep messages such
+   as TestCase80's `DownsyncSnapshot` off the test arena (`DownsyncSnapshot
+   snapshot;`) rather than creating them with the caller's `Arena`.
 9. **No heap-owning field (`string`/`bytes`/message) on a per-rdf message.** Every
    `RenderFrame` child and every `CharacterDownsync` child (`InventorySlot`,
    `atk1_magazine`, `super_atk_gauge`, ...) is copied field by field on **every** rdf by
@@ -157,14 +164,14 @@ Rollback-netcode-compatible game dynamics. Most C++ core logic lives in
 
 | Purpose | Path |
 |---|---|
-| Core logic (most changes) | `JoltBindings/joltc/BaseBattle.cpp` |
-| Core header | `JoltBindings/joltc/BaseBattle.h` |
-| Frontend battle | `JoltBindings/joltc/FrontendBattle.cpp` |
-| Backend battle | `JoltBindings/joltc/BackendBattle.cpp` |
-| Collision filter base | `JoltBindings/joltc/BaseBattleCollisionFilter.h` |
-| Clean script | `clean_all_build_install.sh` |
-| Build+install script | `build_and_install_all.sh` |
-| Tests | `JoltBindings/CppTests/` (major binary under `JoltBindings/cmakeout/win64/FrontendTest.dir/`) |
+| Core logic (most changes) | `JoltDLLMU/JoltBindings/joltc/BaseBattle.cpp` |
+| Core header | `JoltDLLMU/JoltBindings/joltc/BaseBattle.h` |
+| Frontend battle | `JoltDLLMU/JoltBindings/joltc/FrontendBattle.cpp` |
+| Backend battle | `JoltDLLMU/JoltBindings/joltc/BackendBattle.cpp` |
+| Collision filter base | `JoltDLLMU/JoltBindings/joltc/BaseBattleCollisionFilter.h` |
+| Clean script | `JoltDLLMU/clean_all_build_install.sh` |
+| Build+install script | `JoltDLLMU/build_and_install_all.sh` |
+| Tests | `JoltDLLMU/JoltBindings/CppTests/` (major binary under `cmakeout/win64/FrontendTest.dir/`) |
 
 ## Code map (line refs are snapshots — re-verify with grep before editing)
 
@@ -191,8 +198,8 @@ To re-locate cheaply:
 1. Clean: `./clean_all_build_install.sh`
 2. Build+install: `./build_and_install_all.sh Debug` (use `Release` only when
    explicitly asked; the script takes exactly one build-type argument).
-3. Default test cases live in `JoltBindings/CppTests/`; the major one
-   is the Frontend test under `JoltBindings/cmakeout/win64/FrontendTest.dir/`.
+3. Default test cases live in `JoltDLLMU/JoltBindings/CppTests/`; the major one
+   is the Frontend test under `JoltDLLMU/JoltBindings/cmakeout/win64/FrontendTest.dir/`.
 
 ## Design notes and gotchas (from header comments)
 
@@ -217,6 +224,18 @@ To re-locate cheaply:
 - Shared shapes across bodies are intentionally dropped; each `JPH::Body`
   manages its own `JPH::Shape` memory via the cache approach.
 
+- NPC vision volumes follow `aiming_q` as well as facing: both
+  `BaseNpcReaction::postStepDeriveNpcVisionReaction` and the
+  `BlackShooter2NpcReaction` override use `aimingQ * offenderEffQ` for the
+  tapered-cylinder transform and its offset. Keep `visionDirection` facing-based
+  for reaction/movement logic; only the collider follows the aim rotation.
+
+- `CharacterPartConfig` has two independent labels: `kind` (`CPK_HURTBOX` /
+  `CPK_SHIELD` / `CPK_TERRAIN_ONLY`) controls collision behavior, while
+  `part` (`CPART_BODY` / `CPART_HEAD` / `CPART_LEG` / `CPART_ARM`) is only the
+  semantic body-part name. Do not conflate them or rename `kind` roles to body
+  parts.
+
 - **Protobuf repeated-field growth is NOT thread-safe** (`RenderFrame`
   players/npcs/bullets/pickables/dynamic_traps/triggers). `add_xxx()` mutates a
   non-atomic length counter and reallocates the element array, so two parallel
@@ -236,14 +255,14 @@ To re-locate cheaply:
   (`addBlHitToNextFrame`, `addVfxAsBlHitToNextFrame`,
   `addNewCharacterBulletToNextFrame`, `addNewTerrainSpikeToNextFrame`,
   `addNewNpcToNextFrame`, `addNewPickableToNextFrame`,
-  `addPkConsumedToNextFrame`). When a spawn also needs a deterministic ORDER
-  across peers, do not record requests from the job at all: derive them
-  single-threaded instead. Pickable kill-drops work that way — the job only
-  leaves the rdf evidence behind, and the loop right after
-  `postPhysicsUpdateMTBarrier1` re-derives "who entered `Dying`" from the
-  `currRdf`/`nextRdf` pair and spawns the drop from the species drop tables
-  (`calcDeterministicExhaustedDropPkt`, fed by `ensureResolvedDropOptions`).
-  That gives the same order on every peer with no buffer, no mutex and no sort.
+  `addPkConsumedToNextFrame`). All `addNewXXX(nextRdf)` / VFX / bullet-hit /
+  pickable spawners are called directly from parallel jobs and take disjoint
+  preallocated slots via atomic count/ID counters. They are memory-safe, and
+  the resulting slot order/IDs are allowed to depend on job completion order —
+  "id order chaos after rollback chasing" is explicitly accepted. Do not add
+  staging queues for spawner ordering. Prepared-trigger UDs likewise use
+  direct atomic slot writes from the character jobs; their slot order and
+  duplicate UDs are accepted to vary with job completion order.
 
 - `add_xxx()` remains correct, and must NOT be "fixed", on the per-character /
   per-trap nested arrays (`inventory_slots`, `buff_list`, `debuff_list`,
@@ -269,7 +288,12 @@ To re-locate cheaply:
   as a single module passes 72/72. Roughly 20 bad `Clear()`-then-`Reset()` cycles
   are enough to trigger it, so it only surfaces in a full run: a subset that
   skips the offending tests stays green. Fix the call order, do not chase the
-  failing test.
+  failing test. This order fix does not make caller-arena protobuf messages safe
+  across the DLL boundary with static protobuf/Abseil/CRT: `CopyFrom`/destructor
+  code in `joltc.dll` uses the DLL heap, while the caller's `Arena::Reset()`
+  frees through its own CRT heap. Keep `joltc_api.h` on serialized bytes,
+  scalars and opaque handles; keep such C++ test messages off the test arena
+  (TestCase80 uses a local `DownsyncSnapshot snapshot;`).
 ## Preallocation and the count-vs-size bookkeeper (`xxx_count()` vs `xxx_size()`)
 
 A repeated field on a per-rdf message is "preallocated array + count
@@ -366,6 +390,13 @@ sweep:
   forces the next copy to `add_xxx()` (arena allocation) again. Derive the
   count only and keep the cleared tail as capacity (the `inventory_slots`
   `RemoveLast()` trim in `FillInventoryFromConfig` was removed for this reason).
+- **"over engineered determinism by sorting"**: also search for `std::sort` and
+  hand-written total-order comparators added only to make holder/contact
+  traversal reproducible. Before keeping one, identify the gameplay state that
+  actually depends on that order rather than assuming canonical ordering is
+  required; we are still cataloguing the existing instances case by case.
+  Remember: **order is not important if for all aggregating fields only
+  commutative operators are used**.
 
 ## Per-pair effects in the post-physics jobs (the `udRhs`-dedupe invariant)
 
@@ -380,10 +411,10 @@ Where that leaves each job today:
 
 | job | self can be compound | per-pair effects it performs | verdict |
 |---|---|---|---|
-| `bullet-post-physics-update` | no — a bullet is **never** compound by design | none: only its own flags/pose; `shouldVanish` annihilation and the multi-hit follow-up spawn are both decided *after* the traversal | immune by design — it only annihilates itself |
+| `bullet-post-physics-update` | no — a bullet is **never** compound by design | its own flags/pose plus per-victim super-gauge credit (deduped by victim UD over all manifolds), a direct multi-hit follow-up spawn, and at most one staged melee-self-stun request per qualifying bullet | safe: `hitOnCharacter` is an OR, `shouldVanish` is monotonic, vanishing contact points are averaged in holder traversal order, and the gauge is credited once per `(bullet, victim)` after the traversal; the inline post-barrier pass visits each self-stun request once and only raises the target values |
 | `dynamic-trap-post-physics-update` | not today (trap shapes are single convex), but **compound traps are anticipated** | `handleLhsTrapCollisionWithRhsBullet` accumulating `newEffDamage`/pushback | duplicates are unreachable *only while* the trap is single-shape; a compound trap whose parts all touch one bullet would apply that bullet's damage and pushback once per part, so this job must aggregate per bullet ud before applying |
-| `pk-post-physics-update` | no | `--nextRemainingRecurQuota` per `UDT_PLAYER` record | duplicates unreachable until a multipart **player** exists; then dedupe on the player ud |
-| character job (`stepSingleChdState`) | **yes — compound characters exist (GOLEM)** | damage/stun/pushback via `blVerdictUds[]` slots; ground/wall collection; trigger fulfilment; pickup (`addPkConsumedToNextFrame` + heal/MP/grant) | damage, ground and trigger are safe by construction (aggregate-then-apply, order-insensitive, or idempotent); **pickup is the one non-idempotent action** and is the accepted gap, slated to be restricted to a dedicated part (BACKLOG item 15) |
+| `pk-post-physics-update` | no | `--nextRemainingRecurQuota` once per player UD | safe: `transientSeenPlayerUdsPerPkSlot[i]` dedupes player UDs per pickable slot/rdf |
+| character job (`stepSingleChdState`) | **yes — compound characters exist (GOLEM)** | damage/stun/pushback via `blVerdictUds[]` slots; ground/wall collection; trigger fulfilment; deduped pickup effects plus direct pickup spawn; direct hit-VFX spawn | safe: bullet verdicts aggregate per peer; the representative contact follows the winning part (shield overrides; otherwise highest `damage_yield_pct`), not a geometry sort; each unique pickable UD is applied once in holder traversal order and directly spawns its consumed record (slot/ID ordering accepted) |
 
 The pair matrix, i.e. the cases that actually matter (verified against the code, not
 assumed):
@@ -394,17 +425,16 @@ assumed):
 | trap <- bullet, `remains_upon_hit` (piercing) | `handleLhsTrapCollisionWithRhsBullet` writes the bullet id into `nextTp->bullet_immune_records` *before* applying damage | none: a repeat record finds its own id in the immunity list and returns early — this is the pattern to copy for compound traps |
 | trap <- bullet, one-shot/melee | `outNewDamage += effSingleBlDamage` | none today (single-shape trap); a compound trap would add the same bullet's damage twice, so it needs a per-bullet guard before it lands |
 | trap <- anything that is not a bullet | nothing: the trap job filters `if (UDT_BL == udtRhs)` | n/a — trap<-trigger, trap<-pickable and trap<-obstacle are all no-ops there |
-| character <- trigger | character job's trigger block, itself gated `if (UDT_PLAYER == udt)` | no-op for NPC/trap selves; for a player it is idempotent (mask=0, set insert) |
+| character <- trigger | character job's trigger block, itself gated `if (UDT_PLAYER == udt)` | no-op for NPC/trap selves; for a player the mask clear is idempotent — concurrent job writes are an accepted formal race (see accepted trade-offs below) |
 | trap/character <- obstacle | ground/wall collection | order-insensitive aggregation by design, so repeats are harmless |
 
-**After this triage only one pair of concern remains: `character <- pickable`** — the
-`UDT_PICKABLE` branch in the character job (`BaseBattle.cpp:8384`) is not gated on
-`udt == UDT_PLAYER`, so a multipart body (the GOLEM NPC, today) overlapping one pickable
-with several parts consumes it several times: N consumed records, up to N× HP/MP (clamped)
-and N× `grantAdhocSkillToInventory` (unbounded). Its mirror side is the pickable job's
-`--nextRemainingRecurQuota` per `UDT_PLAYER` record, which becomes live the day a multipart
-*player* exists. Everything else in this section is either pair-deduped, idempotent or
-filtered out by the job itself.
+Pickup is player-only (`UDT_PLAYER == udt` at the character job's `UDT_PICKABLE` branch).
+The character job collects each unique pickable UD, applies its HP/MP/inventory effect in
+holder traversal order inside the owner job, and calls `addPkConsumedToNextFrame` directly there,
+while the pickable job dedupes `UDT_PLAYER` records through
+`transientSeenPlayerUdsPerPkSlot`. NPCs never consume pickables, matching the player-only
+pickable quota decrement. The remaining compound-trap gap is the bullet-damage
+accumulation in the trap job.
 Rules for new work in any of these jobs:
 
 1. **Decide the key first**: `udRhs` for pair-scoped effects, `(udRhs, selfSubShapeID)`
@@ -432,6 +462,64 @@ Rules for new work in any of these jobs:
    hypothetical, and compound traps are anticipated. Write any new trap/pickable-side
    per-pair effect as aggregate-then-apply from the start; "the self is a single shape"
    is a property of today's assets, not of the code.
+7. **Non-idempotent cross-character writes from bullet jobs must be staged.** Melee
+   self-stun appends one request per qualifying bullet through `pendingMeleeSelfStunCnt.fetch_add`
+   into `pendingMeleeSelfStuns` (the `blVerdictUds` array/count style: a reusable member buffer
+   resized in `ResetStartRdf` to `default_prealloc_bullet_capacity`); never touch
+   `offenderNextChd` directly from the job. Each request stores `offenderUd`, `activeSkillId`,
+   `activeSkillHit`, and `stunFrames`. After barrier 2 the single-threaded tail visits each
+   request once: proceed only when the offender still has the same active skill id/hit and is not
+   in `nonAttackingSet`; only when `stunFrames` exceeds the existing `hit_self_stun_frames` does it
+   swap in the value and extend `frames_to_recover` the same way as the original handler.
+## Accepted lower-priority trade-offs (do not "fix" without approval)
+
+The project owner reviewed and explicitly accepts these as intentionally
+out-of-order per rollback. Do not rework them into staging queues, tie-break
+tables, locks, or resized buffers without a new direct request:
+
+- **Aiming-ray order:** post-physics character jobs write `aiming_rays` directly
+  through the atomic `mNextRdfAimingRayCount` slot counter, so serialized ray
+  order can depend on job completion order.
+- **Equal-score / equal-magnitude ties:** equal ground scores and equal-magnitude
+  trap/character pushback retain the first-arriving manifold's evidence.
+- **Idempotent shared protobuf writes:** trigger-mask clears and spring-trap
+  state wakeups are written directly from parallel jobs; the formal C++ races
+  on these idempotent setters are accepted.
+- **Prepared-trigger UD order, duplicates and slot overflow:** prepared-trigger
+  UDs are written directly from parallel character jobs through the atomic
+  `mNextRdfPreparedTriggerUdCnt` slot counter. Slot order is scheduler-dependent,
+  duplicate UDs are allowed to consume `prepared_trigger_uds` capacity, and at
+  capacity overflow which UDs survive is arrival-dependent. No dedupe/staging
+  pass is required; this is accepted out-of-order rollback behavior.
+- **ID order chaos after rollback chasing:** all top-level `addNewXXX(nextRdf)`,
+  VFX, bullet-hit and pickable-consumption spawners run directly in parallel
+  jobs; preallocated slots and atomic counters keep writes memory-safe, but job
+  completion order can reorder slots and IDs. This is accepted.
+- **Vanish-position contact order:** the holder contact points contributing to a
+  bullet's vanishing position are averaged in holder traversal order, without
+  sorting or a second pass. The owner rejected canonical sorting here as
+  over-engineered determinism.
+- **Pickup application order:** deduped pickable UDs are applied in holder
+  traversal order without sorting. Current pickups commute (nonnegative
+  saturating HP/MP adds, and Bomb stacks the same adhoc skill), while the
+  consumed-record/VFX slot order is already accepted as nondeterministic.
+- **Bullet verdict application order:** `blVerdictUds` entries are handled in
+  holder traversal order without sorting. `outNewEffBlownUp` is a monotonic OR
+  aggregation, while `attemptedButFailedToBlowUp` uses only the current
+  bullet's `effBlownUpByThisBullet`; damage, stun, and pushback accumulation
+  are then order-independent apart from the accepted tie cases above.
+- **Bullet representative-contact ties:** within a bullet verdict slot, a shield
+  hit takes over the representative evidence; otherwise only a strictly higher
+  `damage_yield_pct` replaces it. Equal-yield hurtbox hits retain the
+  first-arriving record instead of sorting by geometry.
+
+Not a risk: `FrontendBattle`'s snapshot `rdfBuffer` gap padding
+(`DryPut()` + `preallocateRdfArrays` + `set_id`) does not need to clear the old
+cell contents. Gap ids are created ahead of `timerRdfId`; no reader consumes
+them as live frames. `Step()` either simulates forward and overwrites each gap
+with `CopyRdf` when it becomes `nextRdf`, or takes the snatched target copied
+from `ref_rdf`, while the gap is reused only after a later `DryPut()`.
+
 ## Time-complexity / allocation audit of a diff
 
 Run this before calling any engine change done, and whenever asked "did
@@ -445,11 +533,11 @@ multiply by, per RenderFrame?"**.
    ```bash
    git fetch origin
    git log --oneline origin/$(git rev-parse --abbrev-ref HEAD)..HEAD
-   git diff --stat origin/$(git rev-parse --abbrev-ref HEAD)..HEAD -- JoltBindings/joltc
-   git diff origin/$(git rev-parse --abbrev-ref HEAD)..HEAD -- JoltBindings/joltc | grep '^+'
+   git diff --stat origin/$(git rev-parse --abbrev-ref HEAD)..HEAD -- JoltDLLMU/JoltBindings/joltc
+   git diff origin/$(git rev-parse --abbrev-ref HEAD)..HEAD -- JoltDLLMU/JoltBindings/joltc | grep '^+'
    ```
 
-   Keep the vendored `joltphysics_v5.3.0/` out of the comparison
+   Keep the vendored `JoltDLLMU/joltphysics_v5.3.0/` out of the comparison
    unless a Jolt patch was intentional; a diff there is almost always a
    re-extraction, not a change.
 
@@ -468,7 +556,7 @@ multiply by, per RenderFrame?"**.
    table above:
 
    ```bash
-   git diff origin/HEAD..HEAD -- JoltBindings/joltc | grep '^+' | grep -nE \
+   git diff origin/HEAD..HEAD -- JoltDLLMU/JoltBindings/joltc | grep '^+' | grep -nE \
      'new |malloc|free\(|push_back|emplace|reserve\(|insert\(|erase\(|\.clear\(\)|ClearAndKeepMemory|\
    std::unordered|JPH::Unordered|LockFreeHashMap|std::sort|std::string|ostringstream|\
    find\(|count\(|\.at\(|GetTransformedShape|CollideShape|CastShape|GetWorldSpaceBounds|Debug::Log'
@@ -478,8 +566,13 @@ multiply by, per RenderFrame?"**.
      site is a defect: `std::unordered_set::clear()` frees one node per element
      and each `insert` allocates one, i.e. two heap operations per entry per
      frame. Preallocate (vectors sized in the ctor) or use one contiguous block
-     reset with `JPH::HashTable::ClearAndKeepMemory()` (`Jolt/Core/HashTable.h:524`;
-     plain `clear()` at `:497` frees the block).
+     reset without reallocating (for example `JPH::HashTable::ClearAndKeepMemory()`,
+     or Abseil `erase(begin(), end())`).
+     The per-rdf `transientUdTo*` tables use `ReusableHashMap`/`ReusableHashSet`
+     from `joltc/ReusableBattleContainers.h`, thin wrappers over
+     `absl::flat_hash_map` / `absl::flat_hash_set`. Their `clear()` uses
+     `erase(begin(), end())` because Abseil's plain `clear()` releases the backing
+     array at capacity >= 128. Keep them off node-based maps in the frame loop.
    - a **narrow-phase query** (`GetTransformedShape`, `CollideShape`,
      `sCollideShapeVsShape`, `CastShape`) in a per-character per-rdf path costs
      microseconds, not nanoseconds; adding one needs a behavioural justification,
@@ -513,7 +606,7 @@ multiply by, per RenderFrame?"**.
 6. **Measure only when the arithmetic says it matters.** This suite is
    4.3–4.7 s Release (±0.3 s run to run), so anything below ~1 µs/frame cannot be
    resolved by it; a change needs 5× medians on
-   `JoltBindings/cmakeout/win64/Release/FrontendTest.exe` (Release build directory configured
+   `cmakeout/win64/Release/FrontendTest.exe` (Release build directory configured
    against `Protobuf-31.1-Release`) before quoting a number. For allocation
    claims, count heap operations with a temporary probe instead of timing.
    `NDEBUG` and `JPH_NO_DEBUG` are defined only for the **non-Debug**
@@ -556,7 +649,7 @@ keeps them behind their runtime cap/gate.
   `Debug::Log|std::cout|std::cerr|printf|fprintf|puts`, then check each hit's
   preprocessor stack rather than grepping only for `#ifndef NDEBUG` on the same
   line. Comments, `DebugLog.cpp` itself, `JoltCSharpBindings.cs`'s commented
-  example callback, `JoltBindings/CppTests`, and generated/build directories are not runtime
+  example callback, `CppTests`, and generated/build directories are not runtime
   call sites.
 - The two precedents that motivated this check: the `[LEDGE TRACE]` block in
   `BaseBattle::stepSingleChdState` (includes `ostringstream`, `Debug::Log`, and
@@ -590,6 +683,17 @@ battle kept the bit, so in the next battle:
 Fix: `inactiveJoinMask = 0u` in `BaseBattle::ResetStartRdf(WsReq*)`. Do **not** replace
 the inactive branch's prefab 0 with `playerInputFronts` — a genuinely disconnected peer
 must stop being predicted when its last input holds a direction.
+
+Second precedent: `stepResultBuffer` rows are allocated on `pbSemiPermAllocator`, so their
+physical messages (and repeated-field capacities) survive `Clear()`. Rewinding only the ring
+indices or padding with `DryPut()` would hand the next battle a start cell whose
+`aiming_ray_count` / `fulfilled_triggers_cnt` / `prepared_trigger_uds_cnt` still describe the
+previous match. `Clear()` must call `ResetStepResult` on all `N` retained physical cells
+(not just the active `[StFrameId, EdFrameId)` window) before rewinding. `ResetStartRdf` must
+reset each cell it creates/pads to the start rdf, and `FrontendBattle`'s snapshot-rebase
+padding loop must reset every cell returned by `stepResultBuffer.DryPut()` through
+`refRdfId`, because those gap cells can later be read or borrowed. The semi-perm rows are
+not freed by `pbTempAllocator.Reset()`, so checking only for temp-owned rows misses them.
 
 Checklist (run before shipping a change that adds a member or touches `Clear()` /
 `ResetStartRdf`): classify every per-battle member into exactly one bucket:

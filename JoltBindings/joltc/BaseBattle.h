@@ -13,6 +13,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
+#include "ReusableBattleContainers.h"
 
 #include <vector>
 #include <absl/container/flat_hash_set.h>
@@ -844,41 +845,41 @@ protected:
     const BattleSpecificConfig* battleSpecificConfig = nullptr;
     const google::protobuf::Map<uint64_t, CharacterBattleSpecificConfig>* characterOverrides = nullptr;
 
-    std::unordered_set<uint64_t> transientNonChOffenderUdsHavingBls;
-    std::unordered_set<uint64_t> transientSpringUds;
-    std::unordered_set<uint64_t> transientSlipJumpableUds;
+    ReusableHashSet<uint64_t> transientNonChOffenderUdsHavingBls;
+    ReusableHashSet<uint64_t> transientSpringUds;
+    ReusableHashSet<uint64_t> transientSlipJumpableUds;
 
     // The tricky terrain "StairsP/N" increases player control complexity, use with caution, recommended to use only in non-battle.
-    std::unordered_map<uint64_t, Vec3> transientUdToSlope;
-    std::unordered_map<uint64_t, Vec3> transientUdToStairsP;
-    std::unordered_map<uint64_t, Vec3> transientUdToStairsN;
-    std::unordered_set<uint64_t> transientWallGrabProhibitingUds;
-    std::unordered_map<uint64_t, CH_COLLIDER_T*> transientUdToChCollider;
-    std::unordered_map<uint64_t, const BodyID*> transientUdToBodyID;
-    std::unordered_map<uint64_t, TP_COLLIDER_T*> transientUdToTpCollider;
-    std::unordered_map<uint64_t, const BodyID*> transientUdToConstraintHelperBodyID;
-    std::unordered_map<uint64_t, Body*> transientUdToConstraintHelperBody;
+    ReusableHashMap<uint64_t, Vec3> transientUdToSlope;
+    ReusableHashMap<uint64_t, Vec3> transientUdToStairsP;
+    ReusableHashMap<uint64_t, Vec3> transientUdToStairsN;
+    ReusableHashSet<uint64_t> transientWallGrabProhibitingUds;
+    ReusableHashMap<uint64_t, CH_COLLIDER_T*> transientUdToChCollider;
+    ReusableHashMap<uint64_t, const BodyID*> transientUdToBodyID;
+    ReusableHashMap<uint64_t, TP_COLLIDER_T*> transientUdToTpCollider;
+    ReusableHashMap<uint64_t, const BodyID*> transientUdToConstraintHelperBodyID;
+    ReusableHashMap<uint64_t, Body*> transientUdToConstraintHelperBody;
 
-    std::unordered_map<uint64_t, CollisionUdHolder_ThreadSafe*> transientUdToCollisionUdHolder;
-    std::unordered_map<uint64_t, InputInducedMotion*> transientUdToInputInducedMotion;
+    ReusableHashMap<uint64_t, CollisionUdHolder_ThreadSafe*> transientUdToCollisionUdHolder;
+    ReusableHashMap<uint64_t, InputInducedMotion*> transientUdToInputInducedMotion;
 
-    std::unordered_map<uint64_t, const PlayerCharacterDownsync*> transientUdToCurrPlayer;
-    std::unordered_map<uint64_t, PlayerCharacterDownsync*> transientUdToNextPlayer;
+    ReusableHashMap<uint64_t, const PlayerCharacterDownsync*> transientUdToCurrPlayer;
+    ReusableHashMap<uint64_t, PlayerCharacterDownsync*> transientUdToNextPlayer;
 
-    std::unordered_map<uint64_t, const NpcCharacterDownsync*> transientUdToCurrNpc; // Mainly for "Bullet.offender_ud" referencing characters, and avoiding the unnecessary [joinIndex change in `leftShiftDeadNpcs` of DLLMU-v2.3.4](https://github.com/genxium/DelayNoMoreUnity/blob/v2.3.4/shared/Battle_builders.cs#L580)
-    std::unordered_map<uint64_t, NpcCharacterDownsync*> transientUdToNextNpc;
+    ReusableHashMap<uint64_t, const NpcCharacterDownsync*> transientUdToCurrNpc; // Mainly for "Bullet.offender_ud" referencing characters, and avoiding the unnecessary [joinIndex change in `leftShiftDeadNpcs` of DLLMU-v2.3.4](https://github.com/genxium/DelayNoMoreUnity/blob/v2.3.4/shared/Battle_builders.cs#L580)
+    ReusableHashMap<uint64_t, NpcCharacterDownsync*> transientUdToNextNpc;
 
-    std::unordered_map<uint64_t, const Bullet*> transientUdToCurrBl;
-    std::unordered_map<uint64_t, Bullet*> transientUdToNextBl;
+    ReusableHashMap<uint64_t, const Bullet*> transientUdToCurrBl;
+    ReusableHashMap<uint64_t, Bullet*> transientUdToNextBl;
 
-    std::unordered_map<uint64_t, const Trap*> transientUdToCurrTrap;
-    std::unordered_map<uint64_t, Trap*> transientUdToNextTrap;
+    ReusableHashMap<uint64_t, const Trap*> transientUdToCurrTrap;
+    ReusableHashMap<uint64_t, Trap*> transientUdToNextTrap;
 
-    std::unordered_map<uint64_t, const Trigger*> transientUdToCurrTrigger;
-    std::unordered_map<uint64_t, Trigger*> transientUdToNextTrigger;
+    ReusableHashMap<uint64_t, const Trigger*> transientUdToCurrTrigger;
+    ReusableHashMap<uint64_t, Trigger*> transientUdToNextTrigger;
 
-    std::unordered_map<uint64_t, const Pickable*> transientUdToCurrPickable;
-    std::unordered_map<uint64_t, Pickable*> transientUdToNextPickable;
+    ReusableHashMap<uint64_t, const Pickable*> transientUdToCurrPickable;
+    ReusableHashMap<uint64_t, Pickable*> transientUdToNextPickable;
 
     // [REMINDER] One set of player uds per PICKABLE SLOT, written only by that slot's "pk-post-physics-update" job (jobs are disjoint
     // by index), so no locking is needed. It exists because a holder carries one record per contact MANIFOLD: a compound player
@@ -891,8 +892,8 @@ protected:
     // reserved once in "ResetStartRdf" and cleared per rdf so steady state does not allocate.
     absl::flat_hash_set<uint32_t> transientFulfilledTriggerIds;
 
-    std::unordered_map<uint64_t, atomic<int>> transientOffenderUdToSuperAtkGaugeInc;
-    std::unordered_map<uint64_t, atomic<int>> transientOffenderUdToBeatsCntInc;
+    ReusableHashMap<uint64_t, BattleAtomicInt> transientOffenderUdToSuperAtkGaugeInc;
+    ReusableHashMap<uint64_t, BattleAtomicInt> transientOffenderUdToBeatsCntInc;
 
     std::unordered_map<uint64_t, RefConst<Shape>> transientUdToTerrainSpikeShape; // [REMINDER] The "JPH::Shape" instances held by "transientUdToTerrainSpikeShape" DON'T share heap-memory with those "JPH::Body.mShape" held by "cachedXxColliders". See comments around "cachedBlColliders" for more information.
     std::unordered_map<uint64_t, RefConst<Shape>> transientUdToColliderShapeOverrides; // See "transientUdToTerrainSpikeShape" for heap-memory management concerns.
@@ -1300,8 +1301,9 @@ protected:
     "*_prealloc_*_capacity()" constant, "preallocateRdfArrays" adds the room-capacity "players" and the start rdf's
     "triggers"/"dynamic_traps" at reset/step, and the start rdf comes from the factory
     ("JoltCSharpBindings.NewPreallocatedRdf" / "TestHelper::NewPreallocatedRdf").
-    "CopyRdf" copies by the count bookkeeper with plain "mutable_xxx(i)" and never grows an array; a per-rdf spawner
-    therefore takes its slot like this:
+    "CopyRdf" copies by the count bookkeeper with plain "mutable_xxx(i)" and never grows an array. A per-rdf
+    spawner, including one called from a parallel job, takes its slot like this (slot writes are disjoint; job
+    completion order may still permute slots/IDs, which is accepted as id-order chaos after rollback chasing):
 
         auto slotIdx = mNextRdfXxxCount.fetch_add(1, std::memory_order_relaxed);   // atomic: disjoint indices
         if (slotIdx >= globalPrimitiveConsts->*_capacity()) { --mNextRdfXxxCount; return ...; }
@@ -1309,8 +1311,9 @@ protected:
         if (nullptr == slot) { --mNextRdfXxxCount; return ...; }
         ... write ONLY "slot"'s fields ...
 
-    Scalar repeated fields (e.g. "StepResult.prepared_trigger_uds") use the same atomic counter and capacity check, then
-    "stepResult->set_xxx(slotIdx, value)" instead of "mutablePreallocatedSlot(...)".
+    Scalar repeated fields ("aiming_rays", "fulfilled_triggers", "prepared_trigger_uds") use the same atomic counter
+    and capacity check, then "stepResult->set_xxx(slotIdx, value)". Their slot order (and duplicate prepared-trigger
+    UDs) is job-completion dependent by design and accepted as out-of-order rollback behavior.
 
     [WARNING] NEVER call "RenderFrame.add_xxx()" from code reachable by the parallel jobs of "CalcSingleStep".
     Protobuf repeated fields keep their length in a plain non-atomic counter and grow by reallocating the element
@@ -1332,6 +1335,19 @@ protected:
         }
         return slots->Mutable(static_cast<int>(slotIdx));
     }
+
+    /*
+    Melee self-stun requests are counted per rdf and committed single-threaded after
+    "postPhysicsUpdateMTBarrier2". The buffer is sized in "ResetStartRdf" to the bullet preallocation
+    capacity, so it lives off the stack and is reused without per-rdf allocation.
+    */
+    struct PendingMeleeSelfStun {
+        uint64_t offenderUd = 0;
+        uint32_t activeSkillId = 0;
+        int32_t activeSkillHit = 0;
+        int32_t stunFrames = 0;
+    };
+    std::vector<PendingMeleeSelfStun> pendingMeleeSelfStuns;
 
     bool addBlHitToNextFrame(const int currRdfId, RenderFrame* nextRdf, const Bullet* referenceBullet, const Vec3& newPos, const int damageDealed);
     bool addVfxAsBlHitToNextFrame(const int currRdfId, RenderFrame* nextRdf, const uint32_t skillId, const Vec3& newPos, const Quat& newRot);
@@ -1786,6 +1802,7 @@ protected:
         const uint32_t slotIdx = mNextRdfFulfilledTriggerCount.fetch_add(1, std::memory_order_relaxed);
         Trigger* slot = mutablePreallocatedSlot(stepResult->mutable_fulfilled_triggers(), slotIdx);
         if (nullptr == slot) {
+            reportPreallocationOverflow("FulfilledTrigger");
             --mNextRdfFulfilledTriggerCount;
             return;
         }

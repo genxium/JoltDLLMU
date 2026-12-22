@@ -4,6 +4,13 @@
 #ifndef JOLT_C_H_
 #define JOLT_C_H_ 1
 
+/*
+Keep this boundary on serialized bytes, scalars and opaque handles. Passing protobuf objects or
+arenas across it is unsafe with the static protobuf/Abseil/CRT build: generated CopyFrom and
+destructor code in joltc.dll uses the DLL heap, while caller-side arena Reset frees through
+the caller CRT heap (__acrt_first_block == header in Debug).
+*/
+
 #ifdef __cplusplus
 #	define _JPH_EXTERN extern "C"
 #else

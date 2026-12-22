@@ -1,4 +1,4 @@
-﻿#include "FrontendBattle.h"
+#include "FrontendBattle.h"
 
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
@@ -113,7 +113,8 @@ bool FrontendBattle::OnDownsyncSnapshotReceived(const DownsyncSnapshot* downsync
             }
 
             while (stepResultBuffer.EdFrameId <= refRdfId) {
-                stepResultBuffer.DryPut();
+                StepResult* gapStepResult = stepResultBuffer.DryPut();
+                ResetStepResult(gapStepResult);
             }
             
             RenderFrame* targetHolder = rdfBuffer.GetByFrameId(refRdfId);

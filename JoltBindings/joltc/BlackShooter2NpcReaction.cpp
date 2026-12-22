@@ -1,4 +1,4 @@
-#include "BlackShooter2NpcReaction.h"
+﻿#include "BlackShooter2NpcReaction.h"
 #include "CharacterCollisionCollector.h"
 #include "CollisionLayers.h"
 #include "CollisionCallbacks.h"
@@ -112,7 +112,7 @@ static bool holdsShotInBarrel(const BaseBattleCollisionFilter* baseBattleFilter,
     return nullptr != activeBlConfig && currChd.frames_in_ch_state() <= activeBlConfig->startup_frames();
 }
 
-void BlackShooter2NpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3& mvIntentionNorm, const Vec3& antiGravityNorm, const float gravityMagnitude, std::unordered_map<uint64_t, const Bullet*>& currBulletsMap, const BodyInterface* biNoLock, const NarrowPhaseQuery* narrowPhaseQuery, const BaseBattleCollisionFilter* baseBattleFilter, const DefaultBroadPhaseLayerFilter& bplf, const DefaultObjectLayerFilter& olf, const NpcCharacterDownsync* nextself, const CH_COLLIDER_T* selfCollider, const BodyID& selfBodyID, const uint64_t selfUd, const NpcGoal currNpcGoal, const uint64_t currNpcCachedCueCmd, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, const CharacterConfig* cc, CharacterDownsync* nextChd, const bool cvSupported, const bool cvInAir, const bool cvOnWall, const bool currNotDashing, const bool currEffInAir, const bool currIsFlying, const bool oldNextNotDashing, const bool oldNextEffInAir, const bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, NpcGoal& outNextNpcGoal, uint64_t& outCmd, int& outLastFledRdfId) {
+void BlackShooter2NpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3& mvIntentionNorm, const Vec3& antiGravityNorm, const float gravityMagnitude, ReusableHashMap<uint64_t, const Bullet*>& currBulletsMap, const BodyInterface* biNoLock, const NarrowPhaseQuery* narrowPhaseQuery, const BaseBattleCollisionFilter* baseBattleFilter, const DefaultBroadPhaseLayerFilter& bplf, const DefaultObjectLayerFilter& olf, const NpcCharacterDownsync* nextself, const CH_COLLIDER_T* selfCollider, const BodyID& selfBodyID, const uint64_t selfUd, const NpcGoal currNpcGoal, const uint64_t currNpcCachedCueCmd, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, const CharacterConfig* cc, CharacterDownsync* nextChd, const bool cvSupported, const bool cvInAir, const bool cvOnWall, const bool currNotDashing, const bool currEffInAir, const bool currIsFlying, const bool oldNextNotDashing, const bool oldNextEffInAir, const bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, NpcGoal& outNextNpcGoal, uint64_t& outCmd, int& outLastFledRdfId) {
 
     /*
     [COMMITTED LOCK] While the character is still committed to what it already emitted -- a skill in recovery, or a
@@ -131,7 +131,9 @@ void BlackShooter2NpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, co
 
     Vec3 selfPosition(currChd.x(), currChd.y(), currChd.z());
     JPH::Quat offenderEffQ = 0 < currChdFacing.GetX() ? cIdentityQ : cTurnbackAroundYAxis;
-    auto visionCOMTransform = (JPH::Mat44::sRotation(offenderEffQ)*visionInitTransform).PostTranslated(selfPosition); //and then rotate again by the NPC's orientation (affecting "initVisionOffset" too), and finally apply the NPC's position as translation
+    const JPH::Quat aimingQ(currChd.aiming_q_x(), currChd.aiming_q_y(), currChd.aiming_q_z(), currChd.aiming_q_w());
+    const JPH::Quat offenderEffAimingQ = aimingQ * offenderEffQ;
+    auto visionCOMTransform = (JPH::Mat44::sRotation(offenderEffAimingQ)*visionInitTransform).PostTranslated(selfPosition); //and then rotate again by the NPC's orientation and aim (affecting "initVisionOffset" too), and finally apply the NPC's position as translation
     
     float visionHalfHeight = cc->vision_half_height(), visionTopRadius = cc->vision_top_radius(), visionBottomRadius = cc->vision_bottom_radius();
     float visionConvexRadius = (visionTopRadius < visionBottomRadius ? visionTopRadius : visionBottomRadius)*0.9f; // Must be smaller than the min of these two 
@@ -145,9 +147,10 @@ void BlackShooter2NpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, co
     
     const TaperedCylinderShape* effVisionShape = &initVisionShape; 
 
-    const Vec3 effVisionOffsetFromNpcChd = offenderEffQ * initVisionOffset;
+    const Vec3 effVisionOffsetFromNpcChd = offenderEffAimingQ * initVisionOffset;
     const Vec3 visionNarrowPhaseInBaseOffset = selfPosition + effVisionOffsetFromNpcChd;
 
+    // Reaction logic stays facing-based; only the vision volume follows "aiming_q".
     const Vec3 visionDirection = currChdFacing;
     
     const TransformedShape selfTransformedShape = selfCollider->GetTransformedShape();

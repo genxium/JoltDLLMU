@@ -282,6 +282,17 @@ enum CharacterPartKind {
 }
 
 /*
+Semantic body-part label, separate from the collision-behavior "kind".
+*/
+enum CharacterPart {
+    CPART_UNDETERMINED = 0;
+    CPART_BODY = 1;
+    CPART_HEAD = 2;
+    CPART_LEG = 3;
+    CPART_ARM = 4;
+}
+
+/*
 Whether a part may act as a ground/wall surface for another character, i.e. become its "ground_ud"/"wall_ud".
 "GROUND_WALL_SERVING_KIND_DEFAULT" keeps the historical rule derived from "kind": a "CPK_SHIELD" part (the Golem's
 arms) never serves, while "CPK_HURTBOX" and "CPK_TERRAIN_ONLY" parts do.
@@ -330,6 +341,7 @@ message CharacterPartConfig {
     map<int32, CharacterPartPoseClip> pose_clips = 21; // keyed by the numeric "CharacterState"
 
     GroundWallServing serves_as_ground_or_wall = 22; // "KIND_DEFAULT" derives it from "kind", see "GroundWallServing"
+    CharacterPart part = 23; // semantic body-part label, independent of "kind"
 }
 
 message CharacterConfig {
