@@ -43,10 +43,12 @@ namespace JoltCSharp {
 
             underlying.DefaultPickableHurtboxHalfSizeX = 10f;
             underlying.DefaultPickableHurtboxHalfSizeY = 12f;
-            underlying.DefaultPickableDisappearingAnimFrames = 45;
+            // Drops are reachable after ~0.13 s; the old 45-rdf gate made a fresh pickup ignore the player.
+            underlying.DefaultPickableStartupFrames = 8;
+            // The pickable fade clips are 6 visible frames x 32 ms (~0.19 s); 12 rdf ends them at the last frame.
+            underlying.DefaultPickableDisappearingAnimFrames = 12;
             underlying.DefaultPickableConsumedAnimFrames = 45;
             underlying.DefaultPickableRisingVelY = 8f * BATTLE_DYNAMICS_FPS;
-            underlying.DefaultPickableStartupFrames = 45;
             underlying.DefaultPickableLifetimeRdfCnt = 60 * BATTLE_DYNAMICS_FPS;
 
             underlying.DefaultPhySysSubstepCnt = 1;

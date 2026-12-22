@@ -113,16 +113,23 @@ public:
     }
 
     /*
-    [WARNING] Preallocation is the ONLY place that grows a repeated field. Every RenderFrame's top-level arrays and
-    per-character nested arrays are provisioned at frame creation (single-threaded, before any step job); the parallel
-    spawners write preallocated slots via "mutablePreallocatedSlot" and the per-rdf copy routines copy by the count
-    bookkeeper without ever calling "add_xxx()".
+    [WARNING] Every RenderFrame's top-level arrays ("players"/"npcs"/"bullets"/"pickables"/"dynamic_traps"/"triggers")
+    are provisioned in the single-threaded preallocation sites ("ArenaAllocRdf"/"preallocateRdfArrays"/the frame
+    factories); the parallel spawners write preallocated pointer slots via "mutablePreallocatedSlot" (scalar repeated
+    fields use "set_xxx(slotIdx, value)" after the same bounds check) and "CopyRdf" copies
+    those arrays by the count bookkeeper into preallocated slots without calling "add_xxx()". Per-character/per-trap
+    nested arrays are not all provisioned up front: "CopyChd"/"CopyTrap" still grow them with "add_xxx()" when needed,
+    because one job owns that character or trap at a time (see the "PREALLOCATED SLOT SPAWNING" comment below).
     */
     static inline void reportPreallocationOverflow(const char* what) {
+#ifndef NDEBUG
         std::ostringstream oss;
         oss << "Preallocation capacity exceeded for " << what << " -- Increase your preallocation size to allow more Player/NPC/Bullet/Trap/Pickable/Trigger!";
         Debug::Log(oss.str(), DColor::Red);
         JPH_ASSERT(false, oss.str().c_str());
+#else
+        (void)what;
+#endif
     }
 
     static inline void provisionPreallocatedCharacterDownsync(CharacterDownsync* chd) {
@@ -249,8 +256,7 @@ public:
     static inline void ResetStepResult(StepResult* stepResult) {
         stepResult->set_aiming_ray_count(0); // [WARNING] Don't call "clear_aiming_rays" which is designed to be used in a multi-threaded context.
         stepResult->set_fulfilled_triggers_cnt(0); // [WARNING] "fulfilled_triggers" is preallocated & count-driven like "aiming_rays", don't call "clear_fulfilled_triggers".
-
-        stepResult->clear_prepared_trigger_uds();
+        stepResult->set_prepared_trigger_uds_cnt(0);
     }
 
     std::vector<uint64_t> prefabbedInputList;
@@ -847,7 +853,6 @@ protected:
     std::unordered_map<uint64_t, Vec3> transientUdToStairsP;
     std::unordered_map<uint64_t, Vec3> transientUdToStairsN;
     std::unordered_set<uint64_t> transientWallGrabProhibitingUds;
-    std::unordered_set<uint64_t> transientPreparedTriggerUds;
     std::unordered_map<uint64_t, CH_COLLIDER_T*> transientUdToChCollider;
     std::unordered_map<uint64_t, const BodyID*> transientUdToBodyID;
     std::unordered_map<uint64_t, TP_COLLIDER_T*> transientUdToTpCollider;
@@ -877,8 +882,9 @@ protected:
 
     // [REMINDER] One set of player uds per PICKABLE SLOT, written only by that slot's "pk-post-physics-update" job (jobs are disjoint
     // by index), so no locking is needed. It exists because a holder carries one record per contact MANIFOLD: a compound player
-    // would otherwise decrement "remaining_recur_quota" once per part. Cleared for every rdf in "batchPutIntoPhySysFromCache" and
-    // for every battle in "Clear()"; "clear()" keeps the tables (capacity < 128 never deallocates), so steady state is alloc-free.
+    // would otherwise decrement "remaining_recur_quota" once per part. Cleared at the start of "batchPutIntoPhySysFromCache"
+    // and again at the end of "batchRemoveFromPhySysAndCache"; "clear()" keeps each set's table (capacity < 128 never
+    // deallocates), so steady state is alloc-free.
     std::vector<absl::flat_hash_set<uint64_t>> transientSeenPlayerUdsPerPkSlot;
 
     // Rebuilt from "StepResult.fulfilled_triggers" in "CalcSingleStep" for the trigger-subscription check;
@@ -1303,6 +1309,9 @@ protected:
         if (nullptr == slot) { --mNextRdfXxxCount; return ...; }
         ... write ONLY "slot"'s fields ...
 
+    Scalar repeated fields (e.g. "StepResult.prepared_trigger_uds") use the same atomic counter and capacity check, then
+    "stepResult->set_xxx(slotIdx, value)" instead of "mutablePreallocatedSlot(...)".
+
     [WARNING] NEVER call "RenderFrame.add_xxx()" from code reachable by the parallel jobs of "CalcSingleStep".
     Protobuf repeated fields keep their length in a plain non-atomic counter and grow by reallocating the element
     array, so two concurrent "add_xxx()" calls corrupt the field -- exactly the "Check failed: index < current_size_"
@@ -1312,8 +1321,8 @@ protected:
     "add_xxx()" is legitimate ONLY in the preallocation sites ("ArenaAllocRdf"/"preallocateRdfArrays"/the frame
     factories) and on the per-character / per-trap nested arrays ("inventory_slots"/"buff_list"/...) that exactly one
     job owns at a time; "CopyRdf" itself must not grow any top-level array. When a spawn capacity is exceeded, call
-    "reportPreallocationOverflow(...)" so the runtime logs "Increase your preallocation size to allow more
-    Player/NPC/Bullet/Trap/Pickable/Trigger" and asserts.
+    "reportPreallocationOverflow(...)" so debug builds log "Increase your preallocation size to allow more
+    Player/NPC/Bullet/Trap/Pickable/Trigger" and assert; Release builds clamp or drop the spawn without logging.
     =======================================================================================
     */
     template <typename MsgT>
@@ -1385,7 +1394,7 @@ protected:
 
     void processDelayedBulletSelfVel(const int currRdfId, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, const bool currParalyzed, const bool nextEffInAir, InputInducedMotion* ioInputInducedMotion);
 
-    virtual void stepSingleChdState(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, const float dt, const uint64_t ud, const uint64_t udt, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CH_COLLIDER_T* single, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, bool& groundBodyIsChCollider, bool& isDead, bool& cvOnWall, bool& cvSupported, bool& cvInAir, bool& inJumpStartupOrJustEnded, CharacterBase::EGroundState& cvGroundState, InputInducedMotion* inputInducedMotion, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff, Quat& outNextChdQ, Vec3& outNextChdFacing);
+    virtual void stepSingleChdState(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, StepResult* stepResult, const float dt, const uint64_t ud, const uint64_t udt, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CH_COLLIDER_T* single, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, bool& groundBodyIsChCollider, bool& isDead, bool& cvOnWall, bool& cvSupported, bool& cvInAir, bool& inJumpStartupOrJustEnded, CharacterBase::EGroundState& cvGroundState, InputInducedMotion* inputInducedMotion, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff, Quat& outNextChdQ, Vec3& outNextChdFacing);
 
     virtual void postStepSingleChdStateCorrection(const int currRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const Quat nextChdQ, const Vec3 nextChdFacing, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult);
 
@@ -1447,6 +1456,7 @@ protected:
         for (int k = 0; k < effSlotCnt; k++) {
             ClearInventorySlot(mutableChd->mutable_inventory_slots(k));
         }
+        mutableChd->set_ivs_count(0);
 
         /*
         [REMINDER] See corresponding comments in "CopyChd".
