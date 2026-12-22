@@ -360,6 +360,8 @@ public:
 
     std::atomic<uint32_t>       mNextRdfFulfilledTriggerCount = 0;
 
+    std::atomic<uint32_t>       mNextRdfPreparedTriggerUdCnt = 0;
+
     virtual bool shouldCharacterSeeTrap(const uint64_t udLhs, const uint64_t udtLhs, const CharacterDownsync* lhsCurrChd, const uint64_t udRhs, const Body& rhs) const = 0;
     virtual bool canForceCrouching(const uint64_t udLhs, const uint64_t udtLhs, const CharacterDownsync* lhsCurrChd, const uint64_t udRhs) const = 0;
 

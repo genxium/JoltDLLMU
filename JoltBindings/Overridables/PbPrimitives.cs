@@ -254,6 +254,7 @@ namespace JoltCSharp {
               DefaultPreallocTrapCapacity = 12,
               DefaultPreallocTriggerCapacity = 15,
               DefaultPreallocPickableCapacity = 32,
+              DefaultPreallocPreparedTriggerUdCapacity = 64,
               DefaultPerCharacterBuffCapacity = 1,
               DefaultPerCharacterDebuffCapacity = 1,
               DefaultPerCharacterInventoryCapacity = 1,

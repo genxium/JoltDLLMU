@@ -4497,6 +4497,7 @@ void initTest4Data(WsReq* initializerMapData, std::vector<std::vector<float>>& h
         refFulfilledTrigger->set_frames_to_fire(5);
         refStepResult->set_fulfilled_triggers_cnt(1);
         refStepResult->add_prepared_trigger_uds(0xFEDCBA987ull);
+        refStepResult->set_prepared_trigger_uds_cnt(1);
         incomingDownsyncSnapshots4[receivedTimerRdfId] = srvDownsyncSnapshot;
     }
 }
@@ -8563,7 +8564,7 @@ bool runTestCase4(FrontendBattle* reusedBattle, std::vector<std::vector<float>>&
                 JPH_ASSERT(1 == adoptedStepResult->fulfilled_triggers_cnt());
                 JPH_ASSERT(7 == adoptedStepResult->fulfilled_triggers(0).id());
                 JPH_ASSERT(3 == adoptedStepResult->fulfilled_triggers(0).group_id());
-                JPH_ASSERT(1 == adoptedStepResult->prepared_trigger_uds_size());
+                JPH_ASSERT(1 == adoptedStepResult->prepared_trigger_uds_cnt());
                 JPH_ASSERT(0xFEDCBA987ull == adoptedStepResult->prepared_trigger_uds(0));
 
                 /*
@@ -8577,7 +8578,7 @@ bool runTestCase4(FrontendBattle* reusedBattle, std::vector<std::vector<float>>&
                 JPH_ASSERT(spaceBeforeRecopy == reusedBattle->pbSemiPermAllocator.SpaceAllocated());
                 JPH_ASSERT(1 == adoptedStepResult->aiming_ray_count());
                 JPH_ASSERT(1 == adoptedStepResult->fulfilled_triggers_cnt() && 7 == adoptedStepResult->fulfilled_triggers(0).id());
-                JPH_ASSERT(1 == adoptedStepResult->prepared_trigger_uds_size() && 0xFEDCBA987ull == adoptedStepResult->prepared_trigger_uds(0));
+                JPH_ASSERT(1 == adoptedStepResult->prepared_trigger_uds_cnt() && 0xFEDCBA987ull == adoptedStepResult->prepared_trigger_uds(0));
 
                 // A snapshot whose step result has no aiming rays and count 0 -> the copied step result gets 0 rays.
                 DownsyncSnapshot dedicatedSnap;
@@ -11169,12 +11170,12 @@ bool runTestCase34(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         }
 
         if (50 == outerTimerRdfId) {
-            JPH_ASSERT(1 == stepResult->prepared_trigger_uds_size());
+            JPH_ASSERT(1 == stepResult->prepared_trigger_uds_cnt());
             JPH_ASSERT(1 == tr1.main_cycle_mask_to_fulfill());
             JPH_ASSERT(2 == tr1.quota());
         } else if (132 == outerTimerRdfId) {
             JPH_ASSERT(TriggerState::TrCoolingDown == tr1.state());
-            JPH_ASSERT(0 == stepResult->prepared_trigger_uds_size());
+            JPH_ASSERT(0 == stepResult->prepared_trigger_uds_cnt());
             JPH_ASSERT(1 == stepResult->fulfilled_triggers_cnt());
             JPH_ASSERT(0 == tr1.main_cycle_mask_to_fulfill());
             JPH_ASSERT(1 == tr1.quota());
@@ -11192,9 +11193,9 @@ bool runTestCase34(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
             JPH_ASSERT(1 == tr1.main_cycle_mask_to_fulfill());
             JPH_ASSERT(1 == tr1.quota());
             JPH_ASSERT(TriggerState::TrReady == tr1.state());
-            JPH_ASSERT(1 == stepResult->prepared_trigger_uds_size());
+            JPH_ASSERT(1 == stepResult->prepared_trigger_uds_cnt());
         } else if (360 == outerTimerRdfId) {
-            JPH_ASSERT(0 == stepResult->prepared_trigger_uds_size());
+            JPH_ASSERT(0 == stepResult->prepared_trigger_uds_cnt());
             JPH_ASSERT(0 == tr1.main_cycle_mask_to_fulfill());
             JPH_ASSERT(0 == tr1.quota());
             JPH_ASSERT(TriggerState::TrExhausted == tr1.state());
@@ -15729,6 +15730,175 @@ bool runTestCase78(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     return true;
 }
 
+/*
+[ZERO_DODGE_CONFIG] With "dodged_frames_invincible == 0", a slide's BulletConfig still grants its own startup
+i-frames and its Skill recovery still arms omit-soft-pushback. Once those i-frames expire, a hostile bullet must
+land as damage instead of becoming a zero-frame dodge or extending the slide's configured countdowns.
+TestCase56 covers the same timeline with the original positive "dodged_frames_invincible".
+*/
+bool runTestCase79(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    const uint32_t hunterSlidingId = 134; // PbPrimitives.HunterSlidingId
+    const auto chSpecies = globalPrimitiveConsts->ch_species();
+    const uint32_t hunterSpecies = chSpecies.bountyhunter();
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    auto& characterConfigs = *mutableConfigs->mutable_character_configs();
+    auto& skillConfigs = *mutableConfigs->mutable_skill_configs();
+    CharacterConfig* hunterCcPtr = nullptr;
+    for (auto& kv : characterConfigs) {
+        if (hunterSpecies == kv.first) {
+            hunterCcPtr = &kv.second;
+            break;
+        }
+    }
+    Skill* slidingSkillPtr = nullptr;
+    for (auto& kv : skillConfigs) {
+        if (hunterSlidingId == kv.first) {
+            slidingSkillPtr = &kv.second;
+            break;
+        }
+    }
+    if (nullptr == hunterCcPtr || nullptr == slidingSkillPtr || 0 >= slidingSkillPtr->hits_size()) {
+        std::cerr << "Failed TestCase79: missing BOUNTY_HUNTER config or HunterSliding hit config" << std::endl;
+        exit(1);
+    }
+
+    CharacterConfig& hunterCc = *hunterCcPtr;
+    Skill& slidingSkill = *slidingSkillPtr;
+    BulletConfig& slidingHit = *slidingSkill.mutable_hits(0);
+    const int oldDodgedFramesInvincible = hunterCc.dodged_frames_invincible();
+    const int oldStartupInvincibleFrames = slidingHit.startup_invincible_frames();
+    const bool oldOmitSoftPushback = slidingHit.omit_soft_pushback();
+    const int configuredStartupInvincibleFrames = 3;
+    const int configuredRecoveryFrames = slidingSkill.recovery_frames();
+    bool ok = (oldDodgedFramesInvincible > 0 && configuredStartupInvincibleFrames > 0 && configuredRecoveryFrames > configuredStartupInvincibleFrames);
+    if (!ok) {
+        std::cerr << "TestCase79/setup: expected oldDodgedFramesInvincible>0, configuredStartupInvincibleFrames>0 and recovery>startup, got "
+                  << oldDodgedFramesInvincible << ", " << configuredStartupInvincibleFrames << ", " << configuredRecoveryFrames << std::endl;
+    }
+
+    hunterCc.set_dodged_frames_invincible(0);
+    slidingHit.set_startup_invincible_frames(configuredStartupInvincibleFrames);
+    slidingHit.set_omit_soft_pushback(true);
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTest28Data(initializerMapData, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopEndRdfId = startRdfId + 220;
+    int newChaserRdfId = 0;
+    int firstSlideRdfId = -1;
+    int lastSlideRdfId = -1;
+    int firstDamageRdfId = -1;
+    int firstDamageHp = -1;
+    int slideCastFramesInvincible = -1;
+    int slideCastFramesToOmitSoftPushback = -1;
+    int maxFramesInvincibleDuringSlide = 0;
+    int maxFramesToOmitSoftPushbackDuringSlide = 0;
+    int prevFramesInvincible = -1;
+    int prevFramesToOmitSoftPushback = -1;
+    int framesInvincibleBeforeDamage = -1;
+    int framesToOmitSoftPushbackBeforeDamage = -1;
+    bool framesDeviatedFromNormalCountdown = false;
+    bool sawSliding = false;
+
+    for (int outerTimerRdfId = startRdfId; outerTimerRdfId < loopEndRdfId; ++outerTimerRdfId) {
+        const uint64_t inSingleInput = getSelfCmdByRdfId(testCmds56, outerTimerRdfId);
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId)) {
+            std::cerr << "TestCase79: failed to inject cmd at rdf=" << outerTimerRdfId << std::endl;
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(reusedBattle);
+        RenderFrame* outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        if (nullptr == outerTimerRdf || 0 >= outerTimerRdf->players_size()) {
+            std::cerr << "TestCase79: missing stepped rdf at rdf=" << outerTimerRdfId << std::endl;
+            ok = false;
+            break;
+        }
+        const CharacterDownsync& chd = outerTimerRdf->players(0).chd();
+        if (0 > firstDamageRdfId && chd.hp() < hunterCc.hp()) {
+            firstDamageRdfId = outerTimerRdfId;
+            firstDamageHp = chd.hp();
+            framesInvincibleBeforeDamage = prevFramesInvincible;
+            framesToOmitSoftPushbackBeforeDamage = prevFramesToOmitSoftPushback;
+        }
+        if (CharacterState::Sliding == chd.ch_state()) {
+            sawSliding = true;
+            if (0 > firstSlideRdfId) {
+                firstSlideRdfId = outerTimerRdfId;
+                slideCastFramesInvincible = chd.frames_invincible();
+                slideCastFramesToOmitSoftPushback = chd.frames_to_omit_soft_pushback();
+            }
+            lastSlideRdfId = outerTimerRdfId;
+            maxFramesInvincibleDuringSlide = std::max(maxFramesInvincibleDuringSlide, chd.frames_invincible());
+            maxFramesToOmitSoftPushbackDuringSlide = std::max(maxFramesToOmitSoftPushbackDuringSlide, chd.frames_to_omit_soft_pushback());
+            if (0 > firstDamageRdfId) {
+                if (outerTimerRdfId - firstSlideRdfId < configuredStartupInvincibleFrames) {
+                    const int expectedFramesInvincible = configuredStartupInvincibleFrames - (outerTimerRdfId - firstSlideRdfId);
+                    if (chd.frames_invincible() != expectedFramesInvincible) framesDeviatedFromNormalCountdown = true;
+                }
+                if (outerTimerRdfId - firstSlideRdfId < configuredRecoveryFrames) {
+                    const int expectedFramesToOmitSoftPushback = configuredRecoveryFrames - (outerTimerRdfId - firstSlideRdfId);
+                    if (chd.frames_to_omit_soft_pushback() != expectedFramesToOmitSoftPushback) framesDeviatedFromNormalCountdown = true;
+                }
+            }
+        }
+        prevFramesInvincible = chd.frames_invincible();
+        prevFramesToOmitSoftPushback = chd.frames_to_omit_soft_pushback();
+    }
+
+    if (0 == hunterCc.dodged_frames_invincible()) {
+        std::cout << "TestCase79/config: dodged_frames_invincible=0, startup_invincible_frames=" << configuredStartupInvincibleFrames
+                  << ", omit_soft_pushback=true, recovery_frames=" << configuredRecoveryFrames << std::endl;
+    } else {
+        ok = false;
+    }
+    if (sawSliding) {
+        std::cout << "TestCase79/slide: slide=[" << firstSlideRdfId << ", " << lastSlideRdfId << "], cast fri=" << slideCastFramesInvincible
+                  << ", cast fosp=" << slideCastFramesToOmitSoftPushback << ", max fri=" << maxFramesInvincibleDuringSlide
+                  << ", max fosp=" << maxFramesToOmitSoftPushbackDuringSlide << std::endl;
+        if (configuredStartupInvincibleFrames != slideCastFramesInvincible || configuredRecoveryFrames != slideCastFramesToOmitSoftPushback) {
+            std::cerr << "TestCase79: slide did not receive the frames configured on its BulletConfig/Skill" << std::endl;
+            ok = false;
+        }
+        if (configuredStartupInvincibleFrames != maxFramesInvincibleDuringSlide || configuredRecoveryFrames != maxFramesToOmitSoftPushbackDuringSlide) {
+            std::cerr << "TestCase79: a dodge extended or overwrote the slide's configured frame countdowns" << std::endl;
+            ok = false;
+        }
+        if (framesDeviatedFromNormalCountdown) {
+            std::cerr << "TestCase79: slide frame countdowns deviated from the configured values without a qualifying dodge grant" << std::endl;
+            ok = false;
+        }
+    } else {
+        std::cerr << "TestCase79: the test input never started Sliding" << std::endl;
+        ok = false;
+    }
+    if (0 < firstDamageRdfId) {
+        std::cout << "TestCase79/hit: first damage at rdf=" << firstDamageRdfId << ", prev fri=" << framesInvincibleBeforeDamage
+                  << ", prev fosp=" << framesToOmitSoftPushbackBeforeDamage << ", hp=" << firstDamageHp << "/" << hunterCc.hp() << std::endl;
+        if (0 != framesInvincibleBeforeDamage || 0 >= framesToOmitSoftPushbackBeforeDamage) {
+            std::cerr << "TestCase79: damage did not land with slide i-frames expired but frames_to_omit_soft_pushback still active" << std::endl;
+            ok = false;
+        }
+    } else {
+        std::cerr << "TestCase79: expected the bullet to deal damage after the slide's configured i-frames expired; no damage observed" << std::endl;
+        ok = false;
+    }
+
+    hunterCc.set_dodged_frames_invincible(oldDodgedFramesInvincible);
+    slidingHit.set_startup_invincible_frames(oldStartupInvincibleFrames);
+    slidingHit.set_omit_soft_pushback(oldOmitSoftPushback);
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!ok) {
+        std::cerr << "Failed TestCase79: dodged_frames_invincible=0 must disable auto-dodge without disturbing slide-configured frames" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase79: dodged_frames_invincible=0 keeps slide-configured i-frames/soft-pushback omission, then lets the hit land without a zero-frame dodge" << std::endl << std::endl;
+    return true;
+}
+
 // Earlier cases mutate shared native tables; this restores the baseline for later isolated scenarios.
 void reloadNativeConfigBaseline() {
     std::ifstream primitiveConstsFin(executableFolder.string() + "/PrimitiveConsts.pb", std::ios::in | std::ios::binary);
@@ -16284,6 +16454,7 @@ int main(int argc, char** argv)
     runTestCase76(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase77(battle, hulls, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase78(battle, hulls, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase79(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
 
     // clean up
     // [REMINDER] "startRdf" and "startRdf" will be automatically deallocated by the destructor of "wsReq"

@@ -88,13 +88,19 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected GameplayBtnsHintAnimPool gameplayBtnsHintAnimPool = null;
     protected SFXSourceAnimPool sfxSourceAnimPool = null;
 
-    // Pickup feedback state: one shared one-shot source, clip loaded once from "SFX/Pickup1", plus
-    // the per-battle dedup set for consumed pickables (see the pickable render loop).
+    // Pickup feedback state: three pooled 2D one-shot voices, clips loaded per pickup type from
+    // "SFX/Pickup*", plus the per-battle dedup set for consumed pickables (see the pickable render loop).
     protected readonly HashSet<uint> locallyConsumedPickableIds = new HashSet<uint>();
-    protected AudioSource pickupSfxSource = null;
-    protected AudioClip pickupSfxClip = null;
-    protected bool pickupSfxClipLoading = false;
-    protected bool pickupSfxPendingPlay = false;
+    private const int PICKUP_SFX_VOICE_COUNT = 3;
+    private const int PICKUP_SFX_CHAIN_WINDOW_RDF = 48;
+    private static readonly int[] PICKUP_SFX_COIN_CHAIN_SEMITONES = { 0, 2, 4, 7, 9 };
+    private AudioSource[] pickupSfxVoices = null;
+    private int pickupSfxNextVoice = 0;
+    private readonly Dictionary<uint, AudioClip> pickupSfxClips = new Dictionary<uint, AudioClip>();
+    private readonly HashSet<uint> pickupSfxLoadingTypes = new HashSet<uint>();
+    private readonly Dictionary<uint, float> pickupSfxPendingPitch = new Dictionary<uint, float>();
+    private int pickupSfxCoinChainStep = 0;
+    private int pickupSfxLastCoinRdfId = -1;
 
     protected bool shouldDetectRealtimeRenderHistoryCorrection = false; // Not recommended to enable in production, it might have some memory performance impact.
     protected bool frameLogEnabled = false;
@@ -313,6 +319,14 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         gameplayBtnsHintAnimPool.ResetUponBattlePreparation(-1);
         sfxSourceAnimPool.ResetUponBattlePreparation(-1);
         locallyConsumedPickableIds.Clear();
+        pickupSfxCoinChainStep = 0;
+        pickupSfxLastCoinRdfId = -1;
+        pickupSfxPendingPitch.Clear();
+        var pktsForSfx = PbPrimitivesOverride.Instance.getUnderlying().Pkts;
+        ensurePickupSfxClipLoaded(pktsForSfx.Coin);
+        ensurePickupSfxClipLoaded(pktsForSfx.DragonCrystal);
+        ensurePickupSfxClipLoaded(pktsForSfx.HpSmall);
+        ensurePickupSfxClipLoaded(pktsForSfx.MpSmall);
         JoltCharacterAnimController.clearRetiredDeadNpcs();
 
         if (debugDrawingEnabled && null != debugColliderPrefab) {
@@ -387,39 +401,80 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         return prefab;
     }
 
-    /// <summary>
-    /// One-shot pickup jingle shared by every pickable type. The clip resolves asynchronously on first
-    /// use; a pickup that lands before resolution sets "pickupSfxPendingPlay" so the load callback can
-    /// fire it immediately instead of dropping the first coin of a session.
-    /// </summary>
-    protected void playPickupSfx() {
-        if (null == pickupSfxSource) {
-            pickupSfxSource = gameObject.AddComponent<AudioSource>();
-            pickupSfxSource.playOnAwake = false;
-            pickupSfxSource.spatialBlend = 0f;
-        }
-        if (null == pickupSfxClip) {
-            if (!pickupSfxClipLoading) {
-                pickupSfxClipLoading = true;
-                Addressables.LoadAssetAsync<AudioClip>("SFX/Pickup1").Completed += (handle) => {
-                    pickupSfxClipLoading = false;
-                    if (null == handle.Result) {
-                        Debug.LogWarning("[playPickupSfx] \"SFX/Pickup1\" failed to load; pickup jingle disabled.");
-                        return;
-                    }
-                    pickupSfxClip = handle.Result;
-                    if (pickupSfxPendingPlay) {
-                        pickupSfxPendingPlay = false;
-                        pickupSfxSource.volume = PlayerSettingsManager.Instance.GetSfxVolume();
-                        pickupSfxSource.PlayOneShot(pickupSfxClip);
-                    }
-                };
+    private static string pickupSfxAddressForType(uint pickupType) {
+        var pkts = PbPrimitivesOverride.Instance.getUnderlying().Pkts;
+        if (pickupType == pkts.Coin) return "SFX/PickupCoin";
+        if (pickupType == pkts.DragonCrystal) return "SFX/PickupCrystal";
+        if (pickupType == pkts.HpSmall) return "SFX/PickupHp";
+        if (pickupType == pkts.MpSmall) return "SFX/PickupMp";
+        return "SFX/Pickup1";
+    }
+
+    private void ensurePickupSfxClipLoaded(uint pickupType) {
+        if (pickupSfxClips.ContainsKey(pickupType) || pickupSfxLoadingTypes.Contains(pickupType)) return;
+        string address = pickupSfxAddressForType(pickupType);
+        pickupSfxLoadingTypes.Add(pickupType);
+        Addressables.LoadAssetAsync<AudioClip>(address).Completed += (handle) => {
+            pickupSfxLoadingTypes.Remove(pickupType);
+            var clip = handle.Result;
+            if (null == clip) {
+                Debug.LogWarning($"[pickupSfx] \"{address}\" failed to load; pickup sound disabled for type {pickupType}.");
+                return;
             }
-            pickupSfxPendingPlay = true;
-            return;
+            pickupSfxClips[pickupType] = clip;
+            float pendingPitch;
+            if (pickupSfxPendingPitch.TryGetValue(pickupType, out pendingPitch)) {
+                pickupSfxPendingPitch.Remove(pickupType);
+                playPickupSfxClip(clip, pendingPitch);
+            }
+        };
+    }
+
+    private void playPickupSfxClip(AudioClip clip, float pitch) {
+        if (null == pickupSfxVoices) {
+            pickupSfxVoices = new AudioSource[PICKUP_SFX_VOICE_COUNT];
+            for (int i = 0; i < PICKUP_SFX_VOICE_COUNT; i++) {
+                var source = gameObject.AddComponent<AudioSource>();
+                source.playOnAwake = false;
+                source.spatialBlend = 0f;
+                pickupSfxVoices[i] = source;
+            }
         }
-        pickupSfxSource.volume = PlayerSettingsManager.Instance.GetSfxVolume();
-        pickupSfxSource.PlayOneShot(pickupSfxClip);
+        // Round-robin over a fixed pool: the next coin stops the oldest voice instead of stacking without bound.
+        var voice = pickupSfxVoices[pickupSfxNextVoice];
+        pickupSfxNextVoice = (pickupSfxNextVoice + 1) % pickupSfxVoices.Length;
+        if (voice.isPlaying) voice.Stop();
+        voice.pitch = pitch;
+        voice.volume = PlayerSettingsManager.Instance.GetSfxVolume() * SFXSourceAnimController.ResolveClipGain(clip.name);
+        voice.PlayOneShot(clip);
+    }
+
+    /// <summary>
+    /// Plays the pickup's own clip. Consecutive coins inside "PICKUP_SFX_CHAIN_WINDOW_RDF" climb a short
+    /// semitone ladder, so a trail of coins reads as a rising phrase rather than the same sample stacked.
+    /// A clip that is still loading keeps only the latest pending pitch for its type; the pool preloads all
+    /// four common types when the battle is prepared.
+    /// </summary>
+    protected void playPickupSfx(uint pickupType, int currRdfId) {
+        var pkts = PbPrimitivesOverride.Instance.getUnderlying().Pkts;
+        float pitch = 1f;
+        if (pickupType == pkts.Coin) {
+            if (0 <= pickupSfxLastCoinRdfId && currRdfId >= pickupSfxLastCoinRdfId
+                && currRdfId - pickupSfxLastCoinRdfId <= PICKUP_SFX_CHAIN_WINDOW_RDF) {
+                pickupSfxCoinChainStep = (pickupSfxCoinChainStep + 1) % PICKUP_SFX_COIN_CHAIN_SEMITONES.Length;
+            } else {
+                pickupSfxCoinChainStep = 0;
+            }
+            pickupSfxLastCoinRdfId = currRdfId;
+            pitch = Mathf.Pow(2f, PICKUP_SFX_COIN_CHAIN_SEMITONES[pickupSfxCoinChainStep] / 12f);
+        }
+        AudioClip clip;
+        if (pickupSfxClips.TryGetValue(pickupType, out clip)) {
+            playPickupSfxClip(clip, pitch);
+        } else {
+            pickupSfxPendingPitch[pickupType] = pitch;
+            ensurePickupSfxClipLoaded(pickupType);
+        }
     }
 
     public GameObject loadInplaceHpBarPrefab(CharacterConfig chConfig) {
@@ -1670,7 +1725,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             // record lives for about one frame before "leftShiftDeadPickables" culls it, and rollback can
             // replay that frame — the id set dedups both cases.
             if (PickableState.Pconsumed == pickable.PkState && GetSelfUd() == pickable.PickerUd && locallyConsumedPickableIds.Add(pickable.Id)) {
-                playPickupSfx();
+                playPickupSfx(pickable.PickupType, rdfId);
             }
         }
 
@@ -1716,7 +1771,8 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 animCtrl.transform.position = newPosHolder;
             }
 
-            foreach (var preparedTriggerUd in stepResultHolder.PreparedTriggerUds) {
+            for (int k = 0; k < stepResultHolder.PreparedTriggerUdsCnt; k++) {
+                var preparedTriggerUd = stepResultHolder.PreparedTriggerUds[k];
                 var trigger = activeTriggerDictionary[preparedTriggerUd];
                 var triggerConfigFromTiled = triggerUdToConfigFromTiled[preparedTriggerUd];
 

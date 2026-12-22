@@ -1241,6 +1241,7 @@ message StepResult {
     uint32 fulfilled_triggers_cnt = 7;
 
     repeated uint64 prepared_trigger_uds = 6;
+    uint32 prepared_trigger_uds_cnt = 8;
 }
 
 message RenderFrame {
@@ -1971,6 +1972,7 @@ message PrimitiveConsts {
     int32 default_prealloc_trap_capacity = 56;
     int32 default_prealloc_trigger_capacity = 57;
     int32 default_prealloc_pickable_capacity = 58;
+    int32 default_prealloc_prepared_trigger_ud_capacity = 188;
     int32 default_per_character_buff_capacity = 59;
     int32 default_per_character_debuff_capacity = 60;
     int32 default_per_character_inventory_capacity = 61;

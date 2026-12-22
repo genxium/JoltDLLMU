@@ -63,9 +63,14 @@ public class SFXSourceAnimController : AbstractCacheableAnimNode<IMessage, Enum,
         { "Whoosh1", 0.48f },             // -26.3 dBFS RMS  (unchanged; stays behind everything)
         { "Whoosh2", 0.48f },
         { "Whoosh3", 0.48f },
+        // Pickup clips are authored to the same -18 dBFS RMS target; the pickup player calls this table directly.
+        { "PickupCoin", 1.00f },
+        { "PickupCrystal", 1.00f },
+        { "PickupHp", 1.00f },
+        { "PickupMp", 1.00f },
     };
 
-    private static float getClipGain(in string clipName) {
+    public static float ResolveClipGain(string clipName) {
         if (string.IsNullOrEmpty(clipName)) return 1.0f;
         float ret;
         return CLIP_GAIN.TryGetValue(clipName, out ret) ? ret : 1.0f;
@@ -119,7 +124,7 @@ public class SFXSourceAnimController : AbstractCacheableAnimNode<IMessage, Enum,
 
         // [REMINDER] Resolve the rebalance gain BEFORE the first volume assignment, so a pooled source never plays one
         // frame at full scale before its attenuation lands.
-        clipGain = getClipGain(clipName);
+        clipGain = ResolveClipGain(clipName);
         audioSource.volume = PlayerSettingsManager.Instance.GetSfxVolume() * clipGain;
 
         // [REMINDER] Pitch is pinned to 1.0 for every clip. The +-6 % per-shot jitter that used to live in
