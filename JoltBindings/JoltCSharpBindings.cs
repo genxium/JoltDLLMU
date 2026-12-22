@@ -611,6 +611,7 @@ namespace JoltCSharp {
             if (null != stepResult.FulfilledTriggers) {
                 stepResult.FulfilledTriggers.Clear();
             }
+            stepResult.PreparedTriggerUdsCnt = 0;
             if (null != stepResult.PreparedTriggerUds) {
                 stepResult.PreparedTriggerUds.Clear();
             }

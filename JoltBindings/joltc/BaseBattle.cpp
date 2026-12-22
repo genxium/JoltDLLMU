@@ -1,7 +1,9 @@
 #include "BaseBattle.h"
 #include "NpcReactionConsts.h"
 #include "MovementWithSpinConstraint.h"
-#include "DebugLog.h" // [LEDGE TRACE] needed in release builds too, see "cLedgeTraceMaxDumpCnt"
+#ifndef NDEBUG
+#include "DebugLog.h" // [LEDGE TRACE], guarded by "#ifndef NDEBUG", see "cLedgeTraceMaxDumpCnt"
+#endif
 
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -55,12 +57,13 @@ const bool   cOtherCharactersCanPushPlayer = true;
 const EBackFaceMode cBackFaceMode = EBackFaceMode::CollideWithBackFaces;
 
 /*
-[LEDGE TRACE] Diagnostic for the "jump onto the edge of a platform" state flap: on the rdf where a player loses its
-ground without jumping, dump that rdf's contact set (peer ud, world normal, contact point, peer AABB) together with
-the served ground/wall and the resulting positions and velocities. The output goes through "Debug::Log" and hence
-into the Unity Editor log, which is where the offending edges can be identified. Costs nothing unless it fires, and
-stops after "cLedgeTraceMaxDumpCnt" dumps or when it has reported the same rdf twice (rollback replays re-step
-rdfs). Remove together with the dump block in "stepSingleChdState" once the flap is fixed.
+[LEDGE TRACE] Debug-only diagnostic for the "jump onto the edge of a platform" state flap: on the rdf where a player
+loses its ground without jumping, dump that rdf's contact set (peer ud, world normal, contact point, peer AABB)
+together with the served ground/wall and the resulting positions and velocities. The output goes through "Debug::Log"
+and hence into the Unity Editor log, which is where the offending edges can be identified. It stops after
+"cLedgeTraceMaxDumpCnt" dumps or when it has reported the same rdf twice (rollback replays re-step rdfs). The entire
+trace is under "#ifndef NDEBUG"; Release builds compile it out. Remove together with the dump block in
+"stepSingleChdState" once the flap is fixed.
 */
 const int cLedgeTraceMaxDumpCnt = 32;
 std::atomic<int> gLedgeTraceDumpCnt(0);
@@ -945,6 +948,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
     ResetStepResult(stepResult);
     mNextRdfAimingRayCount = 0;
     mNextRdfFulfilledTriggerCount = 0;
+    mNextRdfPreparedTriggerUdCnt = 0;
 
     for (int i = 0; i < currRdf->trigger_count(); i++) {
         const Trigger& currTrigger = currRdf->triggers(i);
@@ -1292,7 +1296,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
             Quat nextChdQ;
             Vec3 nextChdFacing;
-            stepSingleChdState(currRdfId, currRdf, nextRdf, dt, ud, UDT_PLAYER, cc, chOverride, single, currChd, currIsFlying, nextChd, groundBodyIsChCollider, isDead, cvOnWall, cvSupported, cvInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, closestOffenderUd, closestOffenderBulletTeamId, closestOffenderScore, closestOffenderPosDiff, nextChdQ, nextChdFacing);
+            stepSingleChdState(currRdfId, currRdf, nextRdf, stepResult, dt, ud, UDT_PLAYER, cc, chOverride, single, currChd, currIsFlying, nextChd, groundBodyIsChCollider, isDead, cvOnWall, cvSupported, cvInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, closestOffenderUd, closestOffenderBulletTeamId, closestOffenderScore, closestOffenderPosDiff, nextChdQ, nextChdFacing);
 
             postStepSingleChdStateCorrection(currRdfId, UDT_PLAYER, ud, single, currChd, currIsFlying, nextChd, nextChdQ, nextChdFacing, cc, chOverride, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, stepResult);
 
@@ -1388,7 +1392,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
             Quat nextChdQ;
             Vec3 nextChdFacing;
-            stepSingleChdState(currRdfId, currRdf, nextRdf, dt, ud, UDT_NPC, cc, chOverride, single, currChd, currIsFlying, nextChd, groundBodyIsChCollider, isDead, cvOnWall, cvSupported, cvInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, closestOffenderUd, closestOffenderBulletTeamId, closestOffenderScore, closestOffenderPosDiff, nextChdQ, nextChdFacing);
+            stepSingleChdState(currRdfId, currRdf, nextRdf, stepResult, dt, ud, UDT_NPC, cc, chOverride, single, currChd, currIsFlying, nextChd, groundBodyIsChCollider, isDead, cvOnWall, cvSupported, cvInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, closestOffenderUd, closestOffenderBulletTeamId, closestOffenderScore, closestOffenderPosDiff, nextChdQ, nextChdFacing);
 
             postStepSingleChdStateCorrection(currRdfId, UDT_NPC, ud, single, currChd, currIsFlying, nextChd, nextChdQ, nextChdFacing, cc, chOverride, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, inputInducedMotion, stepResult);
 
@@ -1992,7 +1996,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
             if (PickableState::PIdle == nextPk->pk_state() && 0 < oldNextRemainingRecurrQuota && 0 >= nextRemainingRecurQuota) {
                 nextPk->set_pk_state(PickableState::PDisappearing);
-                nextPk->set_frames_in_pk_state(globalPrimitiveConsts->default_pickable_disappearing_anim_frames()); 
+                nextPk->set_frames_in_pk_state(0);
                 nextPk->set_remaining_lifetime_rdf_count(0); // Picked up, no need to show explicit disappearing anim, because there'd be dedicated "PConsumed" anim nodes.
                 nextPk->set_remaining_recur_quota(0); // Picked up, no need to show explicit disappearing anim, because there'd be dedicated "PConsumed" anim nodes.
                 nextPk->set_x(vanishingPos.GetX());
@@ -2127,9 +2131,7 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
     stepResult->set_aiming_ray_count(mNextRdfAimingRayCount.load());
     stepResult->set_fulfilled_triggers_cnt(mNextRdfFulfilledTriggerCount.load());
-    for (auto preparedTriggerUd : transientPreparedTriggerUds) {
-        stepResult->add_prepared_trigger_uds(preparedTriggerUd);
-    }
+    stepResult->set_prepared_trigger_uds_cnt(mNextRdfPreparedTriggerUdCnt.load());
 
     batchRemoveFromPhySysAndCache(currRdfId, currRdf);
 
@@ -2324,7 +2326,6 @@ void BaseBattle::Clear() {
     transientUdToStairsP.clear();
     transientUdToStairsN.clear();
     transientWallGrabProhibitingUds.clear();
-    transientPreparedTriggerUds.clear();
 
     staticColliderUdToBodyID.clear();
 
@@ -4675,6 +4676,8 @@ void BaseBattle::elapse1RdfForPickable(Pickable* pk) {
         if (PickableState::PIdle == pk->pk_state()) {
             pk->set_pk_state(PickableState::PDisappearing);
             pk->set_remaining_lifetime_rdf_count(globalPrimitiveConsts->default_pickable_disappearing_anim_frames());
+            // The state clock has been counting the whole idle lifetime; the one-shot must start at frame 0.
+            pk->set_frames_in_pk_state(0);
         }
     }
     pk->set_remaining_lifetime_rdf_count(newLifetimeRdfCount);
@@ -5826,13 +5829,13 @@ void BaseBattle::batchRemoveFromPhySysAndCache(const int currRdfId, const Render
     mNextRdfPickableIdCounter = 1;
     mNextRdfPickableCount = 0;
 
-    transientPreparedTriggerUds.clear();
     mNextRdfTriggerCount = 0;
 
     mNextRdfDynamicTrapCount = 0;
 
     mNextRdfAimingRayCount = 0;
     mNextRdfFulfilledTriggerCount = 0;
+    mNextRdfPreparedTriggerUdCnt = 0;
 }
 
 void BaseBattle::deriveCharacterOpPattern(const int currRdfId, const CharacterDownsync& currChd, const Vec3& currChdFacing, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CharacterDownsync* nextChd, bool currEffInAir, bool notDashing, const InputFrameDecoded& ifDecoded, int& outPatternId, int& outEffDx, int& outEffDy) {
@@ -7113,6 +7116,7 @@ void BaseBattle::ClearChd(CharacterDownsync* chd) {
 
     chd->set_walkstopping_rdf_countdown(0);
     chd->set_fallstopping_rdf_countdown(0);
+    chd->set_hit_self_stun_frames(0);
 
     chd->set_omit_gravity(false);
 
@@ -7345,7 +7349,7 @@ void BaseBattle::CopyRdf(const RenderFrame* from, RenderFrame* to) {
     to->set_pickable_id_counter(from->pickable_id_counter());
     to->set_pickable_count(from->pickable_count());
     to->set_dynamic_trap_count(from->dynamic_trap_count());
-    
+
     for (int i = 0; i < from->players_size(); i++) {
         const PlayerCharacterDownsync* fromSingle = &(from->players(i));
         PlayerCharacterDownsync * toSingle = to->mutable_players(i);
@@ -7835,14 +7839,12 @@ void BaseBattle::CopyPickable(const Pickable* from, Pickable* to) {
 
 void BaseBattle::copyStepResult(const StepResult* from, StepResult* to) {
     /*
-    [WARNING] "aiming_rays" and "fulfilled_triggers" are preallocated arrays (see "FrontendBattle::ArenaAllocStepResult"
-    and "BackendBattle::ArenaAllocStepResult") whose lengths are reported by "aiming_ray_count"/"fulfilled_triggers_cnt",
-    so they are copied by slot & count -- "clear_*"/"add_*" would grow the repeated fields instead. All "AimingRay" and
-    "Trigger" fields are primitive. The counts are clamped to the source/destination slot capacities so an oversized
-    snapshot truncates instead of writing out of bounds when JPH_ASSERT is compiled out.
-    [WARNING] "prepared_trigger_uds" is cleared and refilled in place because "to" lives on an arena ("pbSemiPermAllocator"
-    for the stepResultBuffer): RepeatedField::Clear keeps the capacity, whereas freeing and regrowing would allocate
-    fresh arena memory on every copy and never hand the old blocks back.
+    [WARNING] "aiming_rays", "fulfilled_triggers" and "prepared_trigger_uds" are preallocated arrays (see
+    "FrontendBattle::ArenaAllocStepResult" and "BackendBattle::ArenaAllocStepResult") whose lengths are reported by
+    "aiming_ray_count"/"fulfilled_triggers_cnt"/"prepared_trigger_uds_cnt", so they are copied by slot & count --
+    "clear_*"/"add_*" would grow the repeated fields instead. All "AimingRay" and "Trigger" fields are primitive, as
+    are the prepared trigger userdata values. The counts are clamped to the source/destination slot capacities so an
+    oversized snapshot truncates instead of writing out of bounds when JPH_ASSERT is compiled out.
     */
     const uint32_t rayCount = std::min(from->aiming_ray_count(), (uint32_t)to->aiming_rays_size());
     to->set_aiming_ray_count(rayCount);
@@ -7856,9 +7858,15 @@ void BaseBattle::copyStepResult(const StepResult* from, StepResult* to) {
         CopyTrigger(&(from->fulfilled_triggers(i)), to->mutable_fulfilled_triggers(i));
     }
 
-    to->clear_prepared_trigger_uds(); // [WARNING] RepeatedField::Clear keeps the capacity
-    for (int i = 0; i < from->prepared_trigger_uds_size(); ++i) {
-        to->add_prepared_trigger_uds(from->prepared_trigger_uds(i));
+    const uint32_t fromPreparedTriggerUdsCnt = from->prepared_trigger_uds_cnt();
+    const uint32_t toPreparedTriggerUdsCapacity = static_cast<uint32_t>(to->prepared_trigger_uds_size());
+    if (fromPreparedTriggerUdsCnt > toPreparedTriggerUdsCapacity) {
+        reportPreallocationOverflow("PreparedTriggerUd");
+    }
+    const uint32_t preparedTriggerUdsCnt = std::min(fromPreparedTriggerUdsCnt, toPreparedTriggerUdsCapacity);
+    to->set_prepared_trigger_uds_cnt(preparedTriggerUdsCnt);
+    for (uint32_t i = 0; i < preparedTriggerUdsCnt; ++i) {
+        to->set_prepared_trigger_uds(i, from->prepared_trigger_uds(i));
     }
 }
 
@@ -8526,7 +8534,7 @@ void BaseBattle::calcChdShapeByChState(const CharacterState chState, const uint6
     }
 }
 
-void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, const float dt, const uint64_t ud, const uint64_t udt, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CH_COLLIDER_T* single, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, bool& groundBodyIsChCollider, bool& isDead, bool& cvOnWall, bool& cvSupported, bool& cvInAir, bool& inJumpStartupOrJustEnded, CharacterBase::EGroundState& cvGroundState, InputInducedMotion* inputInducedMotion, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff, Quat& outNextChdQ, Vec3& outNextChdFacing) {
+void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, StepResult* stepResult, const float dt, const uint64_t ud, const uint64_t udt, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CH_COLLIDER_T* single, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, bool& groundBodyIsChCollider, bool& isDead, bool& cvOnWall, bool& cvSupported, bool& cvInAir, bool& inJumpStartupOrJustEnded, CharacterBase::EGroundState& cvGroundState, InputInducedMotion* inputInducedMotion, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff, Quat& outNextChdQ, Vec3& outNextChdFacing) {
     const BodyID bodyID = single->GetBodyID();
 
     RVec3 newPos;
@@ -8706,7 +8714,13 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
                             Debug::Log(oss.str(), DColor::Orange);
 #endif
                         } else {
-                            transientPreparedTriggerUds.insert(udRhs);
+                            const uint32_t slotIdx = mNextRdfPreparedTriggerUdCnt.fetch_add(1, std::memory_order_relaxed);
+                            if (slotIdx >= static_cast<uint32_t>(stepResult->prepared_trigger_uds_size())) {
+                                reportPreallocationOverflow("PreparedTriggerUd");
+                                --mNextRdfPreparedTriggerUdCnt;
+                            } else {
+                                stepResult->set_prepared_trigger_uds(slotIdx, udRhs);
+                            }
                         }
 
                     }
@@ -9088,6 +9102,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
         nextChd->set_x(currChd.x()); // [WARNING] compensation for this known caveat of Jolt with horizontal-position change while GroundNormal is kept unchanged 
     }
 
+#ifndef NDEBUG
     if (UDT_PLAYER == udt) {
         // [LEDGE TRACE] See the comment on "cLedgeTraceMaxDumpCnt".
         const int traceJoinIndex = (int)getUDPayload(ud);
@@ -9155,6 +9170,7 @@ void BaseBattle::stepSingleChdState(const int currRdfId, const RenderFrame* curr
             Debug::Log(traceOss.str(), DColor::Yellow);
         }
     }
+#endif
 
     bool successfulDef1OrDef1BrokenExtended = (0 < newEffDef1QuotaReduction || 0 < currChd.def1_broken_rdf_countdown());
     if (0 < newEffDamage) {

@@ -155,7 +155,11 @@ public:
         while (stepResult->fulfilled_triggers_size() < cPreallocFulfilledTriggerCnt) {
             stepResult->add_fulfilled_triggers();
         }
+        while (stepResult->prepared_trigger_uds_size() < globalPrimitiveConsts->default_prealloc_prepared_trigger_ud_capacity()) {
+            stepResult->add_prepared_trigger_uds(0);
+        }
         stepResult->set_fulfilled_triggers_cnt(0);
+        stepResult->set_prepared_trigger_uds_cnt(0);
         return stepResult;
     }
 
