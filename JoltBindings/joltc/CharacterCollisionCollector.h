@@ -383,7 +383,7 @@ public:
             const float incomingRelativePositionScore = -(incomingRelativePosition.LengthSq()*0.001f);
             const float incomingVelAlignmentScore = incomingRelativePosition.IsNearZero() ? 0 : mInputInducedMotionVelCOMNorm.Dot(incomingRelativePosition.Normalized());
 
-            // For determinism in multi-threading
+            // Strict ">" keeps the first-arriving manifold when scores tie (accepted rollback trade-off).
             float incomingScore = incomingTerrainPriority + dot + incomingRelativePositionScore /* + incomingVelAlignmentScore */;
             float existingScore = existingGroundTerrainPriority + mGroundBestDot + mGroundRelativePositionScore /* + mGroundVelAlignmentScore */;
 
@@ -490,4 +490,3 @@ public:
 };
 
 #endif
-

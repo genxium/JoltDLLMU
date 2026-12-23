@@ -12945,10 +12945,10 @@ RenderFrame* mockGolemAiTestStartRdfImpl(google::protobuf::Arena* theAllocator, 
     npcCh1->set_q_y(cTurnbackAroundYAxis.GetY());
     npcCh1->set_q_z(cTurnbackAroundYAxis.GetZ());
     npcCh1->set_q_w(cTurnbackAroundYAxis.GetW());
-    npcCh1->set_aiming_q_x(cTurnbackAroundYAxis.GetX());
-    npcCh1->set_aiming_q_y(cTurnbackAroundYAxis.GetY());
-    npcCh1->set_aiming_q_z(cTurnbackAroundYAxis.GetZ());
-    npcCh1->set_aiming_q_w(cTurnbackAroundYAxis.GetW());
+    npcCh1->set_aiming_q_x(0);
+    npcCh1->set_aiming_q_y(0);
+    npcCh1->set_aiming_q_z(0);
+    npcCh1->set_aiming_q_w(1);
     npcCh1->set_hp(golemCc.hp());
     npcCh1->set_species_id(golemSpecies);
     npcCh1->set_bullet_team_id(3);
@@ -13694,10 +13694,10 @@ RenderFrame* mockAllyGolemVisionStartRdf(google::protobuf::Arena* theAllocator, 
         golemChd->set_q_y(cTurnbackAroundYAxis.GetY());
         golemChd->set_q_z(cTurnbackAroundYAxis.GetZ());
         golemChd->set_q_w(cTurnbackAroundYAxis.GetW());
-        golemChd->set_aiming_q_x(cTurnbackAroundYAxis.GetX());
-        golemChd->set_aiming_q_y(cTurnbackAroundYAxis.GetY());
-        golemChd->set_aiming_q_z(cTurnbackAroundYAxis.GetZ());
-        golemChd->set_aiming_q_w(cTurnbackAroundYAxis.GetW());
+        golemChd->set_aiming_q_x(0);
+        golemChd->set_aiming_q_y(0);
+        golemChd->set_aiming_q_z(0);
+        golemChd->set_aiming_q_w(1);
         golemChd->set_hp(golemCc.hp());
         golemChd->set_species_id(golemSpecies);
         golemChd->set_bullet_team_id(3); // same team as the BlackSaber1
@@ -13720,10 +13720,10 @@ RenderFrame* mockAllyGolemVisionStartRdf(google::protobuf::Arena* theAllocator, 
     bsChd->set_q_y(cTurnbackAroundYAxis.GetY());
     bsChd->set_q_z(cTurnbackAroundYAxis.GetZ());
     bsChd->set_q_w(cTurnbackAroundYAxis.GetW());
-    bsChd->set_aiming_q_x(cTurnbackAroundYAxis.GetX());
-    bsChd->set_aiming_q_y(cTurnbackAroundYAxis.GetY());
-    bsChd->set_aiming_q_z(cTurnbackAroundYAxis.GetZ());
-    bsChd->set_aiming_q_w(cTurnbackAroundYAxis.GetW());
+    bsChd->set_aiming_q_x(0);
+    bsChd->set_aiming_q_y(0);
+    bsChd->set_aiming_q_z(0);
+    bsChd->set_aiming_q_w(1);
     bsChd->set_hp(bsCc.hp());
     bsChd->set_species_id(bsSpecies);
     bsChd->set_bullet_team_id(3);
@@ -15899,6 +15899,169 @@ bool runTestCase79(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     return true;
 }
 
+bool runTestCase80(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* firstInitializer = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTest28Data(firstInitializer, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(firstInitializer, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    const int startRdfId = reusedBattle->rdfBuffer.GetLast()->id();
+    StepResult* firstResult = reusedBattle->stepResultBuffer.GetByFrameId(startRdfId);
+    if (nullptr == firstResult) {
+        std::cerr << "Failed TestCase80: missing start StepResult before battle reuse" << std::endl;
+        exit(1);
+    }
+    firstResult->set_aiming_ray_count(1);
+    firstResult->set_fulfilled_triggers_cnt(1);
+    firstResult->set_prepared_trigger_uds_cnt(1);
+    StepResult* staleCell = firstResult;
+    const int stepResultCapacity = reusedBattle->stepResultBuffer.N;
+    for (int i = 0; i < stepResultCapacity; ++i) {
+        StepResult* retained = reusedBattle->stepResultBuffer.DryPut();
+        retained->set_aiming_ray_count(1);
+        retained->set_fulfilled_triggers_cnt(1);
+        retained->set_prepared_trigger_uds_cnt(1);
+    }
+    for (int i = 0; i < stepResultCapacity - 1; ++i) reusedBattle->stepResultBuffer.Pop();
+
+    // Phase boundary order is mandatory: the allocator owns the request, the battle owns only semi-perm rows.
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    bool allRetainedCleared = true;
+    for (int i = 0; i < stepResultCapacity; ++i) {
+        StepResult* retained = reusedBattle->stepResultBuffer.Eles[i];
+        if (nullptr == retained) continue;
+        if (0 != retained->aiming_ray_count() || 0 != retained->fulfilled_triggers_cnt() || 0 != retained->prepared_trigger_uds_cnt()) {
+            allRetainedCleared = false;
+            break;
+        }
+    }
+
+    WsReq* secondInitializer = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTest28Data(secondInitializer, hulls, theAllocator);
+    reusedBattle->ResetStartRdf(secondInitializer, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    StepResult* reusedResult = reusedBattle->stepResultBuffer.GetByFrameId(reusedBattle->rdfBuffer.GetLast()->id());
+    const bool sameCell = (reusedResult == staleCell);
+    const uint32_t aimingRayCnt = (nullptr == reusedResult ? UINT32_MAX : reusedResult->aiming_ray_count());
+    const uint32_t fulfilledTriggerCnt = (nullptr == reusedResult ? UINT32_MAX : reusedResult->fulfilled_triggers_cnt());
+    const uint32_t preparedTriggerCnt = (nullptr == reusedResult ? UINT32_MAX : reusedResult->prepared_trigger_uds_cnt());
+    bool paddingCellsCleared = true;
+    bool snapshotApplied = false;
+    if (nullptr != reusedResult && 0 == aimingRayCnt && 0 == fulfilledTriggerCnt && 0 == preparedTriggerCnt) {
+        for (int i = 0; i < stepResultCapacity; ++i) {
+            StepResult* retained = reusedBattle->stepResultBuffer.Eles[i];
+            if (nullptr == retained) continue;
+            retained->set_aiming_ray_count(1);
+            retained->set_fulfilled_triggers_cnt(1);
+            retained->set_prepared_trigger_uds_cnt(1);
+        }
+        const int refRdfId = startRdfId + 2;
+        // Keep this message off the test arena: its generated CopyFrom/destructor code is linked
+        // into joltc.dll with static protobuf/CRT, while the test exe would free the arena blocks.
+        DownsyncSnapshot snapshot;
+        snapshot.set_ref_rdf_id(refRdfId);
+        RenderFrame* refRdf = snapshot.mutable_ref_rdf();
+        refRdf->CopyFrom(*reusedBattle->rdfBuffer.GetByFrameId(startRdfId));
+        refRdf->set_id(refRdfId);
+        int evicted = 0, delayedEvicted = 0, outChaser = 0, outLcac = 0, outUdpLcac = 0, outMaxFront = 0, outMinFront = 0;
+        snapshotApplied = reusedBattle->OnDownsyncSnapshotReceived(&snapshot, &evicted, &delayedEvicted, &outChaser, &outLcac, &outUdpLcac, &outMaxFront, &outMinFront);
+        StepResult* gapResult = reusedBattle->stepResultBuffer.GetByFrameId(startRdfId + 1);
+        StepResult* targetResult = reusedBattle->stepResultBuffer.GetByFrameId(refRdfId);
+        if (nullptr == gapResult || nullptr == targetResult
+            || 0 != gapResult->aiming_ray_count() || 0 != gapResult->fulfilled_triggers_cnt() || 0 != gapResult->prepared_trigger_uds_cnt()
+            || 0 != targetResult->aiming_ray_count() || 0 != targetResult->fulfilled_triggers_cnt() || 0 != targetResult->prepared_trigger_uds_cnt()) {
+            paddingCellsCleared = false;
+        }
+    } else {
+        paddingCellsCleared = false;
+    }
+    const bool ok = sameCell && nullptr != reusedResult && 0 == aimingRayCnt && 0 == fulfilledTriggerCnt && 0 == preparedTriggerCnt
+        && allRetainedCleared && snapshotApplied && paddingCellsCleared;
+
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    std::cout << "TestCase80/sameCell=" << sameCell << ", aimingRayCnt=" << aimingRayCnt
+              << ", fulfilledTriggerCnt=" << fulfilledTriggerCnt << ", preparedTriggerCnt=" << preparedTriggerCnt
+              << ", allRetainedCleared=" << allRetainedCleared << ", snapshotApplied=" << snapshotApplied
+              << ", paddingCellsCleared=" << paddingCellsCleared << std::endl;
+    if (!ok) {
+        std::cerr << "Failed TestCase80: reused battle exposed the previous battle's StepResult counts" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase80: persistent StepResult cells reset their counts across battle reuse" << std::endl << std::endl;
+    return true;
+}
+
+static RenderFrame* mockAimingVisionTiltTestRdf(google::protobuf::Arena* theAllocator, const bool withTilt, const uint32_t npcSpeciesId) {
+    RenderFrame* startRdf = mockAimingRayLatchTestRdf(theAllocator);
+    auto* playerChd = startRdf->mutable_players(0)->mutable_chd();
+    playerChd->set_x(60);
+    playerChd->set_y(100);
+
+    auto* npcChd = startRdf->mutable_npcs(0)->mutable_chd();
+    const CharacterConfig* npcCc = findCharacterConfigLinear(npcSpeciesId);
+    JPH_ASSERT(nullptr != npcCc);
+    npcChd->set_species_id(npcSpeciesId);
+    npcChd->set_hp(npcCc->hp());
+    npcChd->set_mp(npcCc->mp());
+    npcChd->set_speed(npcCc->speed());
+    npcChd->set_x(-30);
+    npcChd->set_y(190);
+    npcChd->set_q_x(0);
+    npcChd->set_q_y(0);
+    npcChd->set_q_z(0);
+    npcChd->set_q_w(1);
+
+    const Quat aimQ = withTilt ? Quat::sRotation(Vec3::sAxisZ(), -0.25f * JPH_PI) : Quat::sIdentity();
+    npcChd->set_aiming_q_x(aimQ.GetX());
+    npcChd->set_aiming_q_y(aimQ.GetY());
+    npcChd->set_aiming_q_z(aimQ.GetZ());
+    npcChd->set_aiming_q_w(aimQ.GetW());
+    return startRdf;
+}
+
+static bool runAimingVisionTiltScenario(std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const bool withTilt, const uint32_t npcSpeciesId) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    RenderFrame* startRdf = mockAimingVisionTiltTestRdf(theAllocator, withTilt, npcSpeciesId);
+    const int startRdfId = startRdf->id();
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    FrontendBattle* battle = static_cast<FrontendBattle*>(FRONTEND_CreateBattle(512, true));
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    int newChaserRdfId = 0;
+    if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+        std::cerr << "TestCase81/Failed to inject start cmd" << std::endl;
+        exit(1);
+    }
+    FRONTEND_Step(battle);
+
+    RenderFrame* nextRdf = battle->rdfBuffer.GetByFrameId(startRdfId + 1);
+    const bool acquired = (nullptr != nextRdf && 0 != nextRdf->npcs(0).chd().locking_on_ud());
+
+    theAllocator->Reset();
+    APP_DestroyBattle(battle);
+    return acquired;
+}
+
+bool runTestCase81(FrontendBattle* inUnusedReusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    // BlackShooter1 uses the base reaction; BlackShooter2 overrides the post-step vision pass.
+    const auto sh1Species = globalPrimitiveConsts->ch_species().blackshooter1();
+    const auto sh2Species = globalPrimitiveConsts->ch_species().blackshooter2();
+    const bool baseAcquiredWithTilt = runAimingVisionTiltScenario(hulls, inSingleJoinIndex, theAllocator, true, sh1Species);
+    const bool baseAcquiredWithoutTilt = runAimingVisionTiltScenario(hulls, inSingleJoinIndex, theAllocator, false, sh1Species);
+    const bool shooter2AcquiredWithTilt = runAimingVisionTiltScenario(hulls, inSingleJoinIndex, theAllocator, true, sh2Species);
+    const bool shooter2AcquiredWithoutTilt = runAimingVisionTiltScenario(hulls, inSingleJoinIndex, theAllocator, false, sh2Species);
+    std::cout << "TestCase81/baseTilt=" << baseAcquiredWithTilt
+              << ", baseNoTilt=" << baseAcquiredWithoutTilt
+              << ", blackShooter2Tilt=" << shooter2AcquiredWithTilt
+              << ", blackShooter2NoTilt=" << shooter2AcquiredWithoutTilt << std::endl;
+    if (!baseAcquiredWithTilt || baseAcquiredWithoutTilt || !shooter2AcquiredWithTilt || shooter2AcquiredWithoutTilt) {
+        std::cerr << "Failed TestCase81: NPC vision volume does not follow aiming_q" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase81: NPC vision volume follows aiming_q" << std::endl << std::endl;
+    return true;
+}
+
 // Earlier cases mutate shared native tables; this restores the baseline for later isolated scenarios.
 void reloadNativeConfigBaseline() {
     std::ifstream primitiveConstsFin(executableFolder.string() + "/PrimitiveConsts.pb", std::ios::in | std::ios::binary);
@@ -16455,6 +16618,8 @@ int main(int argc, char** argv)
     runTestCase77(battle, hulls, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase78(battle, hulls, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase79(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase80(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase81(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
 
     // clean up
     // [REMINDER] "startRdf" and "startRdf" will be automatically deallocated by the destructor of "wsReq"

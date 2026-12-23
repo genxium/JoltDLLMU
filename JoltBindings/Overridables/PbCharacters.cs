@@ -1225,19 +1225,19 @@ namespace JoltCSharp {
                 Parts = {
                     // idx 0: the movement capsule == the "Body" hurtbox
                     new CharacterPartConfig {
-                        PartIdx = 0, Kind = CharacterPartKind.CpkHurtbox, IsCoreCapsule = true,
+                        PartIdx = 0, Kind = CharacterPartKind.CpkHurtbox, Part = CharacterPart.CpartBody, IsCoreCapsule = true,
                         DamageYieldPct = 80, BaseQW = 1.0f,
                     },
                     // idx 1: head, full damage
                     new CharacterPartConfig {
-                        PartIdx = 1, Kind = CharacterPartKind.CpkHurtbox,
+                        PartIdx = 1, Kind = CharacterPartKind.CpkHurtbox, Part = CharacterPart.CpartHead,
                         BoxHalfSizeX = (18.0f), BoxHalfSizeY = (14.0f),
                         JointOffsetY = (220.0f),
                         DamageYieldPct = 100, BaseQW = 1.0f,
                     },
                     // idx 2: front fist arm (only the front arm is configured; the back shield arm was removed)
                     new CharacterPartConfig {
-                        PartIdx = 2, Kind = CharacterPartKind.CpkShield,
+                        PartIdx = 2, Kind = CharacterPartKind.CpkShield, Part = CharacterPart.CpartArm,
                         BoxHalfSizeX = (14.0f), BoxHalfSizeY = (24.0f),
                         JointOffsetX = (82.0f), JointOffsetY = (125.0f),
                         DamageYieldPct = 0, BaseQW = 1.0f,
@@ -1245,13 +1245,13 @@ namespace JoltCSharp {
                     },
                     // idx 3/4: legs, terrain-only, inner faces leave a 28-unit tunnel
                     new CharacterPartConfig {
-                        PartIdx = 3, Kind = CharacterPartKind.CpkTerrainOnly,
+                        PartIdx = 3, Kind = CharacterPartKind.CpkTerrainOnly, Part = CharacterPart.CpartLeg,
                         BoxHalfSizeX = (33.0f), BoxHalfSizeY = (36.0f),
                         JointOffsetX = (-47.0f), JointOffsetY = (36.0f),
                         DamageYieldPct = 0, GaitMaxXOffset = (8.0f), BaseQW = 1.0f,
                     },
                     new CharacterPartConfig {
-                        PartIdx = 4, Kind = CharacterPartKind.CpkTerrainOnly,
+                        PartIdx = 4, Kind = CharacterPartKind.CpkTerrainOnly, Part = CharacterPart.CpartLeg,
                         BoxHalfSizeX = (33.0f), BoxHalfSizeY = (36.0f),
                         JointOffsetX = (47.0f), JointOffsetY = (36.0f),
                         DamageYieldPct = 0, GaitMaxXOffset = (8.0f), BaseQW = 1.0f,
