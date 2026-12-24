@@ -49,7 +49,7 @@ enum class EConstraintSubType
 	/// User defined constraint types start here
 	User1,
 	User2,
-	User3,
+	MvSpin,
 	User4
 };
 

@@ -93,7 +93,8 @@ Quat Quat::sMultiplyImaginary(Vec3Arg inLHS, QuatArg inRHS)
 	__m128 cycxczcw = _mm_mul_ps(cccc, yxzw);
 
 	// [+aw,+ay,-az,-ax]
-	__m128 e = _mm_xor_ps(axazayaw, _mm_set_ps(0.0f, 0.0f, -0.0f, -0.0f));
+	// Preserve the two sign flips with explicit integer bits under MSVC 14.52 /fp:fast (Jolt upstream b19b1683).
+	__m128 e = _mm_xor_ps(axazayaw, _mm_castsi128_ps(_mm_set_epi32(0, 0, int(0x80000000), int(0x80000000))));
 
 	// [+aw,+ay,-az,-ax] + -[bz,bx,bw,by] = [+aw+bz,+ay-bx,-az+bw,-ax-by]
 	e = _mm_addsub_ps(e, bybwbxbz);
