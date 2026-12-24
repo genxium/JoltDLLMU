@@ -745,6 +745,7 @@ namespace JoltCSharp {
                 SpeciesId = SPECIES_WOLVERINE1,
                 SpeciesName = "Wolverine1",
                 Hp = 220,
+                HpRatioThresholdToGoWild = 0.1f,
                 Mp = 500,
                 MpRegenPerInterval = 100,
                 MpRegenInterval = 60,
@@ -802,6 +803,7 @@ namespace JoltCSharp {
                 SpeciesId = SPECIES_WOLVERINE1_TEST_WITH_VISION,
                 SpeciesName = "Wolverine1",
                 Hp = 220,
+                HpRatioThresholdToGoWild = 0.1f,
                 LayDownFramesToRecover = 16,
                 GetUpInvincibleFrames = 34,
                 GetUpFramesToRecover = 30,
@@ -1159,6 +1161,107 @@ namespace JoltCSharp {
             };
 
             /*
+            [IRONCLAD_CRAB] First stationary multipart prototype. The pixel-space values below are divided by 32 in
+            "PbCharactersOverride.rectifyByPPU()", matching the 192x144 "IroncladCrab.aseprite" placeholder.
+            One "JPH::Character" owns a static compound: the central carapace capsule is a shield, the exposed eyes/mouth
+            box is the only hurtbox, two pincer boxes are shields, and two leg-cluster boxes are terrain-only supports.
+            There is no articulated part animation yet; "IroncladCrabNpcReaction" is intentionally a stationary no-op.
+            HP/timing numbers are provisional scaffold values.
+            */
+            CharacterConfig IRONCLAD_CRAB = new CharacterConfig {
+                SpeciesId = SPECIES_IRONCLAD_CRAB,
+                SpeciesName = "IroncladCrab",
+                Hp = 600,
+                Mp = 100,
+                MpRegenPerInterval = 0,
+                MpRegenInterval = 60,
+                LayDownFramesToRecover = 24,
+                GetUpInvincibleFrames = 34,
+                GetUpFramesToRecover = 30,
+                Speed = 0.0f,
+                AccMagX = 0.0f,
+                AngYSpeed = 0.35f * StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
+                JumpAccMagY = 0.0f,
+                JumpStartupFrames = 2,
+                OnWallEnabled = false,
+                CrouchingEnabled = false,
+                CrouchingAtkEnabled = false,
+                VisionOffsetX = (120.0f),
+                VisionOffsetY = (36.0f),
+                VisionHalfHeight = (96.0f),
+                VisionTopRadius = (64.0f),
+                VisionBottomRadius = (72.0f),
+                HasVisionReaction = true,
+                VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
+                VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
+                CapsuleRadius = (44.0f),
+                CapsuleHalfHeight = (18.0f),
+                ShrinkedCapsuleRadius = (44.0f),
+                ShrinkedCapsuleHalfHeight = (18.0f),
+                LayDownCapsuleRadius = (44.0f),
+                LayDownCapsuleHalfHeight = (18.0f),
+                DyingCapsuleRadius = (44.0f),
+                DyingCapsuleHalfHeight = (18.0f),
+                DimmedCapsuleRadius = (44.0f),
+                DimmedCapsuleHalfHeight = (18.0f),
+                CoreCapsuleOffsetY = (62.0f),
+                Hardness = 8,
+                ColliderDensity = 24.0f,
+                MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                GaugeIncWhenExhausted = 80,
+                Ifc = IfaceCat.Rock,
+                PseudoKinematicFactor = 1.0f,
+                TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
+                InplacePromptYOffset = (64.0f),
+                LoopingChStates = {
+                    {(int)CharacterState.Idle1, 0},
+                },
+                Parts = {
+                    // idx 0: a required core capsule, but a shield rather than a damage conduit.
+                    new CharacterPartConfig {
+                        PartIdx = 0, Kind = CharacterPartKind.CpkShield, Part = CharacterPart.CpartBody, IsCoreCapsule = true,
+                        DamageYieldPct = 0, BaseQW = 1.0f,
+                    },
+                    // idx 1: the only hurtbox, protruding ahead of both pincers and the carapace.
+                    new CharacterPartConfig {
+                        PartIdx = 1, Kind = CharacterPartKind.CpkHurtbox, Part = CharacterPart.CpartHead,
+                        BoxHalfSizeX = (14.0f), BoxHalfSizeY = (7.0f),
+                        JointOffsetX = (64.0f), JointOffsetY = (59.0f),
+                        DamageYieldPct = 100, BaseQW = 1.0f,
+                    },
+                    // idx 2: upper pincer shield.
+                    new CharacterPartConfig {
+                        PartIdx = 2, Kind = CharacterPartKind.CpkShield, Part = CharacterPart.CpartArm,
+                        BoxHalfSizeX = (24.0f), BoxHalfSizeY = (16.0f),
+                        JointOffsetX = (38.0f), JointOffsetY = (82.0f),
+                        DamageYieldPct = 0, BaseQW = 1.0f,
+                        ServesAsGroundOrWall = GroundWallServing.Never,
+                    },
+                    // idx 3: lower pincer shield.
+                    new CharacterPartConfig {
+                        PartIdx = 3, Kind = CharacterPartKind.CpkShield, Part = CharacterPart.CpartArm,
+                        BoxHalfSizeX = (24.0f), BoxHalfSizeY = (16.0f),
+                        JointOffsetX = (38.0f), JointOffsetY = (36.0f),
+                        DamageYieldPct = 0, BaseQW = 1.0f,
+                        ServesAsGroundOrWall = GroundWallServing.Never,
+                    },
+                    // idx 4/5: the planted leg clusters, terrain-only so they support the crab but never stop players/bullets.
+                    new CharacterPartConfig {
+                        PartIdx = 4, Kind = CharacterPartKind.CpkTerrainOnly, Part = CharacterPart.CpartLeg,
+                        BoxHalfSizeX = (24.0f), BoxHalfSizeY = (16.0f),
+                        JointOffsetX = (-32.0f), JointOffsetY = (16.0f),
+                        DamageYieldPct = 0, BaseQW = 1.0f,
+                    },
+                    new CharacterPartConfig {
+                        PartIdx = 5, Kind = CharacterPartKind.CpkTerrainOnly, Part = CharacterPart.CpartLeg,
+                        BoxHalfSizeX = (24.0f), BoxHalfSizeY = (16.0f),
+                        JointOffsetX = (24.0f), JointOffsetY = (16.0f),
+                        DamageYieldPct = 0, BaseQW = 1.0f,
+                    },
+                },
+            };
+
+            /*
             [GOLEM] The first multipart character. One "JPH::Character" whose shape is a "MutableCompoundShape":
             sub-shape 0 is the movement capsule (the "Body" hurtbox, 80% damage yield) and sub-shapes 1..5 are the
             head, two shield arms and two terrain-only legs. "PartIdx" MUST equal the sub-shape index.
@@ -1437,12 +1540,12 @@ namespace JoltCSharp {
             BLACKSHOOTER2.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter2PistolId);
             underlying.Add(BLACKSHOOTER2.SpeciesId, BLACKSHOOTER2);
 
-            // POLICEMAN1: the existing Atk1 shoot frames back a pistol shot; it has no jump/air attack need.
-            // Vision/aim numbers are copied from BLACKSHOOTER2 so the allied NPC actually hunts and fires.
-            POLICEMAN1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), BlackShooter2PistolId);
+            // POLICEMAN1: Atk1 is a single-shot clone of RedRidinghoodGroundPistol1 with no combo transit;
+            // it has no jump/air attack need. Vision/aim numbers are copied from BLACKSHOOTER2.
+            POLICEMAN1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), Policeman1Pistol1Id);
             POLICEMAN1.AimingRayAtTarget = true;
-            POLICEMAN1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), BlackShooter2PistolId);
-            POLICEMAN1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter2PistolId);
+            POLICEMAN1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), Policeman1Pistol1Id);
+            POLICEMAN1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), Policeman1Pistol1Id);
 
             // DEFENSE_TOWER1
             // No "InitSkillTransit" here: the beam is bound in "PbCharactersOverride", next to the skill id it
@@ -1523,6 +1626,7 @@ namespace JoltCSharp {
             underlying.Add(RED_RIDINGHOOD.SpeciesId, RED_RIDINGHOOD);
             underlying.Add(GOLEM.SpeciesId, GOLEM);
             underlying.Add(DEMONFIRESLIME.SpeciesId, DEMONFIRESLIME);
+            underlying.Add(IRONCLAD_CRAB.SpeciesId, IRONCLAD_CRAB);
 
             // POLICE characters
             underlying.Add(PARIS_POLICE_CHIEF.SpeciesId, PARIS_POLICE_CHIEF);

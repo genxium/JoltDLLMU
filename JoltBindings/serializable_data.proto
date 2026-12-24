@@ -450,6 +450,9 @@ message CharacterConfig {
     int32 gauge_inc_when_exhausted = 87;
     // Super-gauge points paid on a clean perfect dodge; 0 means the species gets no dodge payout.
     int32 dodge_reward_gauge_inc = 280;
+    // HP-ratio threshold for the "go wild" slot-C super: below this fraction of max HP the AI commits
+    // to it (Wolverine1Summon1). 0 disables. Set on Wolverine1 and its test mirror.
+    float hp_ratio_threshold_to_go_wild = 282;
 
     bool jumping_instead_of_walking = 88;
     uint32 vision_search_interval_pow2_minus_1_u = 89;
@@ -1826,6 +1829,7 @@ message ChSpeciesConsts {
     uint32 firebat1 = 23;
     uint32 demonfireslime = 24;
     uint32 acrobat1 = 25;
+    uint32 ironclad_crab = 26;
     uint32 wolf1 = 13;
     uint32 wolverine1 = 14;
 

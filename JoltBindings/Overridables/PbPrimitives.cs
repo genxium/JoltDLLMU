@@ -51,6 +51,9 @@ namespace JoltCSharp {
         // from Atk1 -> Atk2 -> Atk3 -> Atk4, mirroring "Wolverine1GroundSlash1..3".
         public static uint DemonFireSlimeCleave1Id = 1045, DemonFireSlimeSmash1Id = 1046, DemonFireSlimeFireBreath1Id = 1047, DemonFireSlimeCastSpell1Id = 1048;
 
+        // Policeman1's single pistol shot, cloned from RedRidinghoodGroundPistol1 without its combo transit.
+        public static uint Policeman1Pistol1Id = 1054;
+
         /*
         [WARNING] A "summonee_species_id" NPC is spawned at its carrier bullet's "HitboxOffsetX", thus these are ABSOLUTE world units (not capsule-radius multiples) and their x-components are mirrored by the summoner's facing direction.
 
@@ -97,6 +100,7 @@ namespace JoltCSharp {
         public const uint SPECIES_DEMONFIRESLIME = 32;
         // Acrobat1: the 3D rigged jester imported from the Acrobat A FBX; same config and state set as BlackShooter1.
         public const uint SPECIES_ACROBAT1 = 33;
+        public const uint SPECIES_IRONCLAD_CRAB = 34;
 
         public const uint SPECIES_BLACKSABER1_TEST_NO_VISION = 2049;
         public const uint SPECIES_BLACKSABER1_TEST_WITH_VISION = 2050;
@@ -508,6 +512,7 @@ namespace JoltCSharp {
                   Firebat1 = SPECIES_FIRE_BAT1,
                   Demonfireslime = SPECIES_DEMONFIRESLIME,
                   Acrobat1 = SPECIES_ACROBAT1,
+                  IroncladCrab = SPECIES_IRONCLAD_CRAB,
                   Wolf1 = SPECIES_WOLF1,
                   Wolverine1 = SPECIES_WOLVERINE1,
 

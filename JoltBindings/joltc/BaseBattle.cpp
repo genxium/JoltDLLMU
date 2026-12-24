@@ -20,10 +20,6 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyActivationListener.h>
 
-#include <Jolt/Physics/Constraints/SliderConstraint.h>
-#include <Jolt/Physics/Constraints/HingeConstraint.h>
-#include <Jolt/Physics/Constraints/DistanceConstraint.h>
-
 #include <atomic>
 
 // STL includes
@@ -685,38 +681,13 @@ NON_CONTACT_CONSTRAINT_T* BaseBattle::getOrCreateCachedNonContactConstraint_NotT
         JPH_ASSERT(nullptr != body2);
         const BodyID& newBodyID2 = body2->GetID();
         switch (nonContactConstraintSubType) {
-        case EConstraintSubType::Slider: {
-            Constraint* cachedC = nonContactConstraint->c;
-            SliderConstraintSettings* castedExistingSliderSettings = static_cast<SliderConstraintSettings*>(inConstraintSettings);
-            void* newNonContactConstraintBuffer = (void*)cachedC;
-            SliderConstraint* newSliderConstraint = new (newNonContactConstraintBuffer) SliderConstraint(*body1, *body2, *(castedExistingSliderSettings));
-            // [WARNING] No need to call ["SliderConstraint::NotifyShapeChanged(...)"](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/Constraint.h#L161 ) here because "getOrCreateCachedNonContactConstraint_NotThreadSafe" is always called after the creation and update of "Body"s.
-            nonContactConstraint->c = newSliderConstraint;
-            break;
-        }
-        case EConstraintSubType::User3: {
+        case EConstraintSubType::MvSpin: {
             Constraint* cachedC = nonContactConstraint->c;
             MovementWithSpinConstraintSettings* castedExistingMovementWithSpinSettings = static_cast<MovementWithSpinConstraintSettings*>(inConstraintSettings);
             void* newNonContactConstraintBuffer = (void*)cachedC;
             MovementWithSpinConstraint* newMovementWithSpinConstraint = new (newNonContactConstraintBuffer) MovementWithSpinConstraint(*body1, *body2, *(castedExistingMovementWithSpinSettings));
+            // [REMINDER] No need to call ["MovementWithSpinConstraint::NotifyShapeChanged(...)"](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/Constraint.h#L161 ) after this placement-new because "getOrCreateCachedNonContactConstraint_NotThreadSafe" always rebuilds the constraint from the current "Body"s after body creation/update.
             nonContactConstraint->c = newMovementWithSpinConstraint;
-            break;
-        }
-        case EConstraintSubType::Hinge: {
-            Constraint* cachedC = nonContactConstraint->c;
-            HingeConstraintSettings* castedExistingSliderSettings = static_cast<HingeConstraintSettings*>(inConstraintSettings);
-            void* newNonContactConstraintBuffer = (void*)cachedC;
-            HingeConstraint* newHingeConstraint = new (newNonContactConstraintBuffer) HingeConstraint(*body1, *body2, *(castedExistingSliderSettings));
-            // [WARNING] No need to call ["HingeConstraint::NotifyShapeChanged(...)"](https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Physics/Constraints/Constraint.h#L161 ) here because "getOrCreateCachedNonContactConstraint_NotThreadSafe" is always called after the creation and update of "Body"s.
-            nonContactConstraint->c = newHingeConstraint;
-            break;
-        }
-        case EConstraintSubType::Distance: {
-            Constraint* cachedC = nonContactConstraint->c;
-            DistanceConstraintSettings* castedExistingDistanceSettings = static_cast<DistanceConstraintSettings*>(inConstraintSettings);
-            void* newNonContactConstraintBuffer = (void*)cachedC;
-            DistanceConstraint* newDistanceConstraint = new (newNonContactConstraintBuffer) DistanceConstraint(*body1, *body2, *(castedExistingDistanceSettings));
-            nonContactConstraint->c = newDistanceConstraint;
             break;
         }
         default:
@@ -5368,7 +5339,7 @@ void BaseBattle::batchNonContactConstraintsSetupFromCache(const int currRdfId, c
                     }
                     settings.mInitialRot1 = constraintHelperBody->GetRotation();
                     settings.mInitialRot2 = constraintHelperBody->GetRotation();
-                    NON_CONTACT_CONSTRAINT_T* cachedConstraint = getOrCreateCachedNonContactConstraint_NotThreadSafe(EConstraintType::TwoBodyConstraint, EConstraintSubType::User3, constraintHelperBody, tpMainCollider, &settings);
+                    NON_CONTACT_CONSTRAINT_T* cachedConstraint = getOrCreateCachedNonContactConstraint_NotThreadSafe(EConstraintType::TwoBodyConstraint, EConstraintSubType::MvSpin, constraintHelperBody, tpMainCollider, &settings);
                     JPH_ASSERT(nullptr != cachedConstraint);
                     JPH::Constraint* constraint = cachedConstraint->c;
                     rigidConstraint = static_cast<MovementWithSpinConstraint*>(constraint);
@@ -5519,43 +5490,6 @@ void BaseBattle::batchNonContactConstraintsSetupFromCache(const int currRdfId, c
                     nextTp->set_trap_state(TpIdle);
                     nextTp->set_frames_in_trap_state(0);
                 }
-
-                /* [TODO] 
-                // I did try a few "SliderConstraintSettings" and other Jolt Physics Spring settings to reduce custom codes for my expected spring experience, but all failed...
-
-                Body* constraintHelperBody = transientUdToConstraintHelperBody.at(ud);
-
-                const Vec3 worldSpaceSliderAxis(tpConfigFromTile->init_linear_vel_x(), tpConfigFromTile->init_linear_vel_y(), tpConfigFromTile->init_linear_vel_z());
-                SliderConstraintSettings sliderSettings;
-                sliderSettings.mAutoDetectPoint = false;
-                sliderSettings.mPoint1 = constraintHelperBody->GetCenterOfMassPosition();
-                sliderSettings.mPoint2 = tpMainCollider->GetCenterOfMassPosition();
-                sliderSettings.SetSliderAxis(worldSpaceSliderAxis);
-                sliderSettings.mLimitsMin = tpConfigFromTile->limit_1();
-                sliderSettings.mLimitsMax = tpConfigFromTile->limit_2();
-                sliderSettings.mLimitsSpringSettings.mFrequency = tpConfigFromTile->limit_3();
-                sliderSettings.mLimitsSpringSettings.mDamping = tpConfigFromTile->limit_4();
-                sliderSettings.mMaxFrictionForce = 0;
-                //sliderSettings.mMotorSettings.mMinForceLimit = -100000.0f;
-                //sliderSettings.mMotorSettings.mMaxForceLimit = 100000.0f;
-
-                NON_CONTACT_CONSTRAINT_T* cachedConstraint = getOrCreateCachedNonContactConstraint_NotThreadSafe(EConstraintType::TwoBodyConstraint, EConstraintSubType::Slider, constraintHelperBody, tpMainCollider, &sliderSettings);
-                JPH_ASSERT(nullptr != cachedConstraint);
-                JPH::Constraint* c = cachedConstraint->c;
-                SliderConstraint* sc = static_cast<SliderConstraint*>(c);
-
-                sc->SetMotorState(EMotorState::Position);
-                sc->SetTargetPosition(0);
-
-                const float mD = sc->GetCurrentPosition();
-                nextTp->set_constraint_bias(mD);
-
-#ifndef NDEBUG
-                //std::ostringstream oss;
-                //oss << "@currRdfId=" << currRdfId << " Spring currTp ud=" << ud << " at currPos=(" << currTp.x() << ", " << currTp.y() << "), currQ=(" << currTp.q_x() << ", " << currTp.q_y() << ", " << currTp.q_z() << ", " << currTp.q_w() << "), mD=" << mD;
-                //Debug::Log(oss.str(), DColor::Orange);
-#endif
-                */
             }
 
             /*
@@ -8472,37 +8406,11 @@ NON_CONTACT_CONSTRAINT_T* BaseBattle::createDefaultNonContactConstraint(const EC
     switch (nonContactConstraintType) {
     case EConstraintType::TwoBodyConstraint: {
         switch (nonContactConstraintSubType) {
-        case EConstraintSubType::Slider: {
-            const uint64_t ud1 = inBody1->GetUserData();
-            const uint64_t ud2 = inBody2->GetUserData();
-            const uint64_t udt1 = getUDT(ud1);
-            const SliderConstraintSettings* castedInSettings = static_cast<SliderConstraintSettings*>(inConstraintSettings);  
-            SliderConstraint* constraint = new SliderConstraint(*inBody1, *inBody2, *castedInSettings);
-            NON_CONTACT_CONSTRAINT_T* ret = new NON_CONTACT_CONSTRAINT_T(constraint, ud1, ud2);
-            return ret;
-        }
-        case EConstraintSubType::User3: {
+        case EConstraintSubType::MvSpin: {
             const uint64_t ud1 = inBody1->GetUserData();
             const uint64_t ud2 = inBody2->GetUserData();
             const MovementWithSpinConstraintSettings* castedInSettings = static_cast<MovementWithSpinConstraintSettings*>(inConstraintSettings);
             MovementWithSpinConstraint* constraint = new MovementWithSpinConstraint(*inBody1, *inBody2, *castedInSettings);
-            NON_CONTACT_CONSTRAINT_T* ret = new NON_CONTACT_CONSTRAINT_T(constraint, ud1, ud2);
-            return ret;
-        }
-        case EConstraintSubType::Hinge: {
-            const uint64_t ud1 = inBody1->GetUserData();
-            const uint64_t ud2 = inBody2->GetUserData();
-            const uint64_t udt1 = getUDT(ud1);
-            const HingeConstraintSettings* castedInSettings = static_cast<HingeConstraintSettings*>(inConstraintSettings);
-            HingeConstraint* constraint = new HingeConstraint(*inBody1, *inBody2, *castedInSettings);
-            NON_CONTACT_CONSTRAINT_T* ret = new NON_CONTACT_CONSTRAINT_T(constraint, ud1, ud2);
-            return ret;
-        }
-        case EConstraintSubType::Distance: {
-            const uint64_t ud1 = inBody1->GetUserData();
-            const uint64_t ud2 = inBody2->GetUserData();
-            const DistanceConstraintSettings* castedInSettings = static_cast<DistanceConstraintSettings*>(inConstraintSettings);
-            DistanceConstraint* constraint = new DistanceConstraint(*inBody1, *inBody2, *castedInSettings);
             NON_CONTACT_CONSTRAINT_T* ret = new NON_CONTACT_CONSTRAINT_T(constraint, ud1, ud2);
             return ret;
         }

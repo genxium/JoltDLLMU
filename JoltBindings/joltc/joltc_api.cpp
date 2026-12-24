@@ -59,6 +59,10 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
 
     globalNpcReactionMap[chSpecies.blacksaber2()] = new BlackSaber2NpcReaction();
     globalNpcReactionMap[chSpecies.blackshooter2()] = new BlackShooter2NpcReaction();
+    // Police ally NPCs (Astro skirmish): currently inherit the BlackShooter1 chase/shoot reaction; their
+    // Atk1 is the single-shot RedRidinghood clone. Team filtering targets non-team-1 enemies.
+    globalNpcReactionMap[chSpecies.policeman1()] = new Policeman1NpcReaction();
+    globalNpcReactionMap[chSpecies.policeman2()] = new Policeman1NpcReaction();
     globalNpcReactionMap[chSpecies.defense_tower_1()] = new DefenseTower1NpcReaction();
     globalNpcReactionMap[chSpecies.shieldguard1()] = new ShieldGuard1NpcReaction();
     globalNpcReactionMap[chSpecies.bat1()] = new Bat1NpcReaction();
@@ -69,9 +73,10 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
     globalNpcReactionMap[chSpecies.wolverine1()] = new Wolverine1NpcReaction();
     globalNpcReactionMap[chSpecies.wolverine1_test_with_vision()] = new Wolverine1NpcReaction();
     globalNpcReactionMap[chSpecies.golem()] = new GolemNpcReaction();
-    // DemonFireSlime's Atk1->Atk2->Atk3->Atk4 chain rides the same cancel-transit walker as Wolverine1's
-    // three-slash string; its super-atk condition stays false because the species has no "SuperAtkGauge" slot.
-    globalNpcReactionMap[chSpecies.demonfireslime()] = new Wolverine1NpcReaction();
+    globalNpcReactionMap[chSpecies.ironclad_crab()] = new IroncladCrabNpcReaction();
+    // DemonFireSlime owns a range/HP-driven action selector (RangeInput and slot-C Inferno); its ground
+    // movement handler is inherited from the Wolverine1 reaction so it keeps the ledge/pillar guards.
+    globalNpcReactionMap[chSpecies.demonfireslime()] = new DemonFireSlimeNpcReaction();
 
     waivingConstraintHelperTpts = {
         globalPrimitiveConsts->tpts().conveyor_belt(), 
