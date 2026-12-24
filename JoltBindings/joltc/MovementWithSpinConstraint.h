@@ -48,7 +48,7 @@ public:
 
     MovementWithSpinConstraint(Body &inBody1, Body &inBody2, const MovementWithSpinConstraintSettings &inSettings);
 
-    virtual EConstraintSubType GetSubType() const override { return EConstraintSubType::User3; }
+    virtual EConstraintSubType GetSubType() const override { return EConstraintSubType::MvSpin; }
     virtual void NotifyShapeChanged(const BodyID &inBodyID, Vec3Arg inDeltaCOM) override;
     virtual void SetupVelocityConstraint(float inDeltaTime) override;
     virtual void ResetWarmStart() override;

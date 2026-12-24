@@ -1726,6 +1726,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             // replay that frame — the id set dedups both cases.
             if (PickableState.Pconsumed == pickable.PkState && GetSelfUd() == pickable.PickerUd && locallyConsumedPickableIds.Add(pickable.Id)) {
                 playPickupSfx(pickable.PickupType, rdfId);
+                spawnPickupFeedback(pickable.PickupType, wx, wy, trapZ, pickableConfig.Amount1);
             }
         }
 
@@ -1814,6 +1815,15 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             // "activeAnimNodes" empty and returns immediately.
             debugColliderAnimPool.HideAllAnimNodes();
         }
+    }
+
+    /// <summary>
+    /// [M3-2] Text-free pickup VFX at the picked-up item: a coloured burst on the overlay canvas (gold
+    /// coin star, soft green heal ring/dots, blue mana, large gold crystal ring+star). Paired with the
+    /// per-type pickup SFX; no floating text.
+    /// </summary>
+    private void spawnPickupFeedback(in uint pickupType, in float wx, in float wy, in float wz, in int amount) {
+        PickupBurstFx.Spawn(gameplayCamera, new Vector3(wx, wy + 0.4f, wz), pickupType, amount);
     }
 #nullable enable
 

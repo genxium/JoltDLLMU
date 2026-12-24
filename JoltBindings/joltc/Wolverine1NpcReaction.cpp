@@ -105,7 +105,7 @@ int Wolverine1NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, con
     /*
     [REMINDER] "Wolverine1Summon1Id" is a super attack bound to "pattern_inventory_slot_c" and gated by "super_atk_gauge" (InventorySlotStockType::QuotaIv, quota 1, non-replenishable).
 
-    Wolverine1 only commits to it below 10% HP. The skill then retreats him into the wall behind him via a negative "self_lock_vel_x", and the summon is triggered by the wall impact.
+    Wolverine1 only commits to it below "hp_ratio_threshold_to_go_wild" of max HP (0.1 = 10% for him and his test mirror). The skill then retreats him into the wall behind him via a negative "self_lock_vel_x", and the summon is triggered by the wall impact.
 
     [WARNING] The button MUST be RELEASED on every frame where the cast couldn't actually start, i.e. this condition has to be "not pressed" rather than "pressed as well" when it's not satisfiable:
 
@@ -116,7 +116,9 @@ int Wolverine1NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, con
     */
     if (0 >= nextChd->frames_to_recover()
         && (!noOpSet.count(nextChd->ch_state()) || Awaking == nextChd->ch_state())
-        && currChd.hp() * 10 < cc->hp()
+        && 0 < cc->hp()
+        && 0.0f < cc->hp_ratio_threshold_to_go_wild()
+        && currChd.hp() < cc->hp() * cc->hp_ratio_threshold_to_go_wild()
         && 0 < currChd.super_atk_gauge().quota()
         && 0 == currChd.btn_c_holding_rdf_cnt()) {
         return TARGET_CH_REACTION_USE_SLOT_C;

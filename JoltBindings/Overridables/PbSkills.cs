@@ -1223,6 +1223,31 @@ namespace JoltCSharp {
                     .SetPushbacks(3f * BATTLE_DYNAMICS_FPS, 8f * BATTLE_DYNAMICS_FPS)
             );
 
+             // [Policeman1] Atk1 cloned from RedRidinghoodGroundPistol1 (same wind-up, bullet, damage and
+             // recovery), but deliberately without "UpsertCancelTransit": pressing Atk1 again cannot chain
+             // into Atk2/Atk3, so the ally's pistol is a single committed shot.
+             Skill Policeman1Pistol1 = new Skill {
+                Id = Policeman1Pistol1Id,
+                   RecoveryFrames = 60,
+                   RecoveryFramesOnBlock = 60,
+                   RecoveryFramesOnHit = 60,
+                   InvocationType = SkillInvocation.RisingEdge,
+                   BoundChState = CharacterState.Atk1,
+                   Atk1MagazineDelta = 1,
+            }.AddHit(
+                    new BulletConfig(BasicPistolBulletAir)
+                    .SetHitboxOffsets(16f, RedRidinghoodPistolOffsetY)
+                    .SetStartupFrames(25)
+                    .SetCooldownFrames(35)
+                    .SetHitboxHalfSizes(8f, 8f)
+                    .SetDamage(15)
+                    .SetAnimName("PistolBullet3")
+                    .SetSelfLockVel(0f, primitiveConsts.NoLockVel, 0)
+                    .SetPushbacks(2.0f * BATTLE_DYNAMICS_FPS, primitiveConsts.NoLockVel)
+                    .SetCancellableFrames(40, 60)
+                    .SetAirLinearDamping(6.0f)
+            );
+
             BulletConfig TerrainSpikeHit = new BulletConfig {
                   StartupFrames = 1,
                   ActiveFrames = primitiveConsts.MagicRdfCntInfinite,
@@ -1532,6 +1557,7 @@ namespace JoltCSharp {
                 { RedRidinghoodGroundPistol1Id, RedRidinghoodGroundPistol1 }, 
                 { RedRidinghoodGroundPistol2Id, RedRidinghoodGroundPistol2 }, 
                 { RedRidinghoodGroundPistol3Id, RedRidinghoodGroundPistol3 }, 
+                { Policeman1Pistol1Id, Policeman1Pistol1 },
 
                 { TerrainSpikeId, TerrainSpike },
                 { DefaultAirJumpSkillId, DefaultAirJump },

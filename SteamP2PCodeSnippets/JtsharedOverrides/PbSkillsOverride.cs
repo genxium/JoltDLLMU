@@ -18,6 +18,9 @@ namespace JoltCSharp {
         public static uint RedRidinghoodSlidingId = 1049;
         public static uint RedRidinghoodDashingId = 1050;
         public static uint RedRidinghoodInAirDashingId = 1051;
+        // [DemonFireSlime] Low-HP Inferno and the leap-slam; 1..15, 1024..1048 and 9001 are taken.
+        public static uint DemonFireSlimeInferno1Id = 1052;
+        public static uint DemonFireSlimeLeapSlam1Id = 1053;
         /////////////////////////////////////////////////////////////////////////////////////////
         public PbSkillsOverride(PrimitiveConsts primitiveConsts) : base(primitiveConsts) {
         }
@@ -593,7 +596,11 @@ namespace JoltCSharp {
             /*
             [DemonFireSlime] Shipped tuning for the four-attack canal boss string. The base "PbSkills" entries
             are the authoring skeleton; the hitboxes here are fitted to the 288x160 "DemonFireSlime.aseprite"
-            frames (canvas pixels, divided by "rectifyByPPU" below):
+            frames (canvas pixels, divided by "rectifyByPPU" below), and the hit windows follow the 100 ms
+            tag frames. Every cancel window opens after its active phase, so a follow-up cannot cut the swing
+            or flame short. Atk4 keeps its 0.6 s clip inside a 2 s state: the held cast pose is the punish
+            window after the string. Inferno is the sub-10%-HP one-shot super, using three simultaneous lanes
+            of the Atk3 flame; it is only reachable through PatternInventorySlotC.
             - Atk1 "d_cleave": arm sweep reaches ~150 px in front of the body axis.
             - Atk2 "d_smash": both arms slam the ground, wider than Atk1.
             - Atk3 "d_fire_breath": projectile spawns at the mouth, ~44 px above the feet.
@@ -601,6 +608,10 @@ namespace JoltCSharp {
             */
             var DemonFireSlimeCleave1 = underlying[PbPrimitivesOverride.DemonFireSlimeCleave1Id];
             var DemonFireSlimeCleave1Hit1 = DemonFireSlimeCleave1.Hits[0];
+            DemonFireSlimeCleave1Hit1.StartupFrames = 53;
+            DemonFireSlimeCleave1Hit1.ActiveFrames = 12;
+            DemonFireSlimeCleave1Hit1.CooldownFrames = 25;
+            DemonFireSlimeCleave1Hit1.SetCancellableFrames(69, 91);
             DemonFireSlimeCleave1Hit1.Damage = 18;
             DemonFireSlimeCleave1Hit1.HitboxOffsetX = 36f;
             DemonFireSlimeCleave1Hit1.HitboxOffsetY = 38f;
@@ -609,6 +620,10 @@ namespace JoltCSharp {
 
             var DemonFireSlimeSmash1 = underlying[PbPrimitivesOverride.DemonFireSlimeSmash1Id];
             var DemonFireSlimeSmash1Hit1 = DemonFireSlimeSmash1.Hits[0];
+            DemonFireSlimeSmash1Hit1.StartupFrames = 65;
+            DemonFireSlimeSmash1Hit1.ActiveFrames = 20;
+            DemonFireSlimeSmash1Hit1.CooldownFrames = 23;
+            DemonFireSlimeSmash1Hit1.SetCancellableFrames(89, 109);
             DemonFireSlimeSmash1Hit1.Damage = 28;
             DemonFireSlimeSmash1Hit1.HitboxOffsetX = 30f;
             DemonFireSlimeSmash1Hit1.HitboxOffsetY = 28f;
@@ -617,6 +632,10 @@ namespace JoltCSharp {
 
             var DemonFireSlimeFireBreath1 = underlying[PbPrimitivesOverride.DemonFireSlimeFireBreath1Id];
             var DemonFireSlimeFireBreath1Hit1 = DemonFireSlimeFireBreath1.Hits[0];
+            DemonFireSlimeFireBreath1Hit1.StartupFrames = 41;
+            DemonFireSlimeFireBreath1Hit1.ActiveFrames = 66;
+            DemonFireSlimeFireBreath1Hit1.CooldownFrames = 19;
+            DemonFireSlimeFireBreath1Hit1.SetCancellableFrames(111, 127);
             DemonFireSlimeFireBreath1Hit1.Damage = 12;
             DemonFireSlimeFireBreath1Hit1.HitboxOffsetX = 42f;
             DemonFireSlimeFireBreath1Hit1.HitboxOffsetY = 46f;
@@ -625,10 +644,146 @@ namespace JoltCSharp {
             DemonFireSlimeFireBreath1Hit1.Speed = 9.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
 
             var DemonFireSlimeCastSpell1 = underlying[PbPrimitivesOverride.DemonFireSlimeCastSpell1Id];
+            DemonFireSlimeCastSpell1.RecoveryFrames = 120;
+            DemonFireSlimeCastSpell1.RecoveryFramesOnBlock = 120;
+            DemonFireSlimeCastSpell1.RecoveryFramesOnHit = 120;
             var DemonFireSlimeCastSpell1Hit2 = DemonFireSlimeCastSpell1.Hits[1];
             DemonFireSlimeCastSpell1Hit2.Damage = 26;
             DemonFireSlimeCastSpell1Hit2.HitboxHalfSizeX = 28f;
             DemonFireSlimeCastSpell1Hit2.HitboxHalfSizeY = 28f;
+
+            var DemonFireSlimeInferno1 = new Skill(DemonFireSlimeFireBreath1) {
+                Id = DemonFireSlimeInferno1Id,
+                SuperAtkGaugeDelta = 1,
+            };
+            DemonFireSlimeInferno1.Hits.Clear();
+            var DemonFireSlimeInfernoHitLow = new BulletConfig(DemonFireSlimeFireBreath1Hit1) {
+                Damage = 14,
+                HitboxOffsetY = 34f,
+                SimultaneousMultiHitCnt = 2,
+            };
+            DemonFireSlimeInfernoHitLow.CancelTransit.Clear();
+            var DemonFireSlimeInfernoHitMid = new BulletConfig(DemonFireSlimeFireBreath1Hit1) {
+                Damage = 14,
+                HitboxOffsetY = 46f,
+                SimultaneousMultiHitCnt = 1,
+                EmissionInduced = true,
+            };
+            DemonFireSlimeInfernoHitMid.CancelTransit.Clear();
+            var DemonFireSlimeInfernoHitHigh = new BulletConfig(DemonFireSlimeFireBreath1Hit1) {
+                Damage = 14,
+                HitboxOffsetY = 58f,
+                SimultaneousMultiHitCnt = 0,
+                EmissionInduced = true,
+            };
+            DemonFireSlimeInfernoHitHigh.CancelTransit.Clear();
+            DemonFireSlimeInferno1.AddHit(DemonFireSlimeInfernoHitLow).AddHit(DemonFireSlimeInfernoHitMid).AddHit(DemonFireSlimeInfernoHitHigh);
+            underlying.Add(DemonFireSlimeInferno1.Id, DemonFireSlimeInferno1);
+
+            /*
+            [DemonFireSlime] The shockwave is pre-staged by Smash's SMC=1 pair: hit 2 is created on the cast frame
+            with the same 65-rdf startup as the melee, so it becomes Active at the visible impact and is anchored
+            to the caster (not to a contact point). It repeats Smash hit 1's delayed self velocity because once
+            activeSkillHit advances to 2, BaseBattle::processDelayedBulletSelfVel reads hit 2's config.
+            The box bottom sits 2 px above the feet; zero gravity keeps the wave level on the canal floor.
+            TODO: Replace this level-projectile approximation with real GroundWave logic that follows
+            terrain slopes and drives the wave's own rise/fall.
+            */
+            var DemonFireSlimeGroundWaveHit = new BulletConfig(DemonFireSlimeFireBreath1Hit1) {
+                StartupFrames = 0,
+                ActiveFrames = 110,
+                CooldownFrames = 0,
+                HitStunFrames = 24,
+                BlockStunFrames = 20,
+                Damage = 16,
+                PushbackVelX = 2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                PushbackVelY = 2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                SelfLockVelX = 0.8f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                SelfLockVelY = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                SelfLockVelYWhenFlying = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                HitboxOffsetX = 20f,
+                HitboxOffsetY = 22f,
+                HitboxHalfSizeX = 24f,
+                HitboxHalfSizeY = 20f,
+                AnimName = "DemonFireSlimeGroundWave",
+                Speed = 7.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                Hardness = 100,
+                GuardBreakerExtraHitCnt = 20,
+                HitAnimRdfCnt = 30,
+                VanishingAnimRdfCnt = 12,
+                BType = BulletType.GroundWave,
+                BlowUp = false,
+                ReflectFireballXIfNotHarder = false,
+                RemainsUponHit = false,
+                DelaySelfVelToActive = true,
+                NoHitAnim = true,
+                SimultaneousMultiHitCnt = 0,
+                EmissionInduced = false,
+                MhType = MultiHitType.None,
+                FireballEmitSfxName = "",
+                HitSfxName = "Melee_Hit2",
+                HitOnRockSfxName = "Vanishing8",
+                CharacterEmitSfxName = "",
+            };
+            DemonFireSlimeGroundWaveHit.CancelTransit.Clear();
+            DemonFireSlimeGroundWaveHit.SetCancellableFrames(0, 0);
+            DemonFireSlimeSmash1Hit1.SimultaneousMultiHitCnt = 1;
+            DemonFireSlimeSmash1Hit1.EmissionInduced = true;
+            var DemonFireSlimeSmashWaveHit = new BulletConfig(DemonFireSlimeGroundWaveHit) {
+                StartupFrames = DemonFireSlimeSmash1Hit1.StartupFrames,
+                EmissionInduced = true,
+            };
+            DemonFireSlimeSmash1.AddHit(DemonFireSlimeSmashWaveHit);
+
+            /*
+            [DemonFireSlime] LeapSlam launches at frame 18 with fixed self velocity for a ~0.8 s flight.
+            The Atk5 tag starts at frame 0, so the copied Atk2 impact pose lands at 1.1 s, matching the
+            ballistic arc. Keeping the melee hit Active through the 90-rdf skill and then clearing the skill
+            makes FromPrevHitAnyway spawn the second hit (the GroundWave) from the landing position.
+            */
+            var DemonFireSlimeLeapSlamHit1 = new BulletConfig(DemonFireSlimeSmash1Hit1) {
+                StartupFrames = 18,
+                StartupInvincibleFrames = 0,
+                ActiveFrames = 90,
+                CooldownFrames = 20,
+                HitStunFrames = 42,
+                BlockStunFrames = 30,
+                Damage = 30,
+                PushbackVelX = 2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                PushbackVelY = 4.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                SelfLockVelX = 3.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                SelfLockVelY = 7.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                SelfLockVelYWhenFlying = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                HitboxOffsetX = 0f,
+                HitboxOffsetY = 22f,
+                HitboxHalfSizeX = 44f,
+                HitboxHalfSizeY = 42f,
+                AnimName = "MeleeSlash3",
+                MhType = MultiHitType.FromPrevHitAnyway,
+                SimultaneousMultiHitCnt = 0,
+                EmissionInduced = false,
+                BlowUp = false,
+                RemainsUponHit = true,
+                DelaySelfVelToActive = true,
+                NoHitAnim = false,
+                HitAnimRdfCnt = 45,
+                VanishingAnimRdfCnt = 0,
+            };
+            DemonFireSlimeLeapSlamHit1.SetCancellableFrames(0, 0);
+            DemonFireSlimeLeapSlamHit1.CancelTransit.Clear();
+            var DemonFireSlimeLeapWaveHit = new BulletConfig(DemonFireSlimeGroundWaveHit) {
+                StartupFrames = 0,
+                EmissionInduced = false,
+            };
+            var DemonFireSlimeLeapSlam1 = new Skill {
+                Id = DemonFireSlimeLeapSlam1Id,
+                RecoveryFrames = 90,
+                RecoveryFramesOnBlock = 90,
+                RecoveryFramesOnHit = 90,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk5,
+            }.AddHit(DemonFireSlimeLeapSlamHit1).AddHit(DemonFireSlimeLeapWaveHit);
+            underlying.Add(DemonFireSlimeLeapSlam1.Id, DemonFireSlimeLeapSlam1);
 
             /*
             [RedRidinghood] Slide and dash skills, cloned from BladeGirl's movement skills so her cancel maps cannot leak

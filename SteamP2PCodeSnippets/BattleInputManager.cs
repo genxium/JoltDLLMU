@@ -31,6 +31,9 @@ public class BattleInputManager : MonoBehaviour {
     private ulong realtimeBtnELevel = 0;
     private ulong cachedBtnELevel = 0;
     private bool btnEEdgeTriggerLock = false;
+    // [M2-7] Raw E/dodge edge + one-step synthetic pulse for the offline dodge input buffer.
+    private bool rawDodgePressLatch = false;
+    private bool bufferedDodgeESynthetic = false;
     // "queueBufferedAttackPress" injects a B pulse for the attack input buffer. It must not leave B latched:
     // B is a modifier in EncodePatternForInitSkill ("PatternEHoldB"), so a stale B turns every later E press
     // into a HoldB pattern and breaks e.g. BladeGirl's ground slide.
@@ -210,6 +213,10 @@ public class BattleInputManager : MonoBehaviour {
             btnBLevel = 1;
             bufferedAttackBSynthetic = false;
         }
+        if (bufferedDodgeESynthetic) {
+            btnELevel = 1;
+            bufferedDodgeESynthetic = false;
+        }
 
         cachedBtnALevel = realtimeBtnALevel;
         cachedBtnBLevel = realtimeBtnBLevel;
@@ -313,6 +320,8 @@ public class BattleInputManager : MonoBehaviour {
 
         realtimeBtnELevel = 0;
         cachedBtnELevel = 0;
+        rawDodgePressLatch = false;
+        bufferedDodgeESynthetic = false;
         btnEEdgeTriggerLock = false;
 
         if (enablePlatformSpecificHiding && !Application.isMobilePlatform) {
@@ -415,6 +424,9 @@ public class BattleInputManager : MonoBehaviour {
     }
 
     private void _triggerEdgeBtnE(bool rising) {
+        if (rising && 0 == realtimeBtnELevel) {
+            rawDodgePressLatch = true;
+        }
         realtimeBtnELevel = (rising ? 1ul : 0ul);
         if (!btnEEdgeTriggerLock && (1 - realtimeBtnELevel) == cachedBtnELevel) {
             cachedBtnELevel = realtimeBtnELevel;
@@ -428,6 +440,20 @@ public class BattleInputManager : MonoBehaviour {
             btnE.transform.DOScale(1.0f * Vector3.one, 0.8f);
         }
         */
+    }
+
+    // [M2-7] The map consumes the raw E edge once per simulation step and, when it was pressed during a ground
+    // attack that cannot yet cancel, replays it as a one-step synthetic edge when the slide becomes available.
+    public bool ConsumeRawDodgePress() {
+        bool pressed = rawDodgePressLatch;
+        rawDodgePressLatch = false;
+        return pressed;
+    }
+
+    public void queueBufferedDodgePress() {
+        cachedBtnELevel = 0;
+        btnEEdgeTriggerLock = true;
+        bufferedDodgeESynthetic = true;
     }
 
     private void _triggerEdgeBtnF(bool rising) {

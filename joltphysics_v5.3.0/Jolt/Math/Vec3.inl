@@ -863,7 +863,8 @@ JPH_INLINE Vec3 Vec3::FlipSign() const
 	static_assert(X == 1 || X == -1, "X must be 1 or -1");
 	static_assert(Y == 1 || Y == -1, "Y must be 1 or -1");
 	static_assert(Z == 1 || Z == -1, "Z must be 1 or -1");
-	return Vec3::sXor(*this, Vec3(X > 0? 0.0f : -0.0f, Y > 0? 0.0f : -0.0f, Z > 0? 0.0f : -0.0f));
+	// Use explicit sign bits: MSVC 14.52 with /fp:fast can fold -0.0f to +0.0f (Jolt upstream b19b1683).
+	return Vec3::sXor(*this, Vec3(UVec4(X > 0? 0 : 0x80000000, Y > 0? 0 : 0x80000000, Z > 0? 0 : 0x80000000, Z > 0? 0 : 0x80000000).ReinterpretAsFloat()));
 }
 
 uint32 Vec3::CompressUnitVector() const

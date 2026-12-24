@@ -316,6 +316,8 @@ namespace JoltCSharp {
             // BlowUp (Atk4 hit4) knocks it into BlownUp1. Do not lower this to 3 again: that made every Atk1
             // stagger the exam boss and erased the "armoured + super blow-up" question.
             WOLVERINE1.Hardness = 8;
+            // Shipped Wolverine1 go-wild threshold: the slot-C summon opens below 20% HP.
+            WOLVERINE1.HpRatioThresholdToGoWild = 0.2f;
             WOLVERINE1.CapsuleRadius = (9.0f); // 12 -> 9: keep the head dome small enough that the player cannot perch on it for long.
             WOLVERINE1.CapsuleHalfHeight = (18.0f);
             WOLVERINE1.ShrinkedCapsuleRadius = (9.0f);
@@ -391,6 +393,13 @@ namespace JoltCSharp {
             GOLEM.Parts[1].BoxHalfSizeY = (7.0f);
 
             /*
+            [IRONCLAD CRAB] Base config already carries the six static parts and the Idle1 loop. Keep runtime-only
+            naming and SFX here; movement/attack tuning lands in the crab's own reaction work.
+            */
+            var IRONCLAD_CRAB = underlying[PbPrimitivesOverride.SPECIES_IRONCLAD_CRAB];
+            IRONCLAD_CRAB.DyingSfxName = "DeathBeast1";
+
+            /*
             [DefenseTower1] Bind the beam to the only pose family the tower can be in. "BlackShooter2NpcReaction"
             resolves its trigger by encoding "PatternB" with the CURRENT in-air flag and every other pose flag
             cleared, so the neutral and in-air entries are the ones that fire; the walking entry mirrors
@@ -405,15 +414,32 @@ namespace JoltCSharp {
             DEFENSE_TOWER1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false), PbSkillsOverride.DefenseTower1Beam1Id);
 
             /*
-            [DemonFireSlime] The submerged canal boss is a grounded combo enemy. Only Atk1 is bound directly;
-            Atk2/3/4 are reached through "BulletConfig.cancel_transit" while the Atk1/2/3 hit is in its
-            cancellable window, the same idiom as "Wolverine1"'s three-slash string. Its NPC reaction
-            ("Wolverine1NpcReaction") walks that chain.
+            [DemonFireSlime] DemonFireSlimeNpcReaction chooses the root button from range and HP, so each root
+            skill is bound for both the neutral and Walking encodings of the same pattern. The low-HP one-quota
+            "SuperAtkGauge" is the trigger for slot-C Inferno; Atk5 is the leap-slam clip (Atk2's frames under
+            its own tag so the airborne loop and post-impact tail do not alias the normal Smash state).
             */
             var DEMONFIRESLIME = underlying[PbPrimitivesOverride.SPECIES_DEMONFIRESLIME];
+            DEMONFIRESLIME.SuperAtkGauge = new InventorySlotConfig {
+                StockType = InventorySlotStockType.QuotaIv,
+                Quota = 1,
+                GaugeRequired = 1000000,
+                FramesToRecover = 0,
+            };
+            DEMONFIRESLIME.HpRatioThresholdToGoWild = 0.1f;
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeCleave1Id);
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.DemonFireSlimeCleave1Id);
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeCleave1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternUpB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeSmash1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternUpB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.DemonFireSlimeSmash1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeFireBreath1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.DemonFireSlimeFireBreath1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, false, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeCastSpell1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, false, false, false, false, true, false, false, false), PbPrimitivesOverride.DemonFireSlimeCastSpell1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternF, false, false, false, false, false, false, false, false), PbSkillsOverride.DemonFireSlimeLeapSlam1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternF, false, false, false, false, true, false, false, false), PbSkillsOverride.DemonFireSlimeLeapSlam1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, false, false, false, false), PbSkillsOverride.DemonFireSlimeInferno1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, true, false, false, false), PbSkillsOverride.DemonFireSlimeInferno1Id);
             DEMONFIRESLIME.LoopingChStates.Add((int)CharacterState.Idle1, 0);
             DEMONFIRESLIME.LoopingChStates.Add((int)CharacterState.Walking, 0);
 
@@ -463,7 +489,7 @@ namespace JoltCSharp {
 
             BAT1.DropOptions = PbDropTable((pkts.Coin, 1u), (pkts.None, 2u));
             // [M2-5] The shaft FireBats guard the climb before the roof exam and are easy to skip without a reward;
-            // make clearing them a rest-beat choice: a heal (HpSmall = 10) or a coin, never a dry kill.
+// make clearing them a rest-beat choice: a heal (HpSmall effective = 15 via PbPickablesOverride) or a coin, never a dry kill.
             underlying[PbPrimitivesOverride.SPECIES_FIRE_BAT1].DropOptions = PbDropTable((pkts.HpSmall, 1u), (pkts.Coin, 1u));
 
             WOLF1.DropOptions = PbDropTable((pkts.HpSmall, 1u), (pkts.None, 3u));
