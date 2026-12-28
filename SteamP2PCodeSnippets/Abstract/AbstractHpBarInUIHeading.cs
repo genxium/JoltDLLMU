@@ -34,7 +34,7 @@ public class AbstractHpBarInUIHeading : AbstractHpBar {
         }
 
         var newChConfig = PbCharactersOverride.Instance.getUnderlying()[chd.SpeciesId];
-        updateHpByValsAndCaps(chd.Hp, newChConfig.Hp);
+        updateHpByValsAndCaps(chd.Hp, AttrPowerupUtil.EffectiveMaxHp(newChConfig, chd));
         // The heading is a display surface: SpeciesName is the identity key, so it is resolved to the narrator name.
         title.text = StorySpeakerNames.ResolveNarratorName(newChConfig.SpeciesName) ?? newChConfig.SpeciesName;
     }

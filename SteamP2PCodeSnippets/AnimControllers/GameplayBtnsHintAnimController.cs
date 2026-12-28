@@ -40,7 +40,8 @@ public class GameplayBtnsHintAnimController : AbstractCacheableAnimNode<Trigger,
     }
 
     protected override bool updateAnimUnderlying(in int currRdfId, in Trigger trigger, in TriggerState newState, in TriggerConfigFromTiled insConfig, in int frameIdxInAnim) {
-        if (PbPrimitivesOverride.Instance.getUnderlying().Trts.ByPatternF == insConfig.Trt) {
+        if (PbPrimitivesOverride.Instance.getUnderlying().Trts.ByPatternF == insConfig.Trt
+            || ReflectingPoolConsts.Trt == insConfig.Trt) {
             SetForPatternF();
         } else {
             // [TODO] Other types

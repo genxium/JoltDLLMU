@@ -55,12 +55,16 @@ JPH_CAPI bool APP_GetRdf(void* inBattle, int inRdfId, char* outBytesPreallocated
 JPH_CAPI bool APP_GetIfd(void* inBattle, int inIfdId, char* outBytesPreallocatedStart, long* outBytesCntLimit);
 JPH_CAPI bool APP_GetRdfBufferBounds(void* inBattle, int* outStRdfId, int* outEdRdfId);
 JPH_CAPI bool APP_SetFrameLogEnabled(void* inBattle, bool val);
+JPH_CAPI bool APP_GetTrapConfigFromTiled(void* inBattle, uint32_t trapId, char* outBytesPreallocatedStart, long* outBytesCntLimit);
+JPH_CAPI int APP_AddTrapToRdf(void* inBattle, int inRdfId, uint32_t tpt, float posX, float posY, float posZ, float velX, float velY, float boxHalfSizeX, float boxHalfSizeY, int hpOverride, int bulletTeamIdOverride);
+JPH_CAPI bool APP_SetTriggerSubCycleIndex(void* inBattle, int inRdfId, uint32_t triggerId, int newSubCycleIndex);
 JPH_CAPI bool APP_GetFrameLog(void* inBattle, int inRdfId, char* outBytesPreallocatedStart, long* outBytesCntLimit);
 JPH_CAPI bool APP_GetStepResult(void* inBattle, int inRdfId, char* outBytesPreallocatedStart, long* outBytesCntLimit);
-JPH_CAPI uint64_t APP_SetPlayerActive(void* inBattle, uint32_t joinIndex); // returns the new value
-JPH_CAPI uint64_t APP_SetPlayerInactive(void* inBattle, uint32_t joinIndex); // returns the new value
-JPH_CAPI uint64_t APP_GetInactiveJoinMask(void* inBattle);
-JPH_CAPI uint64_t APP_SetInactiveJoinMask(void* inBattle, uint64_t newValue); // returns the old value
+JPH_CAPI uint64_t APP_GetPeerInactiveMask(void* inBattle); // union of the per-peer inactive bits
+JPH_CAPI uint64_t APP_GetPeerInactiveState(void* inBattle, uint32_t joinIndex); // bit32=inactive, low32=opaque reason; UINT64_MAX if invalid
+JPH_CAPI uint64_t APP_TrySetPeerInactive(void* inBattle, uint32_t joinIndex, uint32_t reason); // stores reason + sets bit; returns old packed state
+JPH_CAPI uint64_t APP_TryClearPeerInactive(void* inBattle, uint32_t joinIndex, uint32_t expectedReasonMask); // clears only if old reason is nonzero and covered by mask; returns old packed state
+JPH_CAPI void APP_ClearAllPeerInactive(void* inBattle);
 
 JPH_CAPI uint64_t APP_GetUDT(uint64_t ud);
 JPH_CAPI uint32_t APP_GetUDPayload(uint64_t ud);
@@ -94,7 +98,9 @@ JPH_CAPI int BACKEND_Step(void* inBattle, int fromRdfId, int toRdfId);
 JPH_CAPI int BACKEND_MoveForwardLcacIfdIdAndStep(void* inBattle, bool withRefRdf, int* outOldLcacIfdId, int* outNewLcacIfdId, int* outOldDynamicsRdfId, int* outNewDynamicsRdfId, char* outBytesPreallocatedStart, long* outBytesCntLimit);
 JPH_CAPI int BACKEND_GetDynamicsRdfId(void* inBattle);
 
-JPH_CAPI void* FRONTEND_CreateBattle(int rdfBufferSize, bool isOnlineArenaMode);
+// "isOnlineBattleMode" must be true for every online frontend (Steam Arena, OnlineMapController, any future
+// online mode); false is only for OfflineMapController.
+JPH_CAPI void* FRONTEND_CreateBattle(int rdfBufferSize, bool isOnlineBattleMode);
 JPH_CAPI bool FRONTEND_ResetStartRdf(void* inBattle, char* inBytes, int inBytesCnt, const uint32_t inSelfJoinIndex, const char * const inSelfPlayerId, const int inSelfCmdAuthKey);
 JPH_CAPI bool FRONTEND_UpsertSelfCmd(void* inBattle, uint64_t inSingleInput, int* outChaserRdfId);
 JPH_CAPI bool FRONTEND_UpsertSelfCmd_With_Ifd_Output(void* inBattle, uint64_t inSingleInput, int* outChaserRdfId, char* outBytesPreallocatedStart, long* outBytesCntLimit);

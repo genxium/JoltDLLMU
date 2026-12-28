@@ -1,4 +1,4 @@
-﻿#include "BaseNpcReaction.h"
+#include "BaseNpcReaction.h"
 #include "CharacterCollisionCollector.h"
 #include "CollisionLayers.h"
 #include "CollisionCallbacks.h"
@@ -17,7 +17,6 @@ std::atomic<int32_t> gNpcReactionLiveCnt{0};
 #endif
 
 void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3& mvIntentionNorm, const Vec3& antiGravityNorm, const float gravityMagnitude, ReusableHashMap<uint64_t, const Bullet*>& currBulletsMap, const BodyInterface* biNoLock, const NarrowPhaseQuery* narrowPhaseQuery, const BaseBattleCollisionFilter* baseBattleFilter, const DefaultBroadPhaseLayerFilter& bplf, const DefaultObjectLayerFilter& olf, const NpcCharacterDownsync* nextself, const CH_COLLIDER_T* selfCollider, const BodyID& selfBodyID, const uint64_t selfUd, const NpcGoal currNpcGoal, const uint64_t currNpcCachedCueCmd, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, const CharacterConfig* cc, CharacterDownsync* nextChd, const bool cvSupported, const bool cvInAir, const bool cvOnWall, const bool currNotDashing, const bool currEffInAir, const bool currIsFlying, const bool oldNextNotDashing, const bool oldNextEffInAir, const bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, NpcGoal& outNextNpcGoal, uint64_t& outCmd, int& outLastFledRdfId) {
-
     Vec3 initVisionOffset(cc->vision_offset_x(), cc->vision_offset_y(), 0);
     auto visionInitTransform = cTurn90DegsAroundZAxisMat.PostTranslated(initVisionOffset); // Rotate, and then translate
 
@@ -53,31 +52,7 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
     const TransformedShape selfTransformedShape = selfCollider->GetTransformedShape();
     const AABox selfAABB = selfTransformedShape.GetWorldSpaceBounds();
 
-    VisionBodyFilter visionBodyFilter(currRdfId, &selfAABB, ((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, selfBodyID, selfUd, UDT_NPC, baseBattleFilter);
-
-    VISION_HIT_COLLECTOR_T visionHitCollector;
-    const Vec3 scaling = Vec3::sOne();
-    
-    CollideShapeSettings settings;
-    settings.mMaxSeparationDistance = globalPrimitiveConsts->collision_tolerance();
-    settings.mActiveEdgeMode = EActiveEdgeMode::CollideOnlyWithActive;
-    settings.mActiveEdgeMovementDirection = visionDirection;
-    settings.mBackFaceMode = EBackFaceMode::IgnoreBackFaces;
-    
-	const AABox visionAABB = effVisionShape->GetWorldSpaceBounds(visionCOMTransform, scaling);
-
-    /*
-    For "narrowPhaseInBaseOffset", in most cases any value will work BUT it's recommended to choose ONLY among {Vec3::sZero(), centerOfMassTranslationOfBody1InWorldSpace}
-
-    - using "narrowPhaseInBaseOffset = Vec3::sZero()" makes "CollideShapeResult.mContactPointOn[1|2]" in world space, and
-
-    - using "narrowPhaseInBaseOffset = centerOfMassTranslationOfBody1InWorldSpace" makes "CollideShapeResult.mContactPointOn[1|2]" in "body1 local space"
-    */
-
-    narrowPhaseQuery->CollideShape(effVisionShape, scaling, visionCOMTransform, settings, visionNarrowPhaseInBaseOffset, visionHitCollector, bplf, olf, visionBodyFilter);
-    
-    bool hasVisionHit = visionHitCollector.HadHit();
-    initVisionShape.Release();
+    const AABox visionAABB = effVisionShape->GetWorldSpaceBounds(visionCOMTransform, Vec3::sOne());
 
     /*
     Now that we've got all entities in vision, will start handling each.
@@ -89,7 +64,8 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
     GapToJump currGroundMvTolerance; currGroundMvTolerance.set_vision_alignment(0); currGroundMvTolerance.set_anti_gravity_alignment(0);
 
     BodyID toHandleMvBlockerBodyID;
-    extractKeyEntitiesInVision(currRdfId, mvIntentionNorm, antiGravityNorm, currBulletsMap, biNoLock, narrowPhaseQuery, baseBattleFilter, selfCollider, &selfAABB, selfBodyID, selfUd, currChd, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, visionAABB, effVisionOffsetFromNpcChd, visionNarrowPhaseInBaseOffset, visionDirection, visionHitCollector, toHandleAllyUd, selfPositionDiffForAllyUd, toHandleOppoChUd, selfPositionDiffForOppoChUd, toHandleOppoBlUd, selfPositionDiffForOppoBlUd, toHandleMvBlockerUd, toHandleMvBlockerBodyID, currGapToJump, minGapToJump, currGroundMvTolerance);
+    extractKeyEntitiesInVision(currRdfId, mvIntentionNorm, antiGravityNorm, currBulletsMap, biNoLock, narrowPhaseQuery, baseBattleFilter, selfCollider, &selfAABB, selfBodyID, selfUd, currChd, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, visionAABB, effVisionOffsetFromNpcChd, visionNarrowPhaseInBaseOffset, visionDirection, effVisionShape, visionCOMTransform, bplf, olf, toHandleAllyUd, selfPositionDiffForAllyUd, toHandleOppoChUd, selfPositionDiffForOppoChUd, toHandleOppoBlUd, selfPositionDiffForOppoBlUd, toHandleMvBlockerUd, toHandleMvBlockerBodyID, currGapToJump, minGapToJump, currGroundMvTolerance);
+    initVisionShape.Release();
 
 
     int fleeingAnchorRdfId = (outLastFledRdfId + globalPrimitiveConsts->default_fleeing_grace_period_rdf_cnt());
@@ -164,6 +140,8 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
             selfPositionDiffForOppoChUd = toHandleOppoColliderPos - selfPosition;
         }
     }
+
+    BaseNpcReaction::applyLockChangeGrace(currRdfId, nextself, currChd, baseBattleFilter, biNoLock, selfPosition, toHandleOppoChUd, selfPositionDiffForOppoChUd);
 
     if (0 != toHandleOppoChUd && !selfPositionDiffForOppoChUd.IsNaN() && (0 == currChd.locking_on_ud() || toHandleOppoChUd == currChd.locking_on_ud())) {
         newVisionReaction = deriveNpcVisionReactionAgainstOppoChUd(currRdfId, baseBattleFilter, selfCollider, selfBodyID, selfUd, currChd, massProps, currChdFacing, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, canJumpWithinInertia, visionDirection, toHandleOppoChUd, selfPositionDiffForOppoChUd, opponentBehindMe, opponentAboveMe, opponentIsAttacking, opponentIsFacingMe);
@@ -288,6 +266,7 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
         case TARGET_CH_REACTION_USE_DRAGONPUNCH:
         case TARGET_CH_REACTION_USE_MELEE:
         case TARGET_CH_REACTION_USE_SLOT_C:
+        case TARGET_CH_REACTION_JUMP_TOWARDS_CH:
         case TARGET_CH_REACTION_HUNTING_LOSS:
             break;
         case TARGET_CH_REACTION_FOLLOW: {
@@ -546,9 +525,15 @@ void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3&
     outCmd = newCachedCueCmd;
 }
 
-void BaseNpcReaction::extractKeyEntitiesInVision(int currRdfId, const Vec3& mvIntentionNorm, const Vec3& antiGravityNorm, ReusableHashMap<uint64_t, const Bullet*>& currBulletsMap, const BodyInterface* biNoLock, const NarrowPhaseQuery* narrowPhaseQuery, const BaseBattleCollisionFilter* baseBattleFilter, const CH_COLLIDER_T* selfCollider, const AABox* selfAABB, const BodyID& selfBodyID, const uint64_t selfUd, const CharacterDownsync& currChd, const CharacterConfig* cc, CharacterDownsync* nextChd, const bool cvSupported, const bool cvInAir, const bool cvOnWall, const bool currNotDashing, const bool currEffInAir, const bool currIsFlying, const bool oldNextNotDashing, const bool oldNextEffInAir, const bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const AABox& visionAABB, const Vec3Arg& effVisionOffsetFromNpcChd, const Vec3Arg& visionNarrowPhaseInBaseOffset, const Vec3Arg& visionDirection, const VISION_HIT_COLLECTOR_T& visionHitCollector, uint64_t& outToHandleAllyUd, Vec3& outselfPositionDiffForAllyUd, uint64_t& outToHandleOppoChUd, Vec3& outSelfPositionDiffForOppoChUd, uint64_t& outToHandleOppoBlUd, Vec3& outSelfPositionDiffForOppoBlUd, uint64_t& outToHandleMvBlockerUd, BodyID& outToHandleMvBlockerBodyID, GapToJump& outCurrGapToJump, GapToJump& outMinGapToJump, GapToJump& outCurrGroundMvTolerance) {
-    if (!visionHitCollector.HadHit()) return;
+void BaseNpcReaction::extractKeyEntitiesInVision(int currRdfId, const Vec3& mvIntentionNorm, const Vec3& antiGravityNorm, ReusableHashMap<uint64_t, const Bullet*>& currBulletsMap, const BodyInterface* biNoLock, const NarrowPhaseQuery* narrowPhaseQuery, const BaseBattleCollisionFilter* baseBattleFilter, const CH_COLLIDER_T* selfCollider, const AABox* selfAABB, const BodyID& selfBodyID, const uint64_t selfUd, const CharacterDownsync& currChd, const CharacterConfig* cc, CharacterDownsync* nextChd, const bool cvSupported, const bool cvInAir, const bool cvOnWall, const bool currNotDashing, const bool currEffInAir, const bool currIsFlying, const bool oldNextNotDashing, const bool oldNextEffInAir, const bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const AABox& visionAABB, const Vec3Arg& effVisionOffsetFromNpcChd, const Vec3Arg& visionNarrowPhaseInBaseOffset, const Vec3Arg& visionDirection, const Shape* effVisionShape, const Mat44& visionCOMTransform, const DefaultBroadPhaseLayerFilter& bplf, const DefaultObjectLayerFilter& olf, uint64_t& outToHandleAllyUd, Vec3& outselfPositionDiffForAllyUd, uint64_t& outToHandleOppoChUd, Vec3& outSelfPositionDiffForOppoChUd, uint64_t& outToHandleOppoBlUd, Vec3& outSelfPositionDiffForOppoBlUd, uint64_t& outToHandleMvBlockerUd, BodyID& outToHandleMvBlockerBodyID, GapToJump& outCurrGapToJump, GapToJump& outMinGapToJump, GapToJump& outCurrGroundMvTolerance) {
+    NpcVisionBulletResult* visionBulletResult = (nullptr != baseBattleFilter ? baseBattleFilter->mutableNpcVisionBulletResult(selfUd) : nullptr);
+    if (nullptr != visionBulletResult) {
+        visionBulletResult->oppoBulletUd = 0;
+        visionBulletResult->oppoAnyBulletUd = 0;
+    }
+    uint64_t fallbackVisionOppoBulletUd = 0, fallbackVisionOppoAnyBulletUd = 0;
 
+    const bool ignoreSlipJumpablePlatforms = shouldIgnoreSlipJumpablePlatformsInVision(currChd.species_id());
     float selfAABBMvIntentionAlignmentMax = selfAABB->mMax.Dot(mvIntentionNorm);
     float selfAABBMvIntentionAlignmentMin = selfAABB->mMin.Dot(mvIntentionNorm);
     if (selfAABBMvIntentionAlignmentMax < selfAABBMvIntentionAlignmentMin) {
@@ -568,12 +553,12 @@ void BaseNpcReaction::extractKeyEntitiesInVision(int currRdfId, const Vec3& mvIn
     }
 
     float bestVisionAlignmentForOppo = FLT_MAX;
+    float bestVisionAlignmentForOppoBullet = FLT_MAX;
     float bestVisionAlignmentForAlly = FLT_MAX;
     float bestVisionAlignmentForMvBlocker = FLT_MAX;
 
     const Vec3 lhsPos = selfCollider->GetPosition(false); 
     const Vec3 lhsCOMPos = selfCollider->GetCenterOfMassPosition(false);
-    int hitsCnt = visionHitCollector.mHits.size();
  
     const BodyID& groundBodyID = cvSupported ? selfCollider->GetGroundBodyID() : BodyID();
 
@@ -603,295 +588,68 @@ void BaseNpcReaction::extractKeyEntitiesInVision(int currRdfId, const Vec3& mvIn
         }
     }
     bool foundSameLockedUd = false;
-    for (int i = 0; i < hitsCnt; i++) {
-        const CollideShapeCollector::ResultType hit = visionHitCollector.mHits.at(i);
-        const BodyID rhsBodyID = hit.mBodyID2;
-        float rhsVisionAlignmentFromNpcChdPosition = visionDirection.Dot(hit.mContactPointOn1 + effVisionOffsetFromNpcChd);
-        if (!rhsBodyID.IsInvalid() && rhsBodyID == groundBodyID) {
-            // [WARNING] When "groundBody" is of complicated shape, it's too inefficient to traverse all its vertices and find the largest projected value on "visionDirection", instead we can just allow "groundBody" to collide with "effVisionShape" and use the immediately visible distance as "currGroundMvTolerance" to roughly decide whether or not we can move on.
-            outCurrGroundMvTolerance.set_vision_alignment(rhsVisionAlignmentFromNpcChdPosition);
-            continue;
-            // [WARNING] Intentionally NOT proceeding from here even if the "rhsBodyID" refers to an opponent character or bullet.
-        }
-        
-        const TransformedShape& rhsTransformedShape = biNoLock->GetTransformedShape(rhsBodyID);
-        const AABox& rhsAABB = rhsTransformedShape.GetWorldSpaceBounds();
-        const uint64_t udRhs = biNoLock->GetUserData(rhsBodyID);
-        const uint64_t udtRhs = BaseBattleCollisionFilter::getUDT(udRhs);
-
-        switch (udtRhs) {
-        case UDT_PLAYER: 
-        case UDT_NPC: {
-            if (foundSameLockedUd) {
-                continue;
-            }
-            VisionRayCastBodyFilter visionRayCastBodyFilter(currRdfId, selfAABB, ((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, selfBodyID, selfUd, UDT_NPC, baseBattleFilter);
-            RRayCast ray(visionNarrowPhaseInBaseOffset, hit.mContactPointOn1);
-            bool rayTestPassed = false;
-            RayCastResult rcResult;
-            narrowPhaseQuery->CastRay(ray, rcResult, {}, {}, visionRayCastBodyFilter); // [REMINDER] "RayCast direction" MUST come with a magnitude, i.e. DON'T just use a normalized vector!
-            if (!rcResult.mBodyID.IsInvalid() && rcResult.mBodyID != rhsBodyID) {
-                // If blocked by others.
-                continue;
-            }
-            const CharacterDownsync* rhsCurrChd = baseBattleFilter->immutableCurrChdPtrFromUd(udtRhs, udRhs);
-            if (nullptr == rhsCurrChd) {
-                continue;
-            }
-            auto& rhsCc = globalConfigConsts->character_configs().at(rhsCurrChd->species_id());
-            const Vec3 rhsPos = biNoLock->GetPosition(rhsBodyID);
-            const Vec3 rhsCOMPos = biNoLock->GetCenterOfMassPosition(rhsBodyID);
-            Vec3 selfPositionDiff = (rhsPos - lhsPos);
-            if (currIsFlying) {
-                selfPositionDiff = (rhsCOMPos - lhsCOMPos);
-                if (fabs(selfPositionDiff.GetY()) < 0.3f * rhsCc.capsule_half_height()) {
-                    selfPositionDiff.SetY(0.f);
-                }
-            }
-            if (rhsCurrChd->bullet_team_id() != currChd.bullet_team_id()) {
-                if (currChd.locking_on_ud() == udRhs) {
-                    // [REMINDER] Lock on the same opponent whenever possible.
-                    foundSameLockedUd = true;
-                } else {
-                    if (rhsVisionAlignmentFromNpcChdPosition >= bestVisionAlignmentForOppo) {
-                        continue;
-                    }
-                    bestVisionAlignmentForOppo = rhsVisionAlignmentFromNpcChdPosition;
-                }
-                 
-                outToHandleOppoChUd = udRhs;
-                outToHandleOppoBlUd = 0;
-                outSelfPositionDiffForOppoChUd = selfPositionDiff;
-                outSelfPositionDiffForOppoBlUd = Vec3::sZero();
-            } else {
-                if (rhsVisionAlignmentFromNpcChdPosition >= bestVisionAlignmentForAlly) {
-                    continue;
-                }
-
-                bestVisionAlignmentForAlly = rhsVisionAlignmentFromNpcChdPosition;
-                outToHandleAllyUd = udRhs;
-                outselfPositionDiffForAllyUd = selfPositionDiff;
-            }
-            break;
-        }
-        case UDT_BL: {
-            if (foundSameLockedUd) {
-                continue;
-            }
-            auto itCurrBlMap = currBulletsMap.find(udRhs);
-            JPH_ASSERT(itCurrBlMap != currBulletsMap.end());
-            if (itCurrBlMap == currBulletsMap.end()) {
-                continue;
-            }
-            const Bullet* rhsCurrBl = itCurrBlMap->second;
-            const Vec3 rhsPos = biNoLock->GetPosition(rhsBodyID);
-            const Vec3 rhsCOMPos = biNoLock->GetCenterOfMassPosition(rhsBodyID);
-            const Vec3 selfPositionDiff = currIsFlying ? (rhsCOMPos - lhsCOMPos) : (rhsPos - lhsPos);
-            if (rhsCurrBl->team_id() != currChd.bullet_team_id()) {
-                Vec3 rhsCurrBlFacing = Quat(rhsCurrBl->q_x(), rhsCurrBl->q_y(), rhsCurrBl->q_z(), rhsCurrBl->q_w())*Vec3::sAxisX();
-                if (0 <= selfPositionDiff.Dot(rhsCurrBlFacing)) {
-                    continue; // seemingly not offensive
-                }
-
-                if (rhsVisionAlignmentFromNpcChdPosition > bestVisionAlignmentForOppo) {
-                    continue;
-                }
-
-                bestVisionAlignmentForOppo = rhsVisionAlignmentFromNpcChdPosition;
-                outToHandleOppoChUd = 0;
-                outToHandleOppoBlUd = udRhs;
-                outSelfPositionDiffForOppoChUd = Vec3::sZero();
-                outSelfPositionDiffForOppoBlUd = selfPositionDiff;
-            } else {
-                // [TODO] Handling of "for ally bullets" 
-            }
-            break;
-        }
-        case UDT_TRAP: 
-        case UDT_OBSTACLE: {
-            bool isGround = (udRhs == nextChd->ground_ud());
-            if (isGround) {
-                continue;
-            }
-
-            bool isAlongForwardMv = (0 < rhsVisionAlignmentFromNpcChdPosition);
-
-            if (!isAlongForwardMv) {
-                // Not a "movement blocker candidate" 
-#ifndef  NDEBUG
-                /*
-                if (globalPrimitiveConsts->ch_species().bat1() == currChd.species_id() && InAirIdle1NoJump != currChd.ch_state()) {
-                    std::ostringstream oss;
-                    oss << "@currRdfId=" << currRdfId << ", (selfUd=" << selfUd << ", udRhs=" << udRhs << "), pos=(" << currChd.x() << ", " << currChd.y() << "), vel=(" << currChd.vel_x() << ", " << currChd.vel_y() << "), skipping because NOT isAlongForwardMv, rhsVisionAlignmentFromNpcChdPosition=" << rhsVisionAlignmentFromNpcChdPosition << "." << std::endl;
-                    Debug::Log(oss.str(), DColor::Yellow);
-                }
-                */
-#endif // ! NDEBUG
-                continue;
-            }
-
-            float rhsAABBMvIntentionAlignmentMax = rhsAABB.mMax.Dot(mvIntentionNorm);
-            float rhsAABBMvIntentionAlignmentMin = rhsAABB.mMin.Dot(mvIntentionNorm);
-            if (rhsAABBMvIntentionAlignmentMax < rhsAABBMvIntentionAlignmentMin) {
-                std::swap(rhsAABBMvIntentionAlignmentMax, rhsAABBMvIntentionAlignmentMin);
-            }
-
-            float rhsAABBAntiGAlignmentMax = rhsAABB.mMax.Dot(antiGravityNorm);
-            float rhsAABBAntiGAlignmentMin = rhsAABB.mMin.Dot(antiGravityNorm);
-            if (rhsAABBAntiGAlignmentMax < rhsAABBAntiGAlignmentMin) {
-                std::swap(rhsAABBAntiGAlignmentMax, rhsAABBAntiGAlignmentMin);
-            }
-
-            float rhsAABBVisionAlignmentMax = rhsAABB.mMax.Dot(visionDirection);
-            float rhsAABBVisionAlignmentMin = rhsAABB.mMin.Dot(visionDirection);
-            if (rhsAABBVisionAlignmentMax < rhsAABBVisionAlignmentMin) {
-                std::swap(rhsAABBVisionAlignmentMax, rhsAABBVisionAlignmentMin);
-            }
-
-            bool holdableBothForwardAndBackward = (rhsAABBVisionAlignmentMax >= selfAABBVisionAlignmentMax && rhsAABBVisionAlignmentMin <= selfAABBVisionAlignmentMin);
-            bool strictlyUp = (rhsAABBAntiGAlignmentMin + globalPrimitiveConsts->collision_tolerance() >= selfAABBAntiGAlignmentMax); // the bottom of rhs is higher than self top
-            bool strictlyDown = (rhsAABBAntiGAlignmentMax <= selfAABBAntiGAlignmentMin + globalPrimitiveConsts->collision_tolerance()); // the top of rhs is lower than self bottom
-            if (holdableBothForwardAndBackward && (!strictlyUp && !strictlyDown)) {
-                strictlyUp = (rhsAABBAntiGAlignmentMax >= selfAABBAntiGAlignmentMax);
-                if (!strictlyUp) {
-                    strictlyDown = true; 
-                }
-            }
-
-            bool strictlyRight = (rhsAABBMvIntentionAlignmentMin + globalPrimitiveConsts->collision_tolerance() >= selfAABBMvIntentionAlignmentMax); 
-            bool strictlyLeft = (rhsAABBMvIntentionAlignmentMax <= selfAABBMvIntentionAlignmentMin + globalPrimitiveConsts->collision_tolerance()); 
-            bool holdableBothUpwardAndDownward = (rhsAABBAntiGAlignmentMax >= selfAABBAntiGAlignmentMax && rhsAABBAntiGAlignmentMin <= selfAABBAntiGAlignmentMin);
-            if (holdableBothUpwardAndDownward && (!strictlyRight && !strictlyLeft)) {
-                strictlyRight = (rhsAABBMvIntentionAlignmentMax >= selfAABBMvIntentionAlignmentMax);
-                if (!strictlyRight) {
-                    strictlyLeft = true;
-                }
-            }
-
-            if (0 > mvIntentionNorm.GetX()) {
-                std::swap(strictlyLeft, strictlyRight);
-            } 
-            if (0 > mvIntentionNorm.GetY()) {
-                std::swap(strictlyUp, strictlyDown);
-            }
-            
-            if (!currIsFlying) {
-                if (strictlyUp && holdableBothForwardAndBackward) {
-                    // Not a "movement blocker candidate" 
-                    continue;
-                }
-            } else {
-                // For a flying NPC, "strictlyUp" might be a valid "movement blocker candidate"
-                if ((strictlyUp || strictlyDown) && holdableBothForwardAndBackward) {
-                    rhsVisionAlignmentFromNpcChdPosition = FLT_MAX * 0.5;
-                }
-            }
-
-            bool compositingGap = false;
-            if (currIsFlying) {
-                // For composite gap 
-                if (0 == outMinGapToJump.vision_alignment() && (strictlyRight || strictlyLeft)) {
-                    rhsVisionAlignmentFromNpcChdPosition = bestVisionAlignmentForMvBlocker;
-                    compositingGap = true;
-                } else if (0 == outMinGapToJump.anti_gravity_alignment() && (strictlyUp || strictlyDown)) {
-                    rhsVisionAlignmentFromNpcChdPosition = bestVisionAlignmentForMvBlocker;
-                    compositingGap = true;
-                }
-            }
-
-            if (rhsVisionAlignmentFromNpcChdPosition > bestVisionAlignmentForMvBlocker) {
-                if (!compositingGap) {
-                    continue;
-                }
-            }
-
-            bool rayTestPassed = false, rayTestCanIgnoreground = false;
-
-            if (!currIsFlying) {
-                rayTestCanIgnoreground = (rhsAABBVisionAlignmentMax > groundAABBVisionAlignmentMax) && (rhsAABBAntiGAlignmentMax <= groundAABBAntiGAlignmentMin);
-            } else {
-                rayTestCanIgnoreground = true;
-            }
-
-            VisionRayCastBodyFilter visionRayCastBodyFilter(currRdfId, selfAABB, ((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, selfBodyID, selfUd, UDT_NPC, nullptr);
-            RRayCast ray(visionNarrowPhaseInBaseOffset, hit.mContactPointOn1);
-            RayCastResult rcResult;
-            narrowPhaseQuery->CastRay(ray, rcResult, {}, {}, visionRayCastBodyFilter); // [REMINDER] "RayCast direction" MUST come with a magnitude, i.e. DON'T just use a normalized vector!
-            if (!rcResult.mBodyID.IsInvalid() && rcResult.mBodyID != rhsBodyID) {
-                if (!rayTestCanIgnoreground && rcResult.mBodyID == groundBodyID) {
-                    /* 
-                    // [REMINDER] If "groundBodyID" has too much overlapping volume with "rhsBodyID" (which ideally it shouldn't have any), then "rhsBodyID" might fail this RayCast test.
-#ifndef NDEBUG
-                    std::ostringstream oss;
-                    oss << "@currRdfId=" << currRdfId << ", selfUd=" << selfUd << " has visionAABB=(minX=" << visionAABB.mMin.GetX() << ", maxX=" << visionAABB.mMax.GetX() << ", minY=" << visionAABB.mMin.GetY() << ", maxY=" << visionAABB.mMax.GetY() << "), curr_ch_state=" << currChd.ch_state() << ", curr_frames_in_ch_state=" << currChd.frames_in_ch_state() << ", cvSupported=" << cvSupported << ", vision hit rhsBodyID=" << rhsBodyID.GetIndexAndSequenceNumber() << " is invalid due to being blocked by rcResult.mBodyID=" << rcResult.mBodyID.GetIndexAndSequenceNumber();
-                    Debug::Log(oss.str(), DColor::Orange);
-#endif
-                */
-                    continue;
-                }
-            }
-
-            bestVisionAlignmentForMvBlocker = rhsVisionAlignmentFromNpcChdPosition;
-            outToHandleMvBlockerUd = udRhs;
-            outToHandleMvBlockerBodyID = rhsBodyID;
-
-            if (currIsFlying) {
-                bool rhsOnTop = (rhsAABBAntiGAlignmentMax > selfAABBAntiGAlignmentMax);
-                
-                if (strictlyUp || strictlyDown) {
-                    if (!compositingGap) {
-                        outCurrGapToJump.set_vision_alignment(0); // To avoid unexpected "hasEffectiveMvBlocker" 
-                    }
-                    outCurrGapToJump.set_anti_gravity_alignment(rhsOnTop ? (rhsAABBAntiGAlignmentMin - selfAABBAntiGAlignmentMax) : (selfAABBAntiGAlignmentMin - rhsAABBAntiGAlignmentMax));
-                    if (!compositingGap) {
-                        outMinGapToJump.set_vision_alignment(outCurrGapToJump.vision_alignment());
-                    }
-                    outMinGapToJump.set_anti_gravity_alignment(strictlyUp ? +1.0f : -1.0f);
-                } else if (strictlyRight || strictlyLeft) {
-                    outCurrGapToJump.set_vision_alignment(rhsAABBVisionAlignmentMin - (selfAABBVisionAlignmentMax + globalPrimitiveConsts->collision_tolerance()));
-                    if (!compositingGap) {
-                        outCurrGapToJump.set_anti_gravity_alignment(0); // To avoid unexpected "hasEffectiveMvBlocker" 
-                    }
-
-                    outMinGapToJump.set_vision_alignment(strictlyRight ? +1.0f : -1.0f);
-                    if (!compositingGap) {
-                        outMinGapToJump.set_anti_gravity_alignment(outCurrGapToJump.anti_gravity_alignment());
-                    }
-                } else {
-                    outCurrGapToJump.set_vision_alignment(rhsAABBVisionAlignmentMin - (selfAABBVisionAlignmentMax + globalPrimitiveConsts->collision_tolerance()));
-                    outCurrGapToJump.set_anti_gravity_alignment(rhsOnTop ? (rhsAABBAntiGAlignmentMin - selfAABBAntiGAlignmentMax) : (selfAABBAntiGAlignmentMin - rhsAABBAntiGAlignmentMax));
-
-                    outMinGapToJump.set_vision_alignment(outCurrGapToJump.vision_alignment());
-                    outMinGapToJump.set_anti_gravity_alignment(outCurrGapToJump.anti_gravity_alignment());
-                }
-
-#ifndef  NDEBUG
-                /*
-                if (globalPrimitiveConsts->ch_species().bat1() == currChd.species_id() && InAirIdle1NoJump != currChd.ch_state()) {
-                    std::ostringstream oss;
-                    oss << "@currRdfId=" << currRdfId << ", (selfUd=" << selfUd << ", udRhs=" << udRhs << ", compositingGap=" << compositingGap << "), pos=(" << currChd.x() << ", " << currChd.y() << "), vel=(" << currChd.vel_x() << ", " << currChd.vel_y() << "), setting outCurrGapToJump=(" << outCurrGapToJump.vision_alignment() << ", " << outCurrGapToJump.anti_gravity_alignment() << ") by (strictlyUp=" << strictlyUp << ", strictlyDown=" << strictlyDown << ", strictlyRight=" << strictlyRight << ", strictlyLeft=" << strictlyLeft << ", holdableBothForwardAndBackward=" << holdableBothForwardAndBackward << ", holdableBothUpwardAndDownward=" << holdableBothUpwardAndDownward << "), (selfAABBAntiGAlignmentMin=" << selfAABBAntiGAlignmentMin << ", selfAABBAntiGAlignmentMax=" << selfAABBAntiGAlignmentMax << "), (rhsAABBAntiGAlignmentMin=" << rhsAABBAntiGAlignmentMin << ", rhsAABBAntiGAlignmentMax=" << rhsAABBAntiGAlignmentMax << "), (selfAABBMvIntentionAlignmentMin=" << selfAABBMvIntentionAlignmentMin << ", selfAABBMvIntentionAlignmentMax=" << selfAABBMvIntentionAlignmentMax << "), (rhsAABBMvIntentionAlignmentMin=" << rhsAABBMvIntentionAlignmentMin << ", rhsAABBMvIntentionAlignmentMax=" << rhsAABBMvIntentionAlignmentMax << "), mvIntentionNorm=(" << mvIntentionNorm.GetX() << ", " << mvIntentionNorm.GetY() << "), (selfAABBVisionAlignmentMin=" << selfAABBVisionAlignmentMin << ", selfAABBVisionAlignmentMax=" << selfAABBVisionAlignmentMax << "), (rhsAABBVisionAlignmentMin=" << rhsAABBVisionAlignmentMin << ", rhsAABBVisionAlignmentMax=" << rhsAABBVisionAlignmentMax << "), visionDirection=(" << visionDirection.GetX() << ", " << visionDirection.GetY() << "), currChS=" << currChd.ch_state() << ", currFc=" << currChd.frames_in_ch_state() << ", cvSupported=" << cvSupported << ", groundBodyUd=" << currChd.ground_ud() << ", bestVisionAlignmentForMvBlocker=" << bestVisionAlignmentForMvBlocker << "." << std::endl;
-                    Debug::Log(oss.str(), DColor::Orange);
-                }
-                */
-#endif // ! NDEBUG
-            } else {
-                // Calc "outCurrGapToJump", if "true == currIsFlying", these "xxxGapToJump" variables still provide useful information about the gaps.
-                outCurrGapToJump.set_vision_alignment(rhsAABBVisionAlignmentMin - selfAABBVisionAlignmentMax);
-                outCurrGapToJump.set_anti_gravity_alignment(rhsAABBMvIntentionAlignmentMax - selfAABBMvIntentionAlignmentMin);
-
-                if (!groundBodyID.IsInvalid()) {
-                    // Calc "minGapToJump"
-                    outMinGapToJump.set_vision_alignment(rhsAABBVisionAlignmentMin - groundAABBVisionAlignmentMax);
-                    outMinGapToJump.set_anti_gravity_alignment(rhsAABBMvIntentionAlignmentMax - groundAABBMvIntentionAlignmentMax);
-                }
-            } 
-
-            break;
-        }
-        default:
-            break;
-        }
-    }
+    BaseNpcVisionHitAggregator visionHitCollector;
+    visionHitCollector.reportOppoBulletCandidates = true;
+    visionHitCollector.currRdfId = currRdfId;
+    visionHitCollector.mvIntentionNorm = mvIntentionNorm;
+    visionHitCollector.antiGravityNorm = antiGravityNorm;
+    visionHitCollector.currBulletsMapPtr = &currBulletsMap;
+    visionHitCollector.biNoLock = biNoLock;
+    visionHitCollector.narrowPhaseQuery = narrowPhaseQuery;
+    visionHitCollector.baseBattleFilter = baseBattleFilter;
+    visionHitCollector.currChdPtr = &currChd;
+    visionHitCollector.nextChd = nextChd;
+    visionHitCollector.selfAABB = selfAABB;
+    visionHitCollector.selfBodyID = selfBodyID;
+    visionHitCollector.selfUd = selfUd;
+    visionHitCollector.currIsFlying = currIsFlying;
+    visionHitCollector.visionNarrowPhaseInBaseOffset = visionNarrowPhaseInBaseOffset;
+    visionHitCollector.effVisionOffsetFromNpcChd = effVisionOffsetFromNpcChd;
+    visionHitCollector.visionDirection = visionDirection;
+    visionHitCollector.selfAABBMvIntentionAlignmentMax = selfAABBMvIntentionAlignmentMax;
+    visionHitCollector.selfAABBMvIntentionAlignmentMin = selfAABBMvIntentionAlignmentMin;
+    visionHitCollector.selfAABBAntiGAlignmentMax = selfAABBAntiGAlignmentMax;
+    visionHitCollector.selfAABBAntiGAlignmentMin = selfAABBAntiGAlignmentMin;
+    visionHitCollector.selfAABBVisionAlignmentMax = selfAABBVisionAlignmentMax;
+    visionHitCollector.selfAABBVisionAlignmentMin = selfAABBVisionAlignmentMin;
+    visionHitCollector.groundAABBMvIntentionAlignmentMax = groundAABBMvIntentionAlignmentMax;
+    visionHitCollector.groundAABBMvIntentionAlignmentMin = groundAABBMvIntentionAlignmentMin;
+    visionHitCollector.groundAABBAntiGAlignmentMax = groundAABBAntiGAlignmentMax;
+    visionHitCollector.groundAABBAntiGAlignmentMin = groundAABBAntiGAlignmentMin;
+    visionHitCollector.groundAABBVisionAlignmentMax = groundAABBVisionAlignmentMax;
+    visionHitCollector.groundAABBVisionAlignmentMin = groundAABBVisionAlignmentMin;
+    visionHitCollector.lhsPos = lhsPos;
+    visionHitCollector.lhsCOMPos = lhsCOMPos;
+    visionHitCollector.groundBodyID = groundBodyID;
+    visionHitCollector.bestVisionAlignmentForOppo = bestVisionAlignmentForOppo;
+    visionHitCollector.bestVisionAlignmentForAlly = bestVisionAlignmentForAlly;
+    visionHitCollector.bestVisionAlignmentForMvBlocker = bestVisionAlignmentForMvBlocker;
+    visionHitCollector.foundSameLockedUd = foundSameLockedUd;
+    visionHitCollector.pOutToHandleAllyUd = &outToHandleAllyUd;
+    visionHitCollector.pOutselfPositionDiffForAllyUd = &outselfPositionDiffForAllyUd;
+    visionHitCollector.pOutToHandleOppoChUd = &outToHandleOppoChUd;
+    visionHitCollector.pOutSelfPositionDiffForOppoChUd = &outSelfPositionDiffForOppoChUd;
+    visionHitCollector.pOutToHandleOppoBlUd = &outToHandleOppoBlUd;
+    visionHitCollector.pOutSelfPositionDiffForOppoBlUd = &outSelfPositionDiffForOppoBlUd;
+    visionHitCollector.pOutToHandleMvBlockerUd = &outToHandleMvBlockerUd;
+    visionHitCollector.pOutToHandleMvBlockerBodyID = &outToHandleMvBlockerBodyID;
+    visionHitCollector.pOutCurrGapToJump = &outCurrGapToJump;
+    visionHitCollector.pOutMinGapToJump = &outMinGapToJump;
+    visionHitCollector.pOutCurrGroundMvTolerance = &outCurrGroundMvTolerance;
+    visionHitCollector.self = this;
+    visionHitCollector.visionOppoBulletUdPtr = (nullptr != visionBulletResult ? &visionBulletResult->oppoBulletUd : &fallbackVisionOppoBulletUd);
+    visionHitCollector.bestVisionAlignmentForOppoBullet = bestVisionAlignmentForOppoBullet;
+    visionHitCollector.visionOppoAnyBulletUdPtr = (nullptr != visionBulletResult ? &visionBulletResult->oppoAnyBulletUd : &fallbackVisionOppoAnyBulletUd);
+    visionHitCollector.ignoreSlipJumpablePlatforms = ignoreSlipJumpablePlatforms;
+    BlackShooter2VisionBodyFilter visionBodyFilter(currRdfId, selfAABB, &currChd, nextChd, selfBodyID, selfUd, UDT_NPC, baseBattleFilter, ignoreSlipJumpablePlatforms);
+    const Vec3 scaling = Vec3::sOne();
+    CollideShapeSettings settings;
+    settings.mMaxSeparationDistance = globalPrimitiveConsts->collision_tolerance();
+    settings.mActiveEdgeMode = EActiveEdgeMode::CollideOnlyWithActive;
+    settings.mActiveEdgeMovementDirection = visionDirection;
+    settings.mBackFaceMode = EBackFaceMode::IgnoreBackFaces;
+    narrowPhaseQuery->CollideShape(effVisionShape, scaling, visionCOMTransform, settings, visionNarrowPhaseInBaseOffset, visionHitCollector, bplf, olf, visionBodyFilter);
+    if (!visionHitCollector.anyHit) return;
 
     // In case there's some unintentional drawing overlap.
     if (FLT_MAX != outCurrGroundMvTolerance.vision_alignment() && outCurrGroundMvTolerance.vision_alignment() > outCurrGapToJump.vision_alignment()) {

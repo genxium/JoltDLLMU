@@ -16,17 +16,28 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
 
     private string MATERIAL_REF_FLASH_INTENSITY = "_FlashIntensity";
     private const float DODGE_FLASH_INTENSITY = 1.0f;
+    // Gold with a light touch; the character shaders blend RGB only, so "applyFlash" folds this alpha into the intensity.
+    private static readonly Color DODGE_FLASH_COLOR = new Color(1f, 0.84f, 0f, 0.35f);
     /*
     [3D] A prefab that ships a SkinnedMeshRenderer instead of a SpriteRenderer is a rigged character driven by the same
     CharacterState clips. Its flash parameters go to per-instance copies of every render material, so hit/dodge flashes
     stay isolated per character just like the 2D SpriteRenderer path.
     */
     private bool is3dCharacter = false;
+    // The root is not animated by the FBX clips, so its prefab scale is the one place a 3D model can be resized
+    // without the Animator overwriting a rig/armature child back to 1.
+    private Vector3 baseVisualScale3d = Vector3.one;
+    // [ACROBAT1] Atk1 leans the whole rig forward around the feet. The root is not keyed by the FBX clips and all bones
+    // descend from it, so composing this with the facing yaw reliably tilts the body; the team ground marker is
+    // counter-rotated so it stays flat on the floor.
+    private const float ACROBAT1_ATK1_FORWARD_LEAN_DEG = 20f;
+    private const int ACROBAT1_ATK1_LEAN_RAMP_RDF = 10;
+    private const int ACROBAT1_ATK1_LEAN_SETTLE_RDF = 12;
     private Material[] flashMaterials3d = null;
     // Fraction of the dodge window spent ramping up, and the same at the end; the middle stays at full intensity.
     private const float DODGE_FLASH_RAMP = 0.2f;
     // Extra silhouette size at full flash, as a multiplier offset (0.12 = 12% bigger). The flash alone competes against the HDR "_Color" (3.5),
-    // so a size pop is what makes the cue register even when the added white is relatively small.
+    // so a size pop is what makes the cue register even when the added tint is relatively small.
     private const float DODGE_POP_SCALE = 0.12f;
     // Latched while the size pop is applied, so it is undone exactly once when the dodge ends.
     private bool dodgePopApplied = false;
@@ -63,6 +74,23 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     private Sprite aimingArmRest = null;
     private Dictionary<string, Sprite> aimingArmFrames = null;
     private Vector2 aimingArmEmbeddedLocalPos = Vector2.zero;
+    private Transform teamCueTransform = null;
+    private SpriteRenderer teamCueSr = null;
+    private SpriteRenderer teamRimSr = null;
+    private Material teamRimMaterial = null;
+    private bool teamRimConfigured = false;
+    private bool showTeamGroundMarker = false;
+    private bool teamCuesEnabled = true;
+    private uint appliedTeamCueId = uint.MaxValue;
+    private float appliedTeamCueRadius = -1f;
+    private const float TEAM_RIM_TEXELS = 1.0f;
+    private static Shader teamRimShader = null;
+    // "HeadQuater1.aseprite" is addressed as "HeadQuarter1" in CharacterConfig, so accept both spellings.
+    private static readonly HashSet<string> GROUND_MARKER_SPECIES = new HashSet<string> {
+        "DefenseTower1",
+        "HeadQuater1",
+        "HeadQuarter1",
+    };
     /*
     [AIM] Species whose arm attack frames are appended to their character .aseprite as untagged frames after the
     body frames. The body frame "Frame_<bodyStart..bodyEnd>" maps to the appended sprite "Frame_<armStart + offset>",
@@ -89,11 +117,11 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     [AIM] Species that own a "JoltChPrefabs/<SpeciesName>Arm" Sprite addressable, mapped to the height of their
     pivot joint in world units above the feet. Both values match the muzzle the engine rotates its bullet offset
     around, so the art and the emitted round leave from the same point: 15 px at BlackShooter2's shoulder, and the
-    72 px "DefenseTower1Beam1Hit1" muzzle above the tower's feet. A species absent here never builds the child.
+    36 px "DefenseTower1Beam1Hit1" muzzle above the tower's feet. A species absent here never builds the child.
     */
     private static readonly Dictionary<string, float> AIM_ARM_PIVOT_Y = new Dictionary<string, float> {
         { "BlackShooter2", 0.46875f },
-        { "DefenseTower1", 72f / PbPrimitivesOverride.DEFAULT_PIXELS_PER_UNIT },
+        { "DefenseTower1", 36f / PbPrimitivesOverride.DEFAULT_PIXELS_PER_UNIT },
     };
     private const float AIM_PIVOT_X = 0.0f;
 
@@ -122,6 +150,124 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
 
     public static bool isDeadOrDying(CharacterDownsync chd) {
         return null != chd && (0 >= chd.Hp || Dying == chd.ChState);
+    }
+
+    public void ApplyTeamCue(uint bulletTeamId, in CharacterConfig chConfig, bool cuesEnabled) {
+        if (!lazyInit()) return;
+        teamCuesEnabled = cuesEnabled;
+        if (!teamCuesEnabled) {
+            if (null != teamCueSr) teamCueSr.enabled = false;
+            if (null != teamRimSr) teamRimSr.enabled = false;
+            return;
+        }
+        if (null == teamCueSr) createTeamCue();
+        showTeamGroundMarker = GROUND_MARKER_SPECIES.Contains(chConfig.SpeciesName);
+        teamCueSr.enabled = showTeamGroundMarker;
+        uint effTeamId = bulletTeamId <= 4u ? bulletTeamId : 0u;
+        if (appliedTeamCueId != effTeamId) {
+            appliedTeamCueId = effTeamId;
+            teamCueSr.sprite = TeamPalette.GetGroundMarkerSprite(effTeamId);
+            if (null != teamRimMaterial) teamRimMaterial.SetColor("_OutlineColor", TeamPalette.GetColor(effTeamId));
+        }
+        if (!teamRimConfigured) teamRimConfigured = configureTeamRim();
+        float spriteHalfWidth = null != spr && null != spr.sprite ? spr.sprite.bounds.extents.x : 0f;
+        float ringRadius = Mathf.Clamp(
+            Mathf.Max(chConfig.CapsuleRadius * 1.35f + 0.18f, spriteHalfWidth * 0.62f),
+            0.36f, 1.60f);
+        float markerScale = ringRadius / TeamPalette.GROUND_MARKER_RING_RADIUS;
+        if (!Mathf.Approximately(appliedTeamCueRadius, markerScale)) {
+            appliedTeamCueRadius = markerScale;
+            teamCueTransform.localScale = new Vector3(markerScale, markerScale, 1f);
+        }
+        teamCueTransform.localPosition = new Vector3(0f, 0.03f, 0f);
+    }
+
+    private void createTeamCue() {
+        var cueGo = new GameObject("TeamGroundMarker");
+        teamCueTransform = cueGo.transform;
+        teamCueTransform.SetParent(transform, false);
+        teamCueSr = cueGo.AddComponent<SpriteRenderer>();
+        teamCueSr.sortingLayerName = "Character";
+        teamCueSr.sortingOrder = null != spr ? spr.sortingOrder - 2 : -1;
+        teamCueSr.color = Color.white;
+
+        if (null != spr) {
+            if (null == teamRimShader) teamRimShader = Resources.Load<Shader>("Shaders/TeamInnerOutline");
+            if (null == teamRimShader) {
+                Debug.LogWarning("[JoltCharacterAnimController] TeamInnerOutline shader is missing; team rim disabled.");
+            } else {
+                var rimGo = new GameObject("TeamRimOverlay");
+                rimGo.transform.SetParent(transform, false);
+                teamRimSr = rimGo.AddComponent<SpriteRenderer>();
+                teamRimSr.sortingLayerName = spr.sortingLayerName;
+                teamRimSr.sortingOrder = spr.sortingOrder + 1;
+                teamRimSr.color = Color.white;
+                teamRimMaterial = new Material(teamRimShader) {
+                    name = "TeamInnerOutline (Instance)",
+                    hideFlags = HideFlags.HideAndDontSave,
+                };
+                teamRimMaterial.SetFloat("_OutlineWidth", TEAM_RIM_TEXELS);
+                teamRimSr.sharedMaterial = teamRimMaterial;
+            }
+        }
+    }
+
+    private bool configureTeamRim() {
+        if (null == teamRimSr || null == teamRimMaterial || null == spr || null == spr.sprite) return false;
+        Sprite sprite = spr.sprite;
+        Texture texture = sprite.texture;
+        if (null == texture) return false;
+        Rect textureRect = sprite.textureRect;
+        teamRimMaterial.SetVector("_SpriteUVRect", new Vector4(
+            textureRect.xMin / texture.width,
+            textureRect.yMin / texture.height,
+            textureRect.width / texture.width,
+            textureRect.height / texture.height));
+        teamRimMaterial.SetVector("_SpriteTexelSize", new Vector4(1f / texture.width, 1f / texture.height, texture.width, texture.height));
+        teamRimSr.sprite = sprite;
+        teamRimSr.flipX = spr.flipX;
+        teamRimSr.flipY = spr.flipY;
+        return true;
+    }
+
+    private void syncTeamCueVisibility(in CharacterDownsync rdfCharacter, in CharacterState newCharacterState) {
+        if (null == teamCueSr) return;
+        if (!teamCuesEnabled) {
+            teamCueSr.enabled = false;
+            if (null != teamRimSr) teamRimSr.enabled = false;
+            return;
+        }
+        if (isDeadOrDying(rdfCharacter) || isRetiredDeadNpc(GetUd())) {
+            teamCueSr.enabled = false;
+            if (null != teamRimSr) teamRimSr.enabled = false;
+            return;
+        }
+        teamCueSr.enabled = showTeamGroundMarker;
+        float alpha = Dimmed == newCharacterState ? 0.35f : 1f;
+        teamCueSr.color = new Color(1f, 1f, 1f, alpha);
+        if (null != teamRimSr) {
+            teamRimSr.enabled = true;
+            if (null != teamRimMaterial) {
+                Color rimColor = TeamPalette.GetColor(appliedTeamCueId);
+                rimColor.a = alpha;
+                teamRimMaterial.SetColor("_OutlineColor", rimColor);
+            }
+        }
+    }
+
+    // The Animator assigns the body frame after Update, so the rim overlay must follow it in LateUpdate.
+    private void LateUpdate() {
+        if (null == teamRimSr || null == spr) return;
+        if (!teamRimConfigured || teamRimSr.sprite != spr.sprite) teamRimConfigured = configureTeamRim();
+        teamRimSr.flipX = spr.flipX;
+        teamRimSr.flipY = spr.flipY;
+    }
+
+    private void OnDestroy() {
+        if (null != teamRimMaterial) {
+            Destroy(teamRimMaterial);
+            teamRimMaterial = null;
+        }
     }
 
     private void syncAimingArm(in CharacterConfig chConfig, in CharacterDownsync chd) {
@@ -186,7 +332,7 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         aimingArmSr = armGo.AddComponent<SpriteRenderer>();
         aimingArmSr.sprite = armSprite;
         aimingArmSr.color = Color.white;
-        if (null != spr) { aimingArmSr.sortingLayerName = "Character"; aimingArmSr.sortingOrder = spr.sortingOrder + 1; }
+        if (null != spr) { aimingArmSr.sortingLayerName = "Character"; aimingArmSr.sortingOrder = spr.sortingOrder + 2; }
     }
 
     /*
@@ -276,6 +422,20 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         return material;
     }
 
+    public void SetCrackOpacity(float opacity) {
+        if (!lazyInit()) return;
+        if (is3dCharacter) {
+            if (null == flashMaterials3d) return;
+            foreach (var mat in flashMaterials3d) {
+                if (null != mat && mat.HasProperty("_CrackOpacity")) mat.SetFloat("_CrackOpacity", opacity);
+            }
+            return;
+        }
+        if (null != material && material.HasProperty("_CrackOpacity")) {
+            material.SetFloat("_CrackOpacity", opacity);
+        }
+    }
+
     protected override bool lazyInit() {
         if (null != lookUpTable && 0 < lookUpTable.Count) return true;
         animator = getMainAnimator();
@@ -286,6 +446,7 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
             var smr = GetComponentInChildren<SkinnedMeshRenderer>(true);
             if (null == smr) { UnityEngine.Debug.LogError($"[DIAG] lazyInit: no SpriteRenderer or SkinnedMeshRenderer on '{name}'"); return false; }
             is3dCharacter = true;
+            baseVisualScale3d = this.gameObject.transform.localScale;
             var renderers = GetComponentsInChildren<Renderer>(true);
             var flashMats = new List<Material>();
             foreach (var rend in renderers) {
@@ -339,10 +500,18 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         if (!lookUpTable.ContainsKey(AdhocBomb) && lookUpTable.ContainsKey(Atk1)) {
             lookUpTable[AdhocBomb] = lookUpTable[Atk1];
         }
+        if (PbPrimitivesOverride.SPECIES_DEMONFIRESLIME == GetCacheGroupId()
+            && lookUpTable.ContainsKey(Atk1) && lookUpTable.ContainsKey(Atk4)) {
+            // Cleave moved from Atk1 to Atk6 but keeps the blade clip; the fireball formation now owns
+            // Atk1 and uses the cast pose already authored for Atk4 (which still serves CastSpell).
+            lookUpTable[Atk6] = lookUpTable[Atk1];
+            lookUpTable[Atk1] = lookUpTable[Atk4];
+        }
         return true;
     }
 
     protected override bool updateAnimUnderlying(in int rdfId, in CharacterDownsync rdfCharacter, in CharacterState newCharacterState, in CharacterConfig chConfig, in int framesInNewState) {
+        syncTeamCueVisibility(rdfCharacter, newCharacterState);
         if (!updateAnimCore(rdfId, rdfCharacter, newCharacterState, chConfig, framesInNewState)) return false;
         applyAimingArmFrame(); // after the body clip is played, so the arm never trails the body by a frame
         return true;
@@ -353,17 +522,18 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
     path sets the same shader properties on every per-instance render material of the rigged mesh.
     */
     private void applyFlash(in float flashIntensity, in bool eleDamageFlash, in Color flashColor) {
+        float effectiveFlashIntensity = flashIntensity * flashColor.a;
         if (is3dCharacter) {
             if (null == flashMaterials3d) return;
             foreach (var mat in flashMaterials3d) {
                 if (null == mat) continue;
-                mat.SetFloat(MATERIAL_REF_FLASH_INTENSITY, flashIntensity);
+                mat.SetFloat(MATERIAL_REF_FLASH_INTENSITY, effectiveFlashIntensity);
                 mat.SetFloat("_EleDamageFlash", eleDamageFlash ? 1f : 0f);
                 mat.SetColor("_FlashColor", flashColor);
             }
             return;
         }
-        material.SetFloat(MATERIAL_REF_FLASH_INTENSITY, flashIntensity);
+        material.SetFloat(MATERIAL_REF_FLASH_INTENSITY, effectiveFlashIntensity);
         material.SetInt("_EleDamageFlash", eleDamageFlash ? 1 : 0);
         material.SetColor("_FlashColor", flashColor);
     }
@@ -374,23 +544,41 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         // As this function might be called after many frames of a rollback, it's possible that the playing animation was predicted, different from "prevRdfCharacter.CharacterState" but same as "newCharacterState". More granular checks are needed to determine whether we should interrupt the playing animation.
         facingQ.Set(rdfCharacter.QX, rdfCharacter.QY, rdfCharacter.QZ, rdfCharacter.QW);
         syncAimingArm(chConfig, rdfCharacter);
-        Vector3 chdFacing = facingQ * Vector3.right;
-
-        if (0 > chdFacing.x) {
-            scaleHolder.Set(-1.0f, 1.0f, this.gameObject.transform.localScale.z);
+        // A 2D sprite derives a left/right sign from the facing quaternion and mirrors itself. The rigged 3D model
+        // takes the quaternion directly as a yaw about the vertical axis (identity or turn-back), so it needs no
+        // facing calculation and must not be mirrored.
+        Vector3 chdFacing = Vector3.right;
+        if (is3dCharacter) {
+            float leanDeg = 0f;
+            if (PbPrimitivesOverride.SPECIES_ACROBAT1 == rdfCharacter.SpeciesId
+                && (Atk1 == newCharacterState || WalkingAtk1 == newCharacterState)) {
+                float rampIn = Mathf.Clamp01(framesInNewState / (float)ACROBAT1_ATK1_LEAN_RAMP_RDF);
+                float rampOut = Mathf.Clamp01(rdfCharacter.FramesToRecover / (float)ACROBAT1_ATK1_LEAN_SETTLE_RDF);
+                leanDeg = ACROBAT1_ATK1_FORWARD_LEAN_DEG * Mathf.SmoothStep(0f, 1f, Mathf.Min(rampIn, rampOut));
+            }
+            Quaternion leanQ = (0f < leanDeg ? Quaternion.Euler(0f, 0f, -leanDeg) : Quaternion.identity);
+            this.gameObject.transform.localRotation = facingQ * leanQ;
+            if (null != teamCueTransform) teamCueTransform.localRotation = Quaternion.Inverse(leanQ);
+            scaleHolder.Set(baseVisualScale3d.x, baseVisualScale3d.y, baseVisualScale3d.z);
             this.gameObject.transform.localScale = scaleHolder;
-        } else if (0 < chdFacing.x) {
-            scaleHolder.Set(+1.0f, 1.0f, this.gameObject.transform.localScale.z);
-            this.gameObject.transform.localScale = scaleHolder;
-        }
-
-        if (OnWallIdle1 == newCharacterState || OnWallAtk1 == newCharacterState) {
-            if (0 < chdFacing.x) {
+        } else {
+            chdFacing = facingQ * Vector3.right;
+            if (0 > chdFacing.x) {
                 scaleHolder.Set(-1.0f, 1.0f, this.gameObject.transform.localScale.z);
                 this.gameObject.transform.localScale = scaleHolder;
-            } else {
+            } else if (0 < chdFacing.x) {
                 scaleHolder.Set(+1.0f, 1.0f, this.gameObject.transform.localScale.z);
                 this.gameObject.transform.localScale = scaleHolder;
+            }
+
+            if (OnWallIdle1 == newCharacterState || OnWallAtk1 == newCharacterState) {
+                if (0 < chdFacing.x) {
+                    scaleHolder.Set(-1.0f, 1.0f, this.gameObject.transform.localScale.z);
+                    this.gameObject.transform.localScale = scaleHolder;
+                } else {
+                    scaleHolder.Set(+1.0f, 1.0f, this.gameObject.transform.localScale.z);
+                    this.gameObject.transform.localScale = scaleHolder;
+                }
             }
         }
 
@@ -416,20 +604,28 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
                 // Size pop, applied AFTER the facing block above so it overrides that block's "+-1,1" scale while keeping its sign.
                 float popSign = (0 > chdFacing.x ? -1f : 1f);
                 float popMagnitude = 1f + DODGE_POP_SCALE * (dodgeFlashIntensity / DODGE_FLASH_INTENSITY);
-                scaleHolder.Set(popSign * popMagnitude, popMagnitude, this.gameObject.transform.localScale.z);
+                if (is3dCharacter) {
+                    scaleHolder.Set(baseVisualScale3d.x * popMagnitude, baseVisualScale3d.y * popMagnitude, baseVisualScale3d.z);
+                } else {
+                    scaleHolder.Set(popSign * popMagnitude, popMagnitude, this.gameObject.transform.localScale.z);
+                }
                 this.gameObject.transform.localScale = scaleHolder;
                 dodgePopApplied = true;
             } else if (dodgePopApplied) {
                 /* [WARNING] The facing block above only rewrites the scale when "chdFacing.x" is non-zero, so the pop must be undone explicitly
                 or it would stick for a character whose facing lands exactly on 0. */
                 float resetSign = (0 > chdFacing.x ? -1f : 1f);
-                scaleHolder.Set(resetSign, 1f, this.gameObject.transform.localScale.z);
+                if (is3dCharacter) {
+                    scaleHolder.Set(baseVisualScale3d.x, baseVisualScale3d.y, baseVisualScale3d.z);
+                } else {
+                    scaleHolder.Set(resetSign, 1f, this.gameObject.transform.localScale.z);
+                }
                 this.gameObject.transform.localScale = scaleHolder;
                 dodgePopApplied = false;
             }
         }
         var primitivesForFlash = PbPrimitivesOverride.Instance.getUnderlying();
-        var flashColor = ELE_DAMAGED_COLOR[primitivesForFlash.Elets.None];
+        var flashColor = dodgeFlashActive ? DODGE_FLASH_COLOR : ELE_DAMAGED_COLOR[primitivesForFlash.Elets.None];
         bool eleDamageFlash = false;
         if (0 < flashIntensity && !dodgeFlashActive) {
             if (primitivesForFlash.Elets.Fire == rdfCharacter.DamagedElementalAttrs) {
@@ -505,8 +701,10 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
         int targetClipIdx = 0; // We have only 1 frame anim playing at any time
         var curClip = animator.GetCurrentAnimatorClipInfo(TARGET_LAYER)[targetClipIdx].clip;
         var playingAnimName = curClip.name;
+        bool isSharedOneShotFallback = false;
         if ((Def1Broken == effNewChState || BlownUp1 == effNewChState || LayDown1 == effNewChState || GetUp1 == effNewChState) && !lookUpTable.ContainsKey(effNewChState)) {
             effNewChState = InAirAtked1; // Fallback
+            isSharedOneShotFallback = true;
         }
         if (InAirAtked1 == effNewChState && !lookUpTable.ContainsKey(effNewChState)) {
             effNewChState = Atked1; // Fallback
@@ -519,6 +717,15 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
             effNewChState = Idle1; // Ultimate Fallback
         }
         var targetClip = lookUpTable[effNewChState];
+
+        /*
+        A species without dedicated knocked-down clips maps BlownUp1, LayDown1 and GetUp1 to the
+        same Atked1 clip. Seeking it again for each state restarts the reaction, so let an already
+        playing one-shot clip continue and hold its last frame for the rest of the chain.
+        */
+        if (isSharedOneShotFallback && !targetClip.isLooping && playingAnimName.Equals(targetClip.name)) {
+            return true;
+        }
 
         /*
         [NEGATIVE "LoopingChStates"] A NEGATIVE value means: cycle the FIRST (|value|) RDFs of the clip for as long as the state
@@ -545,6 +752,14 @@ public class JoltCharacterAnimController : AbstractCacheableAnimNode<CharacterDo
                     impactAnchorRdf = framesInNewState;
                 }
                 frameIdxInAnim = (loopPrefixRdf + (framesInNewState - impactAnchorRdf));
+                if (Atk7 == effNewChState && totRdfCnt <= frameIdxInAnim) {
+                    AnimationClip idleClip;
+                    if (null != lookUpTable && lookUpTable.TryGetValue(Idle1, out idleClip) && null != idleClip && 0f < idleClip.length) {
+                        float idleNormTime = (Time.time % idleClip.length) / idleClip.length;
+                        animator.Play(idleClip.name, TARGET_LAYER, idleNormTime);
+                        return true;
+                    }
+                }
             } else {
                 impactAnchorRdf = -1;
                 frameIdxInAnim = (framesInNewState % loopPrefixRdf);

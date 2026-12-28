@@ -21,8 +21,6 @@
 #include <set>
 #include <deque>
 #include <string>
-#include <mutex>
-
 #include "DebugLog.h"
 
 /*
@@ -66,8 +64,26 @@ public:
     int playersCnt;
     int startingTriggerCnt = 0;
     int startingTrapCnt = 0;
+    int startingTrapCapacity = 0;
     uint64_t allConfirmedMask;
     atomic<uint64_t> inactiveJoinMask; // realtime information
+    // Opaque per-peer inactivity state owned by the C# caller: bit 32 = inactive, low 32 bits = reason
+    // (0 means active). The native layer only stores/sets/clears the numeric value and keeps
+    // "inactiveJoinMask" as its derived active/inactive bitmask.
+    // No native lock is needed because write ordering is owned by the C# side of each battle object:
+    // - Steam frontend: transitions run on the main thread only (receive loops enqueue snapshots and the
+    //   Update poll applies them); P2P send/sweep tasks only read. Moving a clear back into a recv loop or
+    //   calling a transition from a background task would break this single-writer assumption.
+    // - Authoritative BackendBattle: ordering is owned by backend/jtbattlesrv/Battle/Room.cs (inputBufferLock
+    //   covers command/step calls, joinerLock covers join/dismiss lifecycle; see the C#-managed ordering
+    //   note in BackendBattle.h). BACKEND_ResetStartRdf and APP_ClearBattle run after joinerLock is
+    //   released, so their ordering relies on room state/lifecycle, not on joinerLock.
+    // - No native transaction: peerInactiveStates and inactiveJoinMask are separate atomics, so a second
+    //   concurrent writer can leave them transiently disagreeing. Keep one writer at a time.
+    // Atomic loads/stores and fetch_or/fetch_and still provide cross-thread visibility for readers.
+    static constexpr int MAX_PEER_INACTIVE_REASON_SLOTS = 64;
+    static constexpr uint64_t PEER_INACTIVE_STATE_INVALID = 0xFFFFFFFFFFFFFFFFull;
+    std::atomic<uint64_t> peerInactiveStates[MAX_PEER_INACTIVE_REASON_SLOTS] = {};
     int battleDurationFrames;
     FrameRingBuffer<RenderFrame, google::protobuf::Arena> rdfBuffer;
 
@@ -185,7 +201,7 @@ public:
             auto* single = rdf->add_triggers();
             single->set_id(globalPrimitiveConsts->terminating_trigger_id());
         }
-        while (rdf->dynamic_traps_size() < startingTrapCnt) {
+        while (rdf->dynamic_traps_size() < startingTrapCapacity) {
             auto* single = rdf->add_dynamic_traps();
             single->set_id(globalPrimitiveConsts->terminating_trap_id());
             while (single->bullet_immune_records_size() < globalPrimitiveConsts->default_per_character_immune_bullet_record_capacity()) {
@@ -360,6 +376,10 @@ public:
         }
 
         return 0.0f;
+    }
+
+    inline virtual bool isSlipJumpablePlatform(const uint64_t ud) const {
+        return 0 != transientSlipJumpableUds.count(ud);
     }
 
     inline virtual bool isChdVelClampable(const CharacterDownsync* chd) {
@@ -581,23 +601,60 @@ public:
         return ((inputFrameId << globalPrimitiveConsts->input_scale_frames()) + globalPrimitiveConsts->input_delay_frames() + (1 << globalPrimitiveConsts->input_scale_frames()) - 1);
     }
 
-    inline uint64_t SetPlayerActive(uint32_t joinIndex) {
-        auto oldVal = inactiveJoinMask.fetch_and(allConfirmedMask ^ CalcJoinIndexMask(joinIndex));
+    inline void ResetPeerInactiveState() {
+        for (int i = 0; i < MAX_PEER_INACTIVE_REASON_SLOTS; ++i) {
+            peerInactiveStates[i].store(0u, std::memory_order_relaxed);
+        }
+        inactiveJoinMask.store(0u);
+    }
+
+    inline uint64_t GetPeerInactiveMask() {
         return inactiveJoinMask;
     }
 
-    inline uint64_t SetPlayerInactive(uint32_t joinIndex) {
-        auto oldVal = inactiveJoinMask.fetch_or(CalcJoinIndexMask(joinIndex));
-        return inactiveJoinMask;
+    inline static uint64_t EncodePeerInactiveState(bool inactiveBit, uint32_t reason) {
+        return ((inactiveBit ? 1ull : 0ull) << 32) | (uint64_t)reason;
     }
 
-    inline uint64_t GetInactiveJoinMask() {
-        return inactiveJoinMask;
+    // Lock-free merged probe: low 32 bits = stored reason (0 means active), bit 32 = inactive bit.
+    // The caller (C#) owns the meaning of every reason value. Invalid join index returns PEER_INACTIVE_STATE_INVALID.
+    inline uint64_t GetPeerInactiveState(uint32_t joinIndex) {
+        if (joinIndex < 1u || joinIndex > (uint32_t)MAX_PEER_INACTIVE_REASON_SLOTS) {
+            return PEER_INACTIVE_STATE_INVALID;
+        }
+        return peerInactiveStates[joinIndex - 1u].load(std::memory_order_acquire);
     }
 
-    inline uint64_t SetInactiveJoinMask(uint64_t value) {
-        auto oldVal = inactiveJoinMask.exchange(value);
-        return oldVal;
+    // Generic set: atomically store "newReason" and set the inactive bit, returning the old packed state
+    // (bit 32 = old inactive bit, low 32 = old reason). A zero newReason or invalid index returns
+    // PEER_INACTIVE_STATE_INVALID. The caller owns the transition policy and logs from the old state.
+    inline uint64_t TrySetPeerInactive(uint32_t joinIndex, uint32_t newReason) {
+        if (0u == newReason || joinIndex < 1u || joinIndex > (uint32_t)MAX_PEER_INACTIVE_REASON_SLOTS) {
+            return PEER_INACTIVE_STATE_INVALID;
+        }
+        uint64_t oldState = peerInactiveStates[joinIndex - 1u].exchange(EncodePeerInactiveState(true, newReason), std::memory_order_acq_rel);
+        inactiveJoinMask.fetch_or(CalcJoinIndexMask(joinIndex));
+        return oldState;
+    }
+
+    // Generic conditional clear: if the stored reason is non-zero and entirely allowed by
+    // "expectedReasonMask", clear the reason and the inactive bit; otherwise leave both unchanged.
+    // Returns the old packed state in either case, so the caller can distinguish "cleared" from "not allowed".
+    inline uint64_t TryClearPeerInactive(uint32_t joinIndex, uint32_t expectedReasonMask) {
+        if (joinIndex < 1u || joinIndex > (uint32_t)MAX_PEER_INACTIVE_REASON_SLOTS) {
+            return PEER_INACTIVE_STATE_INVALID;
+        }
+        uint64_t oldState = peerInactiveStates[joinIndex - 1u].load(std::memory_order_acquire);
+        uint32_t oldReason = (uint32_t)(oldState & 0xFFFFFFFFull);
+        if (0u != oldReason && 0u == (oldReason & ~expectedReasonMask)) {
+            peerInactiveStates[joinIndex - 1u].store(0u, std::memory_order_release);
+            inactiveJoinMask.fetch_and(~CalcJoinIndexMask(joinIndex));
+        }
+        return oldState;
+    }
+
+    inline void ClearAllPeerInactive() {
+        ResetPeerInactiveState();
     }
 
     inline bool SetFrameLogEnabled(bool val) {
@@ -605,6 +662,10 @@ public:
         frameLogEnabled = val;
         return oldVal;
     }
+
+    bool GetTrapConfigFromTiledBytes(uint32_t trapId, char* outBytes, long* inOutBytesCntLimit) const;
+    int AddTrapToRdf(int inRdfId, uint32_t tpt, float posX, float posY, float posZ, float velX, float velY, float boxHalfSizeX, float boxHalfSizeY, int hpOverride, int bulletTeamIdOverride);
+    bool SetTriggerSubCycleIndex(int inRdfId, uint32_t triggerId, int newSubCycleIndex);
 
     inline const CharacterSpawnerConfig* lowerBoundForSpawnerConfig(int rdfId, const google::protobuf::RepeatedPtrField< ::jtshared::CharacterSpawnerConfig >& characterSpawnerTimeSeq) {
         int sz = characterSpawnerTimeSeq.size();
@@ -666,6 +727,7 @@ public:
         JPH_ASSERT(lhs->bullet_count() == rhs->bullet_count());
         JPH_ASSERT(lhs->pickable_id_counter() == rhs->pickable_id_counter());
         JPH_ASSERT(lhs->pickable_count() == rhs->pickable_count());
+        JPH_ASSERT(lhs->trap_id_counter() == rhs->trap_id_counter());
         JPH_ASSERT(lhs->trigger_count() == rhs->trigger_count());
         
         for (int i = 0; i < lhs->npc_count(); i++) {
@@ -699,6 +761,7 @@ public:
         JPH_ASSERT(lhs.activated_rdf_id() == rhs.activated_rdf_id());
         JPH_ASSERT(lhs.cached_cue_cmd() == rhs.cached_cue_cmd());
         JPH_ASSERT(lhs.last_fled_rdf_id() == rhs.last_fled_rdf_id());
+        JPH_ASSERT(lhs.last_lock_changed_rdf_id() == rhs.last_lock_changed_rdf_id());
         JPH_ASSERT(lhs.goal_as_npc() == rhs.goal_as_npc());
 
         JPH_ASSERT(lhs.publishing_mask_upon_exhausted() == rhs.publishing_mask_upon_exhausted());
@@ -768,6 +831,7 @@ public:
         JPH_ASSERT(lhsQ.IsClose(rhsQ));
         JPH_ASSERT(lhs.repeat_quota_left() == rhs.repeat_quota_left());
         JPH_ASSERT(lhs.damage_dealed() == rhs.damage_dealed());
+        JPH_ASSERT(lhs.ground_ud() == rhs.ground_ud());
 
         JPH_ASSERT(lhs.hit_on_ifc() == rhs.hit_on_ifc());
         JPH_ASSERT(lhs.active_skill_hit() == rhs.active_skill_hit());
@@ -845,9 +909,13 @@ protected:
     const BattleSpecificConfig* battleSpecificConfig = nullptr;
     const google::protobuf::Map<uint64_t, CharacterBattleSpecificConfig>* characterOverrides = nullptr;
 
-    ReusableHashSet<uint64_t> transientNonChOffenderUdsHavingBls;
+    // Keyed by (sectionIndex << 32) | trapId for trap-spawned TerrainMelee bullets.
+    ReusableHashSet<uint64_t> transientTrapTerrainSpikeBulletKeys;
     ReusableHashSet<uint64_t> transientSpringUds;
     ReusableHashSet<uint64_t> transientSlipJumpableUds;
+    // Static map barriers marked as cover obstacles: they block characters, bullets and pickables,
+    // but dynamic traps (including the traps spawned behind the cover) ignore them.
+    ReusableHashSet<uint64_t> transientTrapPassableObstacleUds;
 
     // The tricky terrain "StairsP/N" increases player control complexity, use with caution, recommended to use only in non-battle.
     ReusableHashMap<uint64_t, Vec3> transientUdToSlope;
@@ -868,6 +936,11 @@ protected:
 
     ReusableHashMap<uint64_t, const NpcCharacterDownsync*> transientUdToCurrNpc; // Mainly for "Bullet.offender_ud" referencing characters, and avoiding the unnecessary [joinIndex change in `leftShiftDeadNpcs` of DLLMU-v2.3.4](https://github.com/genxium/DelayNoMoreUnity/blob/v2.3.4/shared/Battle_builders.cs#L580)
     ReusableHashMap<uint64_t, NpcCharacterDownsync*> transientUdToNextNpc;
+    // Per-NPC vision-bullet candidates for the current RDF: prepopulated single-threaded in
+    // "batchPutIntoPhySysFromCache", written only by the owning NPC's job, cleared in
+    // "batchRemoveFromPhySysAndCache". The map is mutable so a const filter pointer can
+    // hand each job access to its own slot.
+    mutable ReusableHashMap<uint64_t, NpcVisionBulletResult> transientUdToNpcVisionBulletResult;
 
     ReusableHashMap<uint64_t, const Bullet*> transientUdToCurrBl;
     ReusableHashMap<uint64_t, Bullet*> transientUdToNextBl;
@@ -896,6 +969,8 @@ protected:
     ReusableHashMap<uint64_t, BattleAtomicInt> transientOffenderUdToBeatsCntInc;
 
     std::unordered_map<uint64_t, RefConst<Shape>> transientUdToTerrainSpikeShape; // [REMINDER] The "JPH::Shape" instances held by "transientUdToTerrainSpikeShape" DON'T share heap-memory with those "JPH::Body.mShape" held by "cachedXxColliders". See comments around "cachedBlColliders" for more information.
+    // Each damage_providing_section keeps its own TerrainMelee shape, with the same ownership as transientUdToTerrainSpikeShape.
+    std::unordered_map<uint64_t, std::vector<RefConst<Shape>>> transientUdToTrapTerrainSpikeShapes;
     std::unordered_map<uint64_t, RefConst<Shape>> transientUdToColliderShapeOverrides; // See "transientUdToTerrainSpikeShape" for heap-memory management concerns.
 
     virtual const Shape* calcBodyShapeFromSerializedInput(const SerializableConvexPolygon* convexPolygon, Vec3& outAnchor, Quat& outRot, Vec3& outSlopeEdgeNorm, Shape::ShapeResult& outShapeResult) {
@@ -1018,6 +1093,11 @@ protected:
         return mutableNextChdFromUd(udt, ud);
     }
 
+    virtual NpcVisionBulletResult* mutableNpcVisionBulletResult(uint64_t npcUd) const override {
+        auto it = transientUdToNpcVisionBulletResult.find(npcUd);
+        return it == transientUdToNpcVisionBulletResult.end() ? nullptr : &it->second;
+    }
+
     virtual inline const CharacterDownsync& immutableCurrChdFromUd(uint64_t udt, uint64_t ud) const {
         return (UDT_PLAYER == udt ? transientUdToCurrPlayer.at(ud)->chd() : transientUdToCurrNpc.at(ud)->chd());
     }
@@ -1062,11 +1142,13 @@ protected:
         ioCacheKey.objLayer = immediateObjLayer;
     }
 
-    inline void calcTpCacheKey(const uint32_t immediateTpt, const EMotionType immediateMotionType, const bool immediateIsSensor, const ObjectLayer immediateObjLayer, TP_CACHE_KEY_T& ioCacheKey) {
+    inline void calcTpCacheKey(const uint32_t immediateTpt, const EMotionType immediateMotionType, const bool immediateIsSensor, const ObjectLayer immediateObjLayer, TP_CACHE_KEY_T& ioCacheKey, const bool immediateHasExtraCollidingSections = false, const uint64_t immediateCompoundGeometrySignature = 0) {
         ioCacheKey.tpt = immediateTpt;
         ioCacheKey.motionType = immediateMotionType;
         ioCacheKey.isSensor = immediateIsSensor;
         ioCacheKey.objLayer = immediateObjLayer;
+        ioCacheKey.hasExtraCollidingSections = immediateHasExtraCollidingSections;
+        ioCacheKey.compoundGeometrySignature = immediateCompoundGeometrySignature;
     }
 
     inline void calcTrCacheKey(const uint32_t immediateTrt, const EMotionType immediateMotionType, const bool immediateIsSensor, const ObjectLayer immediateObjLayer, TR_CACHE_KEY_T& ioCacheKey) {
@@ -1092,6 +1174,16 @@ protected:
     Multipart character support: one "JPH::Character" whose shape is a "MutableCompoundShape" built from
     "CharacterConfig.parts". A part's 32-bit compound user data ("CompoundShape::GetCompoundUserData") is
     "partIdx | (role << PART_TAG_ROLE_SHIFT)"; the BODY keeps the usual "UDT_PLAYER"/"UDT_NPC" user data.
+
+    [LIMITATION] Multipart character compound shapes are created once per cached character collider and are
+    never reshaped through placement-new. "getOrCreateCachedCharacterCollider_NotThreadSafe" only updates the
+    body transform for the "parts_size() > 0" path; only the single-capsule path reconstructs its
+    "RotatedTranslatedShape"/"CapsuleShape" in place and calls "BodyInterface::NotifyShapeChanged". This is
+    safe while "CharacterConfig.parts" is immutable per species. If per-part sizes/offsets ever become
+    dynamic, update the sub-shapes through "MutableCompoundShape::ModifyShape/ModifyShapes/AddShape/RemoveShape"
+    (which recalculate its internal child AABB tree), then call "BodyInterface::NotifyShapeChanged" so the
+    body's mass properties and the broadphase AABB tree are refreshed; do not placement-new the compound
+    shape in place.
     */
     static constexpr int32_t cMaxCharacterParts = 8;
     static constexpr int32_t PART_KNOB_STRIDE = 1; // one float (radians about +Z) per part in "CharacterDownsync.kinematic_knobs"
@@ -1349,10 +1441,24 @@ protected:
     };
     std::vector<PendingMeleeSelfStun> pendingMeleeSelfStuns;
 
+    /*
+    Reflecting Pool: players record "I pressed F on this shop trigger" into this small fixed buffer from the
+    character jobs; the single-threaded tail picks the lowest player UD per trigger (deterministic tie-break) and
+    opens the wish window. The open/done state itself lives in the Trigger fields that are already part of every
+    RenderFrame and copied by CopyRdf, so rollback restores it without any additional snapshot state.
+    */
+    struct PendingShopOpen {
+        uint64_t triggerUd = 0;
+        uint64_t playerUd = 0;
+    };
+    std::vector<PendingShopOpen> pendingShopOpens;
+    std::atomic<int> mNextRdfShopOpenCnt{0};
+    static constexpr int REFLECTING_POOL_OPEN_REQUEST_CAPACITY = 16;
+
     bool addBlHitToNextFrame(const int currRdfId, RenderFrame* nextRdf, const Bullet* referenceBullet, const Vec3& newPos, const int damageDealed);
     bool addVfxAsBlHitToNextFrame(const int currRdfId, RenderFrame* nextRdf, const uint32_t skillId, const Vec3& newPos, const Quat& newRot);
-    bool addNewCharacterBulletToNextFrame(const int currRdfId, const CharacterDownsync* currChd, const Vec3& currChdFacing, const CharacterConfig* cc, const bool currParalyzed, const bool currEffInAir, const Skill* skillConfig, const int activeSkillHit, const uint32_t activeSkillId, RenderFrame* nextRdf, const Bullet* referenceBullet, const BulletConfig* referenceBulletConfig, const uint64_t offenderUd, const int bulletTeamId);
-    bool addNewTerrainSpikeToNextFrame(const int currRdfId, const Vec3& pos, const Quat& rot, RenderFrame* nextRdf, const uint64_t offenderUd, const int bulletTeamId);
+    bool addNewCharacterBulletToNextFrame(const int currRdfId, const CharacterDownsync* currChd, const Vec3& currChdFacing, const CharacterConfig* cc, const bool currParalyzed, const bool currEffInAir, const Skill* skillConfig, const int activeSkillHit, const uint32_t activeSkillId, RenderFrame* nextRdf, const Bullet* referenceBullet, const BulletConfig* referenceBulletConfig, const uint64_t offenderUd, const int bulletTeamId, const Vec3* explicitSpawnOrigin = nullptr, const Quat* explicitSpawnRotation = nullptr, const uint64_t nextHopperTargetUd = 0, const uint64_t nextHopperPreviousVictimUd = 0);
+    bool addNewTerrainSpikeToNextFrame(const int currRdfId, const Vec3& pos, const Quat& rot, RenderFrame* nextRdf, const uint64_t offenderUd, const int bulletTeamId, const uint32_t terrainSpikeSectionIndex = 0);
 
     /*
     "hopper_missile" homing, see "BulletConfig.hopper_missile" & the "missile_*" fields for the semantics.
@@ -1365,6 +1471,7 @@ protected:
     */
     bool isHopperMissileTargetEligible(const uint64_t candUd, const int selfBulletTeamId) const;
     uint64_t searchHopperMissileTargetInVision(const Bullet& currBl, const BulletConfig* blConfig, const uint64_t preferredUd, const bool allowSearch, const Vec3Arg& selfBlPos, const BodyID& selfBodyID) const;
+    uint64_t searchBulletTargetInVision(const Bullet& currBl, const BulletConfig* blConfig, const uint64_t preferredUd, const bool allowSearch, const Vec3Arg& selfBlPos, const uint64_t offenderUd, const BodyID& selfBodyID, const uint64_t excludedUd = 0) const;
     void stepHopperMissileHoming(const int currRdfId, const Bullet& currBl, Bullet* nextBl, const BulletConfig* blConfig, const float dt);
 
     bool addNewNpcToNextFrame(int currRdfId, float x, float y, float qx, float qy, float qz, float qw, uint32_t chSpeciesId, int teamId, NpcGoal initGoal, int initFramesToRecover, RenderFrame* nextRdf, uint32_t publishingToTriggerIdUponExhausted, uint64_t waveNpcKilledMaskCounter, uint32_t subscribesToTriggerId, const uint64_t dropPktSpawnKey, const uint32_t prevFrameNpcCount);
@@ -1395,6 +1502,7 @@ protected:
 
     int addPkConsumedToNextFrame(const int currRdfId, RenderFrame* nextRdf, const Pickable* referencePk, const uint64_t pickerUd);
     int addNewPickableToNextFrame(const int currRdfId, RenderFrame* nextRdf, const uint32_t pType, const Vec3& newPos, const Vec3& newVel, const int quota, const int lifetimeRdfCount);
+    int resolveTrapBulletTeamId(const Trap& currTp, const TrapConfigFromTiled* tpConfigFromTile) const;
     
     void processWallGrabbingPostPhysicsUpdate(const int currRdfId, const CharacterDownsync& currChd, CharacterDownsync* nextChd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, const CH_COLLIDER_T* cv, bool inJumpStartupOrJustEnded);
 
@@ -1412,12 +1520,16 @@ protected:
 
     virtual void stepSingleChdState(const int currRdfId, const RenderFrame* currRdf, RenderFrame* nextRdf, StepResult* stepResult, const float dt, const uint64_t ud, const uint64_t udt, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, CH_COLLIDER_T* single, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, bool& groundBodyIsChCollider, bool& isDead, bool& cvOnWall, bool& cvSupported, bool& cvInAir, bool& inJumpStartupOrJustEnded, CharacterBase::EGroundState& cvGroundState, InputInducedMotion* inputInducedMotion, uint64_t& outClosestOffenderUd, int& outClosestOffenderBulletTeamId, float& outClosestOffenderScore, Vec3& outClosestOffenderPosDiff, Quat& outNextChdQ, Vec3& outNextChdFacing);
 
+    void handoverImpactCooldown(CharacterDownsync* nextChd, const BulletConfig* activeBulletConfig);
+
     virtual void postStepSingleChdStateCorrection(const int currRdfId, const uint64_t udt, const uint64_t ud, const CH_COLLIDER_T* chCollider, const CharacterDownsync& currChd, const bool currIsFlying, CharacterDownsync* nextChd, const Quat nextChdQ, const Vec3 nextChdFacing, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride, bool cvSupported, bool cvInAir, bool cvOnWall, bool currNotDashing, bool currEffInAir, bool oldNextNotDashing, bool oldNextEffInAir, bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const InputInducedMotion* inputInducedMotion, StepResult* stepResult);
 
     void calcAimingRay(const uint64_t udt, const uint64_t ud, const CharacterDownsync& nextChd, const Vec3 nextChdFacing, const BodyID& selfBodyID, StepResult* stepResult);
 
     virtual void topoSortTriggerConfigFromTiledList(WsReq* initializerMapData);
     virtual void stepOtherSingleTriggerState(const int currRdfId, const Trigger& currTrigger, Trigger* nextTrigger, RenderFrame* nextRdf, StepResult* stepResult);
+    virtual void stepReflectingPoolTriggerState(const int currRdfId, const Trigger& currTrigger, Trigger* nextTrigger, RenderFrame* nextRdf, StepResult* stepResult);
+    void settleReflectingPoolInteractions(const int currRdfId, RenderFrame* nextRdf, const InputFrameDownsync* ifd, const uint32_t playersCnt);
     virtual void stepSingleIndiWaveNpcSpawner(const int currRdfId, const Trigger& currTrigger, Trigger* nextTrigger, RenderFrame* nextRdf, StepResult* stepResult, const uint32_t prevFrameNpcCount);
     virtual void stepSingleIndiWavePickableSpawner(const int currRdfId, const Trigger& currTrigger, Trigger* nextTrigger, RenderFrame* nextRdf, StepResult* stepResult);
 
@@ -1518,6 +1630,7 @@ protected:
         trap->set_constraint_bias(0);
         trap->set_damaged_hint_rdf_countdown(0);
         trap->set_damaged_elemental_attrs(0);
+        trap->set_team_id(globalPrimitiveConsts->terminating_bullet_team_id());
     }
 
     inline void ClearBullet(Bullet* bullet) {
@@ -1616,7 +1729,7 @@ public:
     ("BulletConfig.startup_carries_hitbox_offset"). Both the first Active render state and the collider placed by
     "batchPutIntoPhySysFromCache" must call this with the same shooter state, otherwise the shot snaps on screen.
     */
-    static void calcStartupCarryBulletPose(const CharacterDownsync& chd, const Skill* skill, const BulletConfig* bulletConfig, Vec3& outPos, Quat& outRot);
+    static void calcStartupCarryBulletPose(const CharacterDownsync& chd, const Skill* skill, const BulletConfig* bulletConfig, Vec3& outPos, Quat& outRot, const bool active = false, const int activeFrames = 0, const float dt = 0.0f);
 
 protected:
 
@@ -1686,6 +1799,19 @@ protected:
     BL_COLLIDER_T* createDefaultBulletCollider(const BulletType blType, const ConvexShapeSettings* shapeSettings, const EMotionType motionType, const bool isSensor, const Vec3Arg& newPos, const QuatArg& newRot, BodyInterface* inBodyInterface);
 
     TP_COLLIDER_T* createDefaultTrapCollider(const Vec3Arg& newHalfExtent, const Vec3Arg& newPos, const QuatArg& newRot, const float newConvexRadius, const EMotionType motionType, const bool isSensor, const ObjectLayer objLayer, BodyInterface* inBodyInterface);
+    /*
+    [LIMITATION] A trap collider with "extra_colliding_sections" uses a "MutableCompoundShape" created once per
+    cached collider. "getOrCreateCachedTrapCollider_NotThreadSafe" skips the single-box placement-new and
+    "NotifyShapeChanged" update block for this path and only sets the body transform, relying on the compound
+    trap's geometry being static. "TP_CACHE_KEY_T" therefore includes a signature of the effective box sizes,
+    density, spin-dependent thickness, "colliding_section_override" and "extra_colliding_sections", so a slightly
+    different compound trap cannot pop a pooled body whose shape was built for another layout.
+    If dynamic primary box sizes or extra sections are ever needed for compound traps, update the sub-shapes via
+    "MutableCompoundShape::ModifyShape/ModifyShapes/AddShape/RemoveShape" (which recalculate its internal child
+    AABB tree) and then call "BodyInterface::NotifyShapeChanged" so the body bounds and broadphase AABB tree are
+    refreshed; placement-new is not supported for this cached shape.
+    */
+    TP_COLLIDER_T* createDefaultCompoundTrapCollider(const TrapConfigFromTiled* tpConfigFromTile, const float immediateBoxHalfSizeX, const float immediateBoxHalfSizeY, const float halfThickness, const float newConvexRadius, const float newDensity, const Vec3Arg& newPos, const QuatArg& newRot, const EMotionType motionType, const bool isSensor, const ObjectLayer objLayer);
 
     TR_COLLIDER_T* createDefaultTriggerCollider(const float immediateBoxHalfSizeX, const float immediateBoxHalfSizeY, const float newConvexRadius, const Vec3Arg& newPos, const QuatArg& newRot, BodyInterface* inBodyInterface);
 
@@ -1743,7 +1869,8 @@ protected:
     inline bool isTrapCollidable(const Trap* trap, const uint32_t tpt, const TrapState trapState) {
         if (globalPrimitiveConsts->tpts().boss_door() == tpt) {
             return TrapState::TpIdle == trapState || TrapState::TpActivated == trapState;
-        } else if (globalPrimitiveConsts->tpts().brick() == tpt) {
+        } else if (globalPrimitiveConsts->tpts().brick() == tpt
+            || globalPrimitiveConsts->tpts().powder_bucket() == tpt) {
             return TrapState::TpIdle == trapState;
         } else if (globalPrimitiveConsts->tpts().conveyor_belt() == tpt
             || globalPrimitiveConsts->tpts().spring() == tpt
@@ -1906,7 +2033,7 @@ public:
         const uint32_t trt = rhsCurrTrigger->trt();
         
         if (
-            (globalPrimitiveConsts->trts().by_movement() == trt || globalPrimitiveConsts->trts().by_pattern_f() == trt) 
+            (globalPrimitiveConsts->trts().by_movement() == trt || globalPrimitiveConsts->trts().by_pattern_f() == trt || TRT_REFLECTING_POOL == trt)
             && 
             (TriggerState::TrReady == rhsCurrTrigger->state() && 0 < rhsCurrTrigger->quota())   
         ) {
@@ -2080,6 +2207,13 @@ public:
                 // obsolete
                 return JPH::ValidateResult::RejectContact;
             } 
+            // Trigger sensors are player-only interaction volumes: no NPC reaction consumes NPC-trigger contacts, and
+            // VisionBodyFilter/VisionRayCastBodyFilter reuse this validator, where an accepted trigger would act as an
+            // opaque body and hide the player behind an unconsumed trigger box (e.g. Wolf1 idling at the Ready
+            // Reflecting Pool chest). Reject every trigger for non-players so this holds for all trigger types.
+            if (UDT_PLAYER != udtLhs) {
+                return JPH::ValidateResult::RejectContact;
+            }
             return validateLhsCharacterContact(lhsCurrChd, rhsCurrTr);
         }
         case UDT_PICKABLE: {
@@ -2358,6 +2492,17 @@ public:
     }
 
     virtual JPH::ValidateResult validateLhsBulletContact(const Bullet* lhsCurrBl, const uint64_t udRhs, const uint64_t udtRhs, const Body& rhs) const {
+        if (transientSlipJumpableUds.count(udRhs)) {
+            const Skill* lhsSkill = nullptr;
+            const BulletConfig* lhsBlConfig = nullptr;
+            if (0 < lhsCurrBl->active_skill_hit()) {
+                FindBulletConfig(lhsCurrBl->skill_id(), lhsCurrBl->active_skill_hit(), lhsSkill, lhsBlConfig, globalConfigConsts->skill_configs());
+            }
+            if (nullptr != lhsBlConfig && lhsBlConfig->ignore_slip_jumpable_platforms()) {
+                return JPH::ValidateResult::RejectContact;
+            }
+        }
+
         switch (udtRhs) {
         case UDT_PLAYER: {
             auto rhsCurrPlayer = transientUdToCurrPlayer.at(udRhs);
@@ -2517,12 +2662,12 @@ public:
         if (transientCollisionHolderApplicableUdtPairs.count({ udt1, udt2 })) {
             if (transientUdToCollisionUdHolder.count(ud1)) {
                 CollisionUdHolder_ThreadSafe* udHolder = transientUdToCollisionUdHolder.at(ud1);
-                udHolder->Add_ThreadSafe(ud2, inManifold.mRelativeContactPointsOn1, inManifold.mWorldSpaceNormal, inBody2.GetID(), inManifold.mSubShapeID2, inManifold.mSubShapeID1);
+                udHolder->Add_ThreadSafe(ud2, inManifold.mRelativeContactPointsOn1, inManifold.mWorldSpaceNormal, inBody2.GetID(), inManifold.mSubShapeID2, inManifold.mSubShapeID1, inManifold.mPenetrationDepth);
             }
 
             if (transientUdToCollisionUdHolder.count(ud2)) {
                 CollisionUdHolder_ThreadSafe* udHolder = transientUdToCollisionUdHolder.at(ud2);
-                udHolder->Add_ThreadSafe(ud1, inManifold.mRelativeContactPointsOn2, -inManifold.mWorldSpaceNormal, inBody1.GetID(), inManifold.mSubShapeID1, inManifold.mSubShapeID2);
+                udHolder->Add_ThreadSafe(ud1, inManifold.mRelativeContactPointsOn2, -inManifold.mWorldSpaceNormal, inBody1.GetID(), inManifold.mSubShapeID1, inManifold.mSubShapeID2, inManifold.mPenetrationDepth);
             }
         }
 
@@ -2716,6 +2861,11 @@ public:
         uint64_t udt1 = getUDT(ud1);
         uint64_t udt2 = getUDT(ud2);
 
+        if ((UDT_TRAP == udt1 && transientTrapPassableObstacleUds.count(ud2))
+            || (UDT_TRAP == udt2 && transientTrapPassableObstacleUds.count(ud1))) {
+            return JPH::ValidateResult::RejectContact;
+        }
+
         const JPH::Body* lhs = &inBody1;
         const JPH::Body* rhs = &inBody2;
         /*
@@ -2801,7 +2951,12 @@ public:
             }
         }
 
-        const JPH::CollideShapeResult effCollisionResult = (needCharacterSwap ? inCollisionResult.Reversed() : inCollisionResult);
+        JPH::CollideShapeResult reversedCollisionResult;
+        const JPH::CollideShapeResult* effCollisionResult = &inCollisionResult;
+        if (needCharacterSwap) {
+            reversedCollisionResult = inCollisionResult.Reversed();
+            effCollisionResult = &reversedCollisionResult;
+        }
 
         const CharacterDownsync* lhsCurrChd = (UDT_PLAYER == udt1 || UDT_NPC == udt1 ? immutableCurrChdPtrFromUd(udt1, ud1) : nullptr);
         const CharacterDownsync* rhsCurrChd = (UDT_PLAYER == udt2 || UDT_NPC == udt2 ? immutableCurrChdPtrFromUd(udt2, ud2) : nullptr);
@@ -2817,8 +2972,8 @@ public:
         }
 
         uint32_t lhsPartIdx = 0, rhsPartIdx = 0;
-        const uint32_t lhsPartRole = decodePartTagOfShape(lhs->GetShape(), effCollisionResult.mSubShapeID1, lhsPartIdx);
-        const uint32_t rhsPartRole = decodePartTagOfShape(rhs->GetShape(), effCollisionResult.mSubShapeID2, rhsPartIdx);
+        const uint32_t lhsPartRole = decodePartTagOfShape(lhs->GetShape(), effCollisionResult->mSubShapeID1, lhsPartIdx);
+        const uint32_t rhsPartRole = decodePartTagOfShape(rhs->GetShape(), effCollisionResult->mSubShapeID2, rhsPartIdx);
 
         /*
         [REMINDER] Multipart veto: a "CPK_TERRAIN_ONLY" sub-shape (leg) only exists for obstacles/traps, i.e. it
@@ -2850,9 +3005,9 @@ public:
         case UDT_PLAYER:
         case UDT_NPC:
             if (nullptr == lhsCurrChd) {
-                return validateLhsCharacterContact(ud1, udt1, *lhs, ud2, udt2, *rhs, &effCollisionResult);
+                return validateLhsCharacterContact(ud1, udt1, *lhs, ud2, udt2, *rhs, effCollisionResult);
             }
-            return validateLhsCharacterContactWithCurrChd(ud1, udt1, *lhs, lhsCurrChd, ud2, udt2, *rhs, &effCollisionResult);
+            return validateLhsCharacterContactWithCurrChd(ud1, udt1, *lhs, lhsCurrChd, ud2, udt2, *rhs, effCollisionResult);
         case UDT_BL:
             return validateLhsBulletContact(ud1, *lhs, ud2, udt2, *rhs);
         default:

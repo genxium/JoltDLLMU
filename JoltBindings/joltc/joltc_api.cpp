@@ -50,6 +50,7 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
     globalNpcReactionMap.clear();
     globalNpcReactionMap[chSpecies.blacksaber1()] = new BlackSaber1NpcReaction();
     globalNpcReactionMap[chSpecies.blackshooter1()] = new BlackShooter1NpcReaction();
+    globalNpcReactionMap[chSpecies.acrobat1()] = new Acrobat1NpcReaction();
     globalNpcReactionMap[chSpecies.blackthrower1()] = new BlackThrower1NpcReaction();
     globalNpcReactionMap[chSpecies.blacksaber1_test_with_vision()] = new BlackSaber1NpcReaction();
     globalNpcReactionMap[chSpecies.blackthrower1_test_with_vision()] = new BlackThrower1NpcReaction();
@@ -59,8 +60,10 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
 
     globalNpcReactionMap[chSpecies.blacksaber2()] = new BlackSaber2NpcReaction();
     globalNpcReactionMap[chSpecies.blackshooter2()] = new BlackShooter2NpcReaction();
-    // Police ally NPCs (Astro skirmish): currently inherit the BlackShooter1 chase/shoot reaction; their
-    // Atk1 is the single-shot RedRidinghood clone. Team filtering targets non-team-1 enemies.
+    // Police ally NPCs (Astro skirmish): extend BlackShooter1 but override the recovery/MP-shortage branch to
+    // UNCHANGED instead of FLEE -- police does not flee by definition -- and hold position while the Atk1
+    // magazine is empty instead of chasing. Atk1 is the single-shot RedRidinghood clone.
+    // Team filtering targets non-team-1 enemies.
     globalNpcReactionMap[chSpecies.policeman1()] = new Policeman1NpcReaction();
     globalNpcReactionMap[chSpecies.policeman2()] = new Policeman1NpcReaction();
     globalNpcReactionMap[chSpecies.defense_tower_1()] = new DefenseTower1NpcReaction();
@@ -74,7 +77,7 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
     globalNpcReactionMap[chSpecies.wolverine1_test_with_vision()] = new Wolverine1NpcReaction();
     globalNpcReactionMap[chSpecies.golem()] = new GolemNpcReaction();
     globalNpcReactionMap[chSpecies.ironclad_crab()] = new IroncladCrabNpcReaction();
-    // DemonFireSlime owns a range/HP-driven action selector (RangeInput and slot-C Inferno); its ground
+    // DemonFireSlime owns a range-driven action selector (RangeInput, plus the Atk1 TimedMagazineIv magic formation); its ground
     // movement handler is inherited from the Wolverine1 reaction so it keeps the ledge/pillar guards.
     globalNpcReactionMap[chSpecies.demonfireslime()] = new DemonFireSlimeNpcReaction();
 
@@ -82,6 +85,7 @@ bool PrimitiveConsts_Init(char* inBytes, int inBytesCnt) {
         globalPrimitiveConsts->tpts().conveyor_belt(), 
         globalPrimitiveConsts->tpts().spring(), 
         globalPrimitiveConsts->tpts().brick(),  
+        globalPrimitiveConsts->tpts().powder_bucket(),
         globalPrimitiveConsts->tpts().boss_door(), 
     };
 
@@ -272,6 +276,24 @@ bool APP_GetIfd(void* inBattle, int inIfdId, char* outBytesPreallocatedStart, lo
      BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
      if (nullptr == battle) return false;
      return battle->SetFrameLogEnabled(val);
+ }
+
+bool APP_GetTrapConfigFromTiled(void* inBattle, uint32_t trapId, char* outBytesPreallocatedStart, long* outBytesCntLimit) {
+    BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
+    if (nullptr == battle) return false;
+    return battle->GetTrapConfigFromTiledBytes(trapId, outBytesPreallocatedStart, outBytesCntLimit);
+}
+
+int APP_AddTrapToRdf(void* inBattle, int inRdfId, uint32_t tpt, float posX, float posY, float posZ, float velX, float velY, float boxHalfSizeX, float boxHalfSizeY, int hpOverride, int bulletTeamIdOverride) {
+    BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
+    if (nullptr == battle) return 0;
+    return battle->AddTrapToRdf(inRdfId, tpt, posX, posY, posZ, velX, velY, boxHalfSizeX, boxHalfSizeY, hpOverride, bulletTeamIdOverride);
+}
+
+bool APP_SetTriggerSubCycleIndex(void* inBattle, int inRdfId, uint32_t triggerId, int newSubCycleIndex) {
+    BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
+    if (nullptr == battle) return false;
+    return battle->SetTriggerSubCycleIndex(inRdfId, triggerId, newSubCycleIndex);
 }
 
 bool APP_GetFrameLog(void* inBattle, int inRdfId, char* outBytesPreallocatedStart, long* outBytesCntLimit) {
@@ -328,28 +350,34 @@ bool APP_GetStepResult(void* inBattle, int inRdfId, char* outBytesPreallocatedSt
     return true;
 }
 
-uint64_t APP_SetPlayerActive(void* inBattle, uint32_t joinIndex) {
-    auto battle = static_cast<BaseBattle*>(inBattle);
-    if (nullptr == battle) return 0;
-    return battle->SetPlayerActive(joinIndex);
-}
-
-uint64_t APP_SetPlayerInactive(void* inBattle, uint32_t joinIndex) {
-    auto battle = static_cast<BaseBattle*>(inBattle);
-    if (nullptr == battle) return 0;
-    return battle->SetPlayerInactive(joinIndex);
-}
-
-uint64_t APP_GetInactiveJoinMask(void* inBattle) {
+uint64_t APP_GetPeerInactiveMask(void* inBattle) {
     BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
     if (nullptr == battle) return 0;
-    return battle->GetInactiveJoinMask();
+    return battle->GetPeerInactiveMask();
 }
 
-uint64_t APP_SetInactiveJoinMask(void* inBattle, uint64_t value) {
+uint64_t APP_GetPeerInactiveState(void* inBattle, uint32_t joinIndex) {
     BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
-    if (nullptr == battle) return 0;
-    return battle->SetInactiveJoinMask(value);
+    if (nullptr == battle) return BaseBattle::PEER_INACTIVE_STATE_INVALID;
+    return battle->GetPeerInactiveState(joinIndex);
+}
+
+uint64_t APP_TrySetPeerInactive(void* inBattle, uint32_t joinIndex, uint32_t reason) {
+    BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
+    if (nullptr == battle) return BaseBattle::PEER_INACTIVE_STATE_INVALID;
+    return battle->TrySetPeerInactive(joinIndex, reason);
+}
+
+uint64_t APP_TryClearPeerInactive(void* inBattle, uint32_t joinIndex, uint32_t expectedReasonMask) {
+    BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
+    if (nullptr == battle) return BaseBattle::PEER_INACTIVE_STATE_INVALID;
+    return battle->TryClearPeerInactive(joinIndex, expectedReasonMask);
+}
+
+void APP_ClearAllPeerInactive(void* inBattle) {
+    BaseBattle* battle = static_cast<BaseBattle*>(inBattle);
+    if (nullptr == battle) return;
+    battle->ClearAllPeerInactive();
 }
 
 uint64_t APP_GetUDT(uint64_t ud) {
@@ -451,8 +479,8 @@ int BACKEND_GetDynamicsRdfId(void* inBattle) {
     return backendBattle->GetDynamicsRdfId();
 }
 
-void* FRONTEND_CreateBattle(int rdfBufferSize, bool isOnlineArenaMode) {
-    FrontendBattle* result = new FrontendBattle(rdfBufferSize, (rdfBufferSize >> (globalPrimitiveConsts->input_scale_frames() >> 1)) + 1, globalTempAllocator, isOnlineArenaMode);
+void* FRONTEND_CreateBattle(int rdfBufferSize, bool isOnlineBattleMode) {
+    FrontendBattle* result = new FrontendBattle(rdfBufferSize, (rdfBufferSize >> (globalPrimitiveConsts->input_scale_frames() >> 1)) + 1, globalTempAllocator, isOnlineBattleMode);
 #ifndef NDEBUG
     Debug::Log("FRONTEND_CreateBattle/C++", DColor::Green);
 #endif

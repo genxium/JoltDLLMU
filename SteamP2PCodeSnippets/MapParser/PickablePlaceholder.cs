@@ -12,6 +12,7 @@ public class PickablePlaceholder : MonoBehaviour {
         Coin = 6,
         DragonCrystal = 7,
         Bomb = 8,
+        FreezerBomb = 9,
     }
 
     public PickableKind pickupKind = PickableKind.Coin;

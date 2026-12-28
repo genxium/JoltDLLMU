@@ -75,7 +75,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     */
     protected const int RESYNC_ENGAGE_RDF = 2 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
     protected const int RESYNC_BRAKE_MAX_RDF = 20 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // [WARNING] Safety valve, a brake on for this long gives up, so a stuck resync cannot freeze the match forever; a rejoin, or an ownership change after the give-up, re-arms it
-    protected const int RESYNC_RETRANSMIT_INTERVAL_RDF = 8;
+    // 32 rdf (~533 ms): reliable UPSYNC already covers ordinary loss, while the 2 s dead-man window still gets several
+    // replays.
+    protected const int RESYNC_RETRANSMIT_INTERVAL_RDF = 32;
+    protected const float RESYNC_RETRANSMIT_INTERVAL_SECONDS = (float)RESYNC_RETRANSMIT_INTERVAL_RDF / PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
     protected const int RESYNC_RETRANSMIT_MIN_FROZEN_RDF = 8; // Only repair holes after ~133ms of being stuck
     protected const int RESYNC_WAIT_LOG_INTERVAL_RDF = PbPrimitivesOverride.BATTLE_DYNAMICS_FPS; // ~1s between "[RESYNC-WAIT]" heartbeat lines
     // How long the braked peer tolerates an unacknowledged replay before it treats the host as "suspectedDisconnecting"
@@ -96,7 +99,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected long lastSuspectedDisconnectingPunchTick = 0;
     protected bool resyncTimerGapBrake = false;
     protected int resyncBrakeRdfCnt = 0;
-    protected int resyncLastRetransmitRdfId = -1;
+    protected float resyncLastRetransmitAtRealtime = -1.0f;
     // Diagnostics only, for the "[RESYNC-WAIT]" heartbeat and the engage/release lines
     protected bool resyncLogEnabled = true;
     protected int resyncWaitLogRdfCnt = 0;
@@ -113,6 +116,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected bool ifdFrontShouldLockStep = false;
     protected bool ifdFrontShouldFreeze = false;
     protected bool localTimerEnded = false;
+    protected bool frameLogDumped = false;
     protected bool timerEndedRdfDerivedFromAllConfirmedInputFrameDownsync = false;
 
     public const int DEFAULT_TIMEOUT_FOR_LAST_ALL_CONFIRMED_IFD = 10000; // in milliseconds;
@@ -131,20 +135,19 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     public ReadyGo readyGoPanel;
     public SettlementPanel settlementPanel;
 
-    protected byte[] upsyncSnapshotReqBuffer;
-    protected long upsyncSnapshotReqBufferBytesCnt = 0;
     protected int lastSentIfdId = -1, newLcacIfdId = -1, newUdpLcacIfdId = -1, maxPlayerInputFrontId = 0, minPlayerInputFrontId = 0;
 
-    protected byte[] outgoingDownsyncSnapshotBytes;
-    protected long outgoingDownsyncSnapshotBytesCnt = 0;
+    // A reference snapshot's ifd batch can span the whole 60 s input buffer; 16 KiB only fits a short gap.
+    // Owner reference snapshots travel on "ownerSignalSend" (SteamNetworkingMessages permits up to 512 KiB), so
+    // size the producer for the full batch instead of letting "FRONTEND_ProduceDownsyncSnapshot" reject it at the
+    // old 16 KiB limit.
+    protected const int OUTGOING_DOWNSYNC_SNAPSHOT_BUFFER_BYTES = SteamP2PSessionManager.DOWNSYNC_SNAPSHOT_BUFFER_BYTES;
 
-    protected int lastSentRefRdfIdAsOwner = -1, lastSentRefRdfAtTimerRdfIdAsOwner = -1;
+    protected int lastSentRefRdfIdAsOwner = -1;
+    // Scheduling is based on the last *attempt*, not on the last successful send. A producer failure must not make
+    // the owner re-run production on every FixedUpdate.
+    protected int lastRefBroadcastAttemptAtTimerRdfIdAsOwner = -1;
     protected int REF_RDF_ID_INTERVAL_RDF_CNT = 5 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
-
-    public SteamOnlineMapController() : base() {
-        upsyncSnapshotReqBuffer = new byte[pbBufferSizeLimit];
-        outgoingDownsyncSnapshotBytes = new byte[pbBufferSizeLimit];
-    }
 
     protected SteamP2PSessionManager p2pSessionManager;
 
@@ -173,7 +176,23 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     }
 
     protected bool startP2PSessionTaskIfNotYet() {
-        if (null != p2pSessionTask) return false;
+        if (null != p2pSessionTask) {
+            if (!p2pSessionTask.IsCompleted) return false;
+            Debug.LogWarning($"Restarting completed p2pSessionTask (status={p2pSessionTask.Status}); disposing the previous instance.");
+            try {
+                p2pSessionTask.Dispose();
+            } catch (Exception ex) {
+                Debug.LogWarning($"Failed to dispose completed p2pSessionTask: {ex}");
+            }
+            p2pSessionTask = null;
+            if (null != p2pSessionCancellationTokenSource) {
+                try {
+                    p2pSessionCancellationTokenSource.Dispose();
+                } catch (ObjectDisposedException) {
+                }
+                p2pSessionCancellationTokenSource = null;
+            }
+        }
         p2pSessionCancellationTokenSource = new CancellationTokenSource();
         p2pSessionCancellationToken = p2pSessionCancellationTokenSource.Token;
         p2pSessionTask = Task.Run(async () => {
@@ -185,6 +204,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     public void OnLobbyEntered() {
         if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING == battleState) {
             Debug.LogWarning($"OnLobbyEntered at csharpTimerRdfId={csharpTimerRdfId} with battleState=ROOM_STATE_FRONTEND_REJOINING, awaiting RefRdf in DownsyncSnapshot...");
+            bool startedp2pSessionTask = startP2PSessionTaskIfNotYet();
+            if (startedp2pSessionTask) {
+                Debug.Log($"Started/restarted p2pSessionTask in OnLobbyEntered rejoin branch at battleState={battleState}, currentLobbyId={p2pSessionManager.GetCurrentLobbyId()}");
+            }
             p2pSessionManager.PunchPeers();
             DisposeRejoinTimer("OnLobbyEntered/PotentialRejoin");
             long timeoutMillis = 10000;
@@ -288,10 +311,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
     public void OnSessionWithPeerFailed(in ulong peerUlSteamID, in uint peerJoinIndex) {
         Debug.Log($"OnSessionWithPeerFailed with peerUlSteamID={peerUlSteamID}, peerJoinIndex={peerJoinIndex}, battleState={battleState}, currentLobbyId={p2pSessionManager.GetCurrentLobbyId()}, thread ud={Thread.CurrentThread.ManagedThreadId}.");
-        // A session failure is not a leave: "AddDisconnectedRecord" would also silence sends to this peer (see the
-        // "disconnectedPeerJoinIndices" guard in "send"), and that silence is what stops "AutoRestartBrokenSession" from
-        // re-running ICE. The peer is only recorded as disconnected once "sweepSuspectedDisconnectingPeers" times out.
-        if (p2pSessionManager.MarkPeerSuspectedDisconnecting(peerJoinIndex, $"OnSessionWithPeerFailed/peerUlSteamID={peerUlSteamID}")) {
+        // A session failure is not a leave: closing immediately would silence "AutoRestartBrokenSession". The peer is
+        // only recorded once "sweepSuspectedDisconnectingPeers" times out, via AddDisconnectedRecord.
+        if (p2pSessionManager.MarkPeerSuspectedDisconnecting(peerJoinIndex, SteamP2PSessionManager.PeerDisconnectCause.SessionFailure, $"OnSessionWithPeerFailed/peerUlSteamID={peerUlSteamID}")) {
             p2pSessionManager.PunchPeers();
         }
     }
@@ -303,15 +325,18 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             return;
         }
         int suspectedCnt = p2pSessionManager.GetSuspectedDisconnectingPeerJoinIndices().Length;
-        Debug.Log($"[PUNCH] manual hole punch ({motivation}), battleState={battleState}, csharpTimerRdfId={csharpTimerRdfId}, disconnectedPeerCnt={p2pSessionManager.GetDisconnectedPeerJoinIndicesCount()}, suspectedDisconnectingCnt={suspectedCnt}");
+        Debug.Log($"[PUNCH] manual hole punch ({motivation}), battleState={battleState}, csharpTimerRdfId={csharpTimerRdfId}, disconnectedPeerCnt={p2pSessionManager.GetDisconnectedPeerJoinIndicesCount()}, settledPeerCnt={p2pSessionManager.GetSettledPeerJoinIndicesCount()}, suspectedDisconnectingCnt={suspectedCnt}");
         p2pSessionManager.PunchPeers();
     }
 
-    // Promotes a "suspectedDisconnecting" peer once the link has been silent for the whole window, and keeps re-punching
+    // Resolves a "suspectedDisconnecting" peer once the link has been silent for the whole window, and keeps re-punching
     // meanwhile so ICE gets another chance -- the in-battle analogue of the prepare phase's "PunchPeers". Main thread.
     protected void sweepSuspectedDisconnectingPeers() {
         var suspected = p2pSessionManager.GetSuspectedDisconnectingPeerJoinIndices();
-        if (0 == suspected.Length) {
+        // A zero mask proves no peer is settled, so skip per-peer reason probes while every peer is available.
+        if (0 == suspected.Length
+            && (0 == p2pSessionManager.GetUnavailablePeerJoinIndicesCount()
+                || 0 == p2pSessionManager.GetSettledPeerJoinIndicesCount())) {
             return;
         }
         long nowTick = SteamP2PSessionManager.NowMonotonicMillis();
@@ -320,50 +345,88 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             p2pSessionManager.PunchPeers();
         }
         foreach (var peerJoinIndex in suspected) {
-            // Claim before deciding: the recv loops may clear the entry at any moment, and a forfeit decided from a stale
-            // read would overwrite that recovery.
-            if (!p2pSessionManager.TryClaimSuspectedDisconnecting(peerJoinIndex, out long sinceTick)) {
+            // Claim before deciding: the main-thread snapshot poll or a lobby callback may clear the entry at any
+            // moment, and a forfeit decided from a stale read would overwrite that recovery.
+            if (!p2pSessionManager.TryClaimSuspectedDisconnecting(peerJoinIndex, out long sinceTick, out SteamP2PSessionManager.PeerDisconnectCause cause)) {
                 continue;
             }
             long elapsedMillis = nowTick - sinceTick;
             if (elapsedMillis < SUSPECTED_DISCONNECTING_TIMEOUT_MILLIS) {
-                p2pSessionManager.RestoreSuspectedDisconnecting(peerJoinIndex, sinceTick);
+                p2pSessionManager.RestoreSuspectedDisconnecting(peerJoinIndex, sinceTick, cause);
                 continue;
             }
-            bool promoted = p2pSessionManager.AddDisconnectedRecord(peerJoinIndex, "suspectedDisconnecting timeout");
-            Debug.LogError($"[SUSPECT] peerJoinIndex={peerJoinIndex} did not come back within {elapsedMillis}ms, recording it as disconnected (promoted={promoted}), battleState={battleState}, csharpTimerRdfId={csharpTimerRdfId}");
+            if (SteamP2PSessionManager.PeerDisconnectCause.ResyncNoAck == cause) {
+                bool settled = p2pSessionManager.MarkPeerSettled(peerJoinIndex, cause, "suspectedDisconnecting timeout");
+                Debug.LogWarning($"[SUSPECT] peerJoinIndex={peerJoinIndex} did not come back within {elapsedMillis}ms, settling with a stale-session close while keeping sends/AutoRestart enabled (settled={settled}, cause={cause}), battleState={battleState}, csharpTimerRdfId={csharpTimerRdfId}");
+            } else {
+                bool promoted = p2pSessionManager.AddDisconnectedRecord(peerJoinIndex, cause, "suspectedDisconnecting timeout");
+                Debug.LogError($"[SUSPECT] peerJoinIndex={peerJoinIndex} did not come back within {elapsedMillis}ms, recording it as disconnected (promoted={promoted}, cause={cause}), battleState={battleState}, csharpTimerRdfId={csharpTimerRdfId}");
+            }
         }
     }
 
-    // "APP_SetPlayerInactive"/"APP_SetPlayerActive" are "fetch_or"/"fetch_and" on the C++ side, so they are safe to call
-    // from the background recv loops while the main thread flips other bits; the pre-read below only decides whether
-    // anything changed, it no longer participates in the update (a get-then-"APP_SetInactiveJoinMask" pair could lose one
-    // of two concurrent updates).
-    public bool AddInactiveJoinIndexMask(in uint joinIndex) {
-        if (PbPrimitivesOverride.ROOM_STATE_IN_BATTLE == battleState) {
-            if (joinIndex == selfJoinIndex) {
-                return false;
-            }
-            ulong joinIndexMask = (1UL << (((int)joinIndex) - 1));
-            if (0 == (APP_GetInactiveJoinMask(battle) & joinIndexMask)) {
-                APP_SetPlayerInactive(battle, joinIndex);
-            }
-            return true;
-        } else {
-            return false;
+    // Native owns peer inactivity state (opaque uint32_t reason per peer + derived inactive bit); C# owns the reason
+    // table (PeerInactiveReason) and maps it to transport behavior. These wrappers only probe/transition that state.
+    public uint GetPeerInactiveReason(in uint joinIndex) {
+        if (UIntPtr.Zero == battle) {
+            return 0u;
         }
+        ulong state = APP_GetPeerInactiveState(battle, joinIndex);
+        return (PeerInactiveState.Invalid == state) ? 0u : PeerInactiveState.GetReason(state);
     }
 
-    public bool RemoveInactiveJoinIndexMask(in uint joinIndex) {
-        if (PbPrimitivesOverride.ROOM_STATE_IN_BATTLE == battleState) {
-            ulong joinIndexMask = (1UL << (((int)joinIndex) - 1));
-            if (0 < (APP_GetInactiveJoinMask(battle) & joinIndexMask)) {
-                APP_SetPlayerActive(battle, joinIndex);
+    public ulong TrySetPeerInactive(in uint joinIndex, in uint reason) {
+        return (UIntPtr.Zero == battle) ? PeerInactiveState.Invalid : APP_TrySetPeerInactive(battle, joinIndex, reason);
+    }
+
+    public ulong TryClearPeerInactive(in uint joinIndex, in uint expectedReasonMask) {
+        return (UIntPtr.Zero == battle) ? PeerInactiveState.Invalid : APP_TryClearPeerInactive(battle, joinIndex, expectedReasonMask);
+    }
+
+    public int CountPeersWithInactiveReason(in uint reason) {
+        if (UIntPtr.Zero == battle) {
+            return 0;
+        }
+        int count = 0;
+        for (int joinIndex = 1; joinIndex <= roomCapacity; ++joinIndex) {
+            ulong state = APP_GetPeerInactiveState(battle, (uint)joinIndex);
+            if (ulong.MaxValue != state && reason == (uint)(state & 0xFFFFFFFFul)) {
+                ++count;
             }
-            return true;
-        } else {
+        }
+        return count;
+    }
+
+    public int GetInactivePeerCount() {
+        if (UIntPtr.Zero == battle) {
+            return 0;
+        }
+        ulong inactiveMask = APP_GetPeerInactiveMask(battle);
+        int count = 0;
+        while (0UL != inactiveMask) {
+            inactiveMask &= (inactiveMask - 1UL);
+            ++count;
+        }
+        return count;
+    }
+
+    // Used when "ResetP2PSession"/"onLobbyEntered" reset peer availability. A mid-battle rejoin uses
+    // "FRONTEND_DirectSnatch", not "ResetStartRdf", so both the inactive bits and their opaque reasons must be cleared
+    // natively. Deliberately not gated on "ROOM_STATE_IN_BATTLE": "onLobbyEntered" runs in the rejoining state; the
+    // battle-handle guard keeps the pre-battle reset path safe.
+    public bool ClearAllPeerInactive(in string motivation) {
+        if (UIntPtr.Zero == battle) {
+            p2pSessionManager?.ResetPeerInactiveSnapshot();
             return false;
         }
+        ulong before = APP_GetPeerInactiveMask(battle);
+        APP_ClearAllPeerInactive(battle);
+        p2pSessionManager?.ResetPeerInactiveSnapshot();
+        ulong after = APP_GetPeerInactiveMask(battle);
+        if (0UL != before || 0UL != after) {
+            Debug.Log($"[REJOIN-MASK] cleared native inactive mask {before:X}->{after:X} (selfJoinIndex={selfJoinIndex}, roomCapacity={roomCapacity}): {motivation}");
+        }
+        return 0UL != before;
     }
 
     public void OnLobbyMemberRejoined(in uint joinIndex) {
@@ -382,17 +445,15 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             resyncBrakeRdfCnt = 0;
         }
         if (isCurrentLobbyOwner) {
-            produceAndBroadcastAuthoritativeDaRegularAsOwner("RejoinRefRdf", true); // [REMINDER] We're sure that by now the rejoined peer can receive LobbyChat.
+            // Reference snapshots travel on the P2P owner-signal channel, the same reliable AutoRestart path as the
+            // periodic broadcast. Keeping them off lobby chat avoids Steam's 4 KiB SendLobbyChatMsg limit entirely.
+            produceAndBroadcastAuthoritativeDaRegularAsOwner("RejoinRefRdf");
         }
     }
 
-    protected byte[] downsyncSnapshotRecvBuff = new byte[PbPrimitivesOverride.Instance.getUnderlying().FrontendWsRecvBytelength];
-
-    protected unsafe void handleSingleDownsyncSnapshotBytes(in IntPtr pData, in int bytesCnt, in int toGenIfdId) {
-        Marshal.Copy(pData, downsyncSnapshotRecvBuff, 0, bytesCnt);
-
+    protected unsafe void handleSingleDownsyncSnapshotBytes(in byte[] snapshotBytes, in int bytesCnt, in int toGenIfdId) {
         Bindings.PreemptDownsyncSnapshotBeforeMerge(downsyncSnapshotHolder, PbPrimitivesOverride.Instance.getUnderlying());
-        downsyncSnapshotHolder.MergeFrom(downsyncSnapshotRecvBuff, 0, bytesCnt); // [TODO] Reduce redundant parsing in C# by fetching parsed results from C++ interface
+        downsyncSnapshotHolder.MergeFrom(snapshotBytes, 0, bytesCnt); // [TODO] Reduce redundant parsing in C# by fetching parsed results from C++ interface
 
         switch (downsyncSnapshotHolder.Act) {
             case DownsyncAct.DaBattlePrepare:
@@ -415,6 +476,11 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 }
                 */
                 int postTimerRdfEvictedCnt = 0, postTimerRdfDelayedIfdEvictedCnt = 0;
+#if DEBUG
+                int debugPrevLcacIfdId = newLcacIfdId;
+                int debugPrevUdpLcacIfdId = newUdpLcacIfdId;
+#endif
+                fixed (byte* pData = snapshotBytes)
                 fixed (int* newChaserRdfIdPtr = &newChaserRdfId, newLcacIfdIdPtr = &newLcacIfdId, newUdpLcacIfdIdPtr = &newUdpLcacIfdId, maxPlayerInputFrontIdPtr = &maxPlayerInputFrontId, minPlayerInputFrontIdPtr = &minPlayerInputFrontId) {
                     Bindings.FRONTEND_OnDownsyncSnapshotReceived(battle, (char*)pData, bytesCnt, &postTimerRdfEvictedCnt, &postTimerRdfDelayedIfdEvictedCnt, newChaserRdfIdPtr, newLcacIfdIdPtr, newUdpLcacIfdIdPtr, maxPlayerInputFrontIdPtr, minPlayerInputFrontIdPtr);
 
@@ -422,6 +488,14 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                         SteamNetworkDoctor.Instance.LogForceResyncImmediatePump();
                     }
                 }
+#if DEBUG
+                if (!p2pSessionManager.GetIsCurrentLobbyOwner()) {
+                    uint debugOwnerJoinIndex = p2pSessionManager.GetJoinIndexInLobby(p2pSessionManager.GetCurrentLobbyOwnerId().m_SteamID);
+                    if (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != debugOwnerJoinIndex) {
+                        Debug.Log($"[RESYNC-TRACE] DaRegular applied from ownerJoinIndex={debugOwnerJoinIndex}: lcac {debugPrevLcacIfdId}->{newLcacIfdId}, udpLcac {debugPrevUdpLcacIfdId}->{newUdpLcacIfdId}, settled={p2pSessionManager.IsPeerSettled(debugOwnerJoinIndex)}, disconnected={p2pSessionManager.IsPeerDisconnected(debugOwnerJoinIndex)}, brake={resyncTimerGapBrake}, gaveUp={resyncBrakeGaveUp}");
+                    }
+                }
+#endif
 
                 if (null != ifdBatch && 0 < ifdBatch.Count) {
                     var firstIfdId = downsyncSnapshotHolder.StIfdId;
@@ -461,12 +535,15 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
     }
 
-    protected byte[] localRecvBytes = new byte[PbPrimitivesOverride.Instance.getUnderlying().FrontendWsRecvBytelength];
-
     protected unsafe void pollAndHandleFromOwnerRecvBuffer(int* pTimerRdfId, int* pNewChaserRdfId, int* pChaserRdfIdLowerBound, int* pToGenIfdId, int* pLocalRequiredIfdId) {
-        while (p2pSessionManager.DequeLocalDownsyncSnapshotBytesBuffer(out localRecvBytes)) {
-            fixed (byte* pData = localRecvBytes) {
-                handleSingleDownsyncSnapshotBytes((IntPtr)pData, localRecvBytes.Length, *pToGenIfdId);
+        while (p2pSessionManager.DequeLocalDownsyncSnapshotBytesBuffer(out byte[] recvBytes, out int recvBytesCnt, out uint fromJoinIndex)) {
+            try {
+                if (0u != fromJoinIndex) {
+                    p2pSessionManager.ClearInBattleUnavailableOnInboundTraffic(fromJoinIndex, "downsyncSnapshotRecv");
+                }
+                handleSingleDownsyncSnapshotBytes(recvBytes, recvBytesCnt, *pToGenIfdId);
+            } finally {
+                p2pSessionManager.ReturnDownsyncSnapshotBuffer(recvBytes);
             }
         }
 
@@ -488,12 +565,22 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         int messageCount = 0;
         int realtimeUdpLcacIfdId = oldUdpLcacIfdId;
 
-        while (p2pSessionManager.DequeLocalUpsyncSnapshotBytesBuffer(out localRecvBytes)) {
-            fixed (byte* pData = localRecvBytes) {
-                handleSingleUpsyncSnapshotBytes((IntPtr)pData, localRecvBytes.Length);
-                SteamNetworkDoctor.Instance.LogUpsyncSnapshot(i: realtimeUdpLcacIfdId, j: newUdpLcacIfdId);
-                realtimeUdpLcacIfdId = newUdpLcacIfdId;
-                ++messageCount;
+        while (p2pSessionManager.DequeLocalUpsyncSnapshotBytesBuffer(out byte[] recvBytes, out int recvBytesCnt, out uint fromJoinIndex)) {
+            try {
+                if (p2pSessionManager.TryHandleRecoveryProbeInbound(recvBytes, recvBytesCnt, fromJoinIndex, "upsyncSnapshotRecv")) {
+                    continue;
+                }
+                if (0u != fromJoinIndex) {
+                    p2pSessionManager.RemoveDisconnectedRecord(fromJoinIndex, "upsyncSnapshotRecv");
+                }
+                fixed (byte* pData = recvBytes) {
+                    handleSingleUpsyncSnapshotBytes((IntPtr)pData, recvBytesCnt);
+                    SteamNetworkDoctor.Instance.LogUpsyncSnapshot(i: realtimeUdpLcacIfdId, j: newUdpLcacIfdId);
+                    realtimeUdpLcacIfdId = newUdpLcacIfdId;
+                    ++messageCount;
+                }
+            } finally {
+                p2pSessionManager.ReturnUpsyncSnapshotBuffer(recvBytes);
             }
         }
 
@@ -531,8 +618,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
     Deliberately NOT advancing "lastSentIfdId" here: that field belongs to the regular send path.
     */
-    protected unsafe void trySendResyncRetransmit(in int refRdfId, in int toGenIfdId) {
-        if (0 <= resyncLastRetransmitRdfId && refRdfId < resyncLastRetransmitRdfId + RESYNC_RETRANSMIT_INTERVAL_RDF) {
+    protected unsafe void trySendResyncRetransmit(in int toGenIfdId) {
+        if (0.0f <= resyncLastRetransmitAtRealtime && (Time.realtimeSinceStartup - resyncLastRetransmitAtRealtime) < RESYNC_RETRANSMIT_INTERVAL_SECONDS) {
             return;
         }
         if (0 > toGenIfdId) {
@@ -550,23 +637,37 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         if (stIfdId + windowIfd < edIfdId) {
             edIfdId = stIfdId + windowIfd - 1;
         }
-        upsyncSnapshotReqBufferBytesCnt = pbBufferSizeLimit;
-        fixed (byte* upsyncSnapshotPtr = upsyncSnapshotReqBuffer)
-        fixed (long* outBytesCntPtr = &upsyncSnapshotReqBufferBytesCnt) {
-            int actualLastIfdInBatch = -1;
-            FRONTEND_ProduceUpsyncSnapshotRequest(battle, upsyncSeqNo++, stIfdId, edIfdId + 1, &actualLastIfdInBatch, (char*)upsyncSnapshotPtr, outBytesCntPtr);
-            resyncLastRetransmitRdfId = refRdfId;
-            if (0 < upsyncSnapshotReqBufferBytesCnt) {
-                byte[] copiedBytes = new byte[(int)upsyncSnapshotReqBufferBytesCnt];
-                Buffer.BlockCopy(upsyncSnapshotReqBuffer, 0, copiedBytes, 0, copiedBytes.Length);
-                p2pSessionManager.EnqueSenderBuffer(copiedBytes);
-                ++resyncRetransmitSentCnt;
-                resyncRetransmitLastBytes = copiedBytes.Length;
-                resyncRetransmitLastStIfdId = stIfdId;
-                resyncRetransmitLastEdIfdId = actualLastIfdInBatch;
-                //Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC] retransmitted self cmds for ifd[{stIfdId}, {actualLastIfdInBatch}], bytesCnt={copiedBytes.Length}, toGenIfdId={toGenIfdId}");
-            } else {
-                ++resyncRetransmitEmptyCnt;
+        byte[] snapshotBytes = p2pSessionManager.RentUpsyncSnapshotBuffer(SteamP2PSessionManager.UPSYNC_SNAPSHOT_BUFFER_BYTES);
+        long snapshotBytesCnt = SteamP2PSessionManager.UPSYNC_SNAPSHOT_BUFFER_BYTES;
+        long* snapshotBytesCntPtr = &snapshotBytesCnt;
+        bool enqueued = false;
+        try {
+            fixed (byte* snapshotBytesPtr = snapshotBytes) {
+                int actualLastIfdInBatch = -1;
+                FRONTEND_ProduceUpsyncSnapshotRequest(battle, upsyncSeqNo++, stIfdId, edIfdId + 1, &actualLastIfdInBatch, (char*)snapshotBytesPtr, snapshotBytesCntPtr);
+                resyncLastRetransmitAtRealtime = Time.realtimeSinceStartup;
+                if (0 < snapshotBytesCnt) {
+                    int bytesCnt = (int)snapshotBytesCnt;
+                    p2pSessionManager.EnqueSenderBuffer(snapshotBytes, bytesCnt);
+                    enqueued = true;
+                    ++resyncRetransmitSentCnt;
+                    resyncRetransmitLastBytes = bytesCnt;
+                    resyncRetransmitLastStIfdId = stIfdId;
+                    resyncRetransmitLastEdIfdId = actualLastIfdInBatch;
+#if DEBUG
+                    Debug.Log($"[RESYNC-TRACE] replay #{resyncRetransmitSentCnt} ifd=[{stIfdId}, {actualLastIfdInBatch}] bytes={bytesCnt} toGenIfdId={toGenIfdId} intervalMs={RESYNC_RETRANSMIT_INTERVAL_SECONDS * 1000.0f:F0}");
+#endif
+                    //Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC] retransmitted self cmds for ifd[{stIfdId}, {actualLastIfdInBatch}], bytesCnt={bytesCnt}, toGenIfdId={toGenIfdId}");
+                } else {
+                    ++resyncRetransmitEmptyCnt;
+#if DEBUG
+                    Debug.Log($"[RESYNC-TRACE] replay empty #{resyncRetransmitEmptyCnt} ifd=[{stIfdId}, {edIfdId}] toGenIfdId={toGenIfdId} intervalMs={RESYNC_RETRANSMIT_INTERVAL_SECONDS * 1000.0f:F0}");
+#endif
+                }
+            }
+        } finally {
+            if (!enqueued) {
+                p2pSessionManager.ReturnUpsyncSnapshotBuffer(snapshotBytes);
             }
         }
     }
@@ -646,6 +747,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             configConsts.CharacterConfigs.Add(pair.Key, cc);
         }
         configConsts.SkillConfigs.Add(PbSkillsOverride.Instance.getUnderlying());
+        configConsts.BuffConfigs.Add(PbBuffsOverride.Instance.getUnderlying());
+        configConsts.DebuffConfigs.Add(PbDebuffsOverride.Instance.getUnderlying());
         configConsts.TriggerConfigs.Add(PbTriggersOverride.Instance.getUnderlying());
         configConsts.TrapConfigs.Add(PbTrapsOverride.Instance.getUnderlying());
         configConsts.PickableConfigs.Add(PbPickablesOverride.Instance.getUnderlying());
@@ -696,6 +799,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
 
         p2pSessionManager.SetLockedLobbyMemberBindingsWhenWaiting(prepareSignal.PeerSteamBindingList);
+        // Clear stale inactive state before PunchPeers; otherwise a peer that left during WAITING can
+        // gate its own opening hole punch through the leftover snapshot.
+        ClearAllPeerInactive($"{GetType()}.prepareForBattle");
         p2pSessionManager.PunchPeers();
 
         var speciesIdList = new uint[roomCapacity];
@@ -703,6 +809,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             speciesIdList[i] = prepareSignal.PeerSteamBindingList[i].ChSpeciesId;
         }
         frameLogEnabled = downsyncSnapshotHolder.PrepareInfo.FrameLogEnabled;
+        frameLogDumped = false;
         Bindings.APP_SetFrameLogEnabled(battle, frameLogEnabled);
         resetCurrentMatch(downsyncSnapshotHolder.PrepareInfo.StageName);
         preallocateFrontendOnlyHolders();
@@ -710,24 +817,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         cachedWsReqForStartRdf = createSelfParsedStartRdf(speciesIdList);
         seedArenaSkillTreeStates(cachedWsReqForStartRdf);
 
-        int colorSwapRuleOrder = 1;
         foreach (var player in cachedWsReqForStartRdf.SelfParsedRdf.Players) {
             if (player.JoinIndex == selfJoinIndex) {
                 selfPlayerInfo.BulletTeamId = player.Chd.BulletTeamId;
-            }
-            var playerUd = APP_CalcPlayerUserData(player.JoinIndex);
-            var speciesId = player.Chd.SpeciesId;
-            if (characterUdToColorSwapRuleLock.ContainsKey(playerUd)) {
-                colorSwapRuleOrder = characterUdToColorSwapRuleLock[playerUd];
-            } else if (playerSpeciesIdOccurrenceCnt.ContainsKey(speciesId)) {
-                colorSwapRuleOrder += playerSpeciesIdOccurrenceCnt[speciesId];
-            }
-
-            characterUdToColorSwapRuleLock[playerUd] = colorSwapRuleOrder;
-            if (playerSpeciesIdOccurrenceCnt.ContainsKey(speciesId)) {
-                playerSpeciesIdOccurrenceCnt[speciesId] += 1;
-            } else {
-                playerSpeciesIdOccurrenceCnt[speciesId] = 1;
             }
         }
 
@@ -756,6 +848,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             Bindings.APP_GetRdfBufferBounds(battle, &preparedStRdfId, &preparedEdRdfId);
             Debug.Log($"[DaBattlePrepare] Now preparedStRdfId={preparedStRdfId}, preparedEdRdfId={preparedEdRdfId}");
         }
+        p2pSessionManager?.ResetPeerInactiveSnapshot();
 
         rejoinPrompt.SetCallbacks(this, uiSoundSource, () => {
 
@@ -830,23 +923,12 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     public unsafe void OnBattleStopped(in string motivation) {
         Debug.LogWarning($"Beginning Steam{GetType()}.OnBattleStopped: {motivation}, thread ud={Thread.CurrentThread.ManagedThreadId}.");
         // Reference https://docs.unity3d.com/ScriptReference/Application-persistentDataPath.html
-        if (frameLogEnabled && UIntPtr.Zero != battle) {
-            try {
-                int stRdfId = 0, edRdfId = 0;
-                Bindings.APP_GetRdfBufferBounds(battle, &stRdfId, &edRdfId);
-                if (0 < edRdfId) {
-                    FrameLogPrinter.wrapUpFrameLogs(battle, stRdfId, edRdfId, false, Application.persistentDataPath, $"p{selfJoinIndex}-jolt-{DateTime.Now.ToString("yyyy_MM_ddTHH_mm_ss")}.log");
-                    Debug.Log($"Frame log written with stRdfId={stRdfId}, edRdfId={edRdfId}");
-                }
-            } catch (Exception e) {
-                Debug.LogError($"Error occurred when wrapUpFrameLogs with battle={battle:X}: {e.StackTrace}");
-            }
-
-        }
+        dumpFrameLogIfNeeded();
 
         autoRejoinQuota = DEFAULT_AUTO_REJOIN_QUOTA;
         cleanupNetworkSessionsReentrantSafe(); // Make sure that all resources are properly deallocated
         base.onBattleStopped();
+        p2pSessionManager?.ResetPeerInactiveSnapshot();
         if (null != readyGoPanel) {
             readyGoPanel.resetCountdown();
         }
@@ -861,6 +943,23 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
 
         Debug.LogWarning($"Ending {GetType()}.OnBattleStopped: thread ud={Thread.CurrentThread.ManagedThreadId}.");
+    }
+
+    protected unsafe void dumpFrameLogIfNeeded() {
+        if (!frameLogEnabled || UIntPtr.Zero == battle || frameLogDumped) {
+            return;
+        }
+        try {
+            int stRdfId = 0, edRdfId = 0;
+            Bindings.APP_GetRdfBufferBounds(battle, &stRdfId, &edRdfId);
+            if (0 < edRdfId) {
+                FrameLogPrinter.wrapUpFrameLogs(battle, stRdfId, edRdfId, false, Application.persistentDataPath, $"p{selfJoinIndex}-jolt-{DateTime.Now.ToString("yyyy_MM_ddTHH_mm_ss")}.log");
+                frameLogDumped = true;
+                Debug.Log($"Frame log written with stRdfId={stRdfId}, edRdfId={edRdfId}");
+            }
+        } catch (Exception e) {
+            Debug.LogError($"Error occurred when wrapUpFrameLogs with battle={battle:X}: {e.StackTrace}");
+        }
     }
 
     /*
@@ -881,36 +980,47 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     front, that predicted tail is deliberately broadcast as authoritative -- do not "cap" it to all-confirmed without
     changing this model.
     */
-    protected unsafe bool produceAndBroadcastAuthoritativeDaRegularAsOwner(in string motivation, in bool byLobbyChat) {
-        outgoingDownsyncSnapshotBytesCnt = pbBufferSizeLimit;
-        int outgoingRefRdfId = -1;
-        fixed (byte* outgoingDownsyncSnapshotBytesPtr = outgoingDownsyncSnapshotBytes)
-        fixed (long* outgoingDownsyncSnapshotBytesCntPtr = &outgoingDownsyncSnapshotBytesCnt) {
-            bool produced = Bindings.FRONTEND_ProduceDownsyncSnapshot(battle, (char*)outgoingDownsyncSnapshotBytesPtr, outgoingDownsyncSnapshotBytesCntPtr, &outgoingRefRdfId);
-            if (produced && 0 < outgoingDownsyncSnapshotBytesCnt) {
-                byte[] copiedBytes = new byte[(int)outgoingDownsyncSnapshotBytesCnt];
-                Buffer.BlockCopy(outgoingDownsyncSnapshotBytes, 0, copiedBytes, 0, copiedBytes.Length);
-                broadcastDaRegularAsOwner(copiedBytes, outgoingRefRdfId, byLobbyChat, motivation);
-                return true;
+    protected unsafe bool produceAndBroadcastAuthoritativeDaRegularAsOwner(in string motivation) {
+        // Count every attempt for scheduling, including producer failures. Otherwise an initial-ref failure would
+        // rerun this every FixedUpdate.
+        lastRefBroadcastAttemptAtTimerRdfIdAsOwner = csharpTimerRdfId;
+        byte[] snapshotBytes = p2pSessionManager.RentDownsyncSnapshotBuffer(OUTGOING_DOWNSYNC_SNAPSHOT_BUFFER_BYTES);
+        long snapshotBytesCnt = OUTGOING_DOWNSYNC_SNAPSHOT_BUFFER_BYTES;
+        long* snapshotBytesCntPtr = &snapshotBytesCnt;
+        int refRdfId = -1;
+        bool broadcastAttempted = false;
+        try {
+            fixed (byte* snapshotBytesPtr = snapshotBytes) {
+                bool produced = Bindings.FRONTEND_ProduceDownsyncSnapshot(battle, (char*)snapshotBytesPtr, snapshotBytesCntPtr, &refRdfId);
+                if (produced && 0 < snapshotBytesCnt) {
+                    broadcastAttempted = true;
+                    return broadcastDaRegularAsOwner(snapshotBytes, (int)snapshotBytesCnt, refRdfId, motivation);
+                }
+                Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId}, failed to produce DaRegular (refRdfId={refRdfId}, limit={OUTGOING_DOWNSYNC_SNAPSHOT_BUFFER_BYTES}, bytes={snapshotBytesCnt}): {motivation}; next reference attempt is scheduled after {REF_RDF_ID_INTERVAL_RDF_CNT} rdf");
+                return false;
             }
-            return false;
+        } finally {
+            // "broadcastDaRegularAsOwner" owns the return/transfer decision once it is called; producer failures
+            // and native throws still have to give the slot back here.
+            if (!broadcastAttempted) {
+                p2pSessionManager.ReturnDownsyncSnapshotBuffer(snapshotBytes);
+            }
         }
     }
 
-    protected unsafe bool broadcastDaRegularAsOwner(in byte[] toSendBytes, in int refRdfId, in bool byLobbyChat, in string motivation) {
+    protected bool broadcastDaRegularAsOwner(in byte[] toSendBytes, in int bytesCnt, in int refRdfId, in string motivation) {
         if (refRdfId < lastSentRefRdfIdAsOwner) {
+            p2pSessionManager.ReturnDownsyncSnapshotBuffer(toSendBytes);
             return false;
         }
-        if (byLobbyChat) {
-            SteamMatchmaking.SendLobbyChatMsg(p2pSessionManager.GetCurrentLobbyId(), toSendBytes, toSendBytes.Length);
-        } else {
-            fixed (byte* rdfFetchBufferPtr = rdfFetchBuffer, ifdFetchBufferPtr = ifdFetchBuffer) {
-                p2pSessionManager.EnqueOwnerSignalSenderBuffer(toSendBytes);
-            }
+        try {
+            p2pSessionManager.EnqueOwnerSignalSenderBuffer(toSendBytes, bytesCnt);
+        } catch {
+            p2pSessionManager.ReturnDownsyncSnapshotBuffer(toSendBytes);
+            throw;
         }
 
         if (refRdfId > lastSentRefRdfIdAsOwner) {
-            lastSentRefRdfAtTimerRdfIdAsOwner = csharpTimerRdfId;
             lastSentRefRdfIdAsOwner = refRdfId;
         }
 
@@ -950,8 +1060,6 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             return;
         }
 
-        sweepSuspectedDisconnectingPeers();
-
         int timerRdfId = -1, chaserRdfIdLowerBound = -1, oldLcacIfdId = -1, oldUdpLcacIfdId = -1, toGenIfdId = -1, localRequiredIfdId = -1;
         bool inFrozenGracePeriod = (frozenRdfCount >= frozenRdfCountLimit);
         ifdFrontShouldFreeze = false;
@@ -967,7 +1075,12 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
             pollAndHandleUdpRecvBuffer(oldUdpLcacIfdId);
 
-            // "Freezing" is mainly for "self input & rdfId progress", thus handled in "FixedUpdate()" instead.
+            // Drain inbound recovery evidence before deciding whether a suspicion timed out this frame.
+            sweepSuspectedDisconnectingPeers();
+
+            p2pSessionManager.MaybeEnqueRecoveryProbes();
+
+            // "Freezing" is mainly for "self input & rdfId progress", thus handled in "FixedUpdate()" instead.
         }
 
         if (0 > csharpTimerRdfId) {
@@ -1045,7 +1158,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 }
                 int chaserRdfIdValueNow = newChaserRdfId;
                 if (!acLagShouldLockStep) {
-                    var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: freezeIfdLagThreshold, p2pSessionManager.GetDisconnectedPeerJoinIndicesCount());
+                    var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: freezeIfdLagThreshold, p2pSessionManager.GetUnavailablePeerJoinIndicesCount());
                     int acIfdLag = (localRequiredIfdId - newLcacIfdId);
                     if (0 > acIfdLag) {
                         acIfdLag = 0;
@@ -1058,7 +1171,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     // [RESYNC] See the comment block above "RESYNC_ENGAGE_RDF". "ifdLag" is measured in ifd ids
                     // (2 rdf == 33.3ms at the runtime input scale), so it is the host's battle-clock distance in disguise; an engage
                     // threshold of 2s keeps ordinary prediction latency from being mistaken for a clock skew.
-                    bool resyncPeerConnected = (p2pSessionManager.GetDisconnectedPeerJoinIndicesCount() + 1 < roomCapacity);
+                    // A peer that left or was settled after an in-battle timeout must stop the brake and let this survivor run free.
+                    bool resyncPeerConnected = (p2pSessionManager.GetUnavailablePeerJoinIndicesCount() + 1 < roomCapacity);
                     bool resyncSelfIsOwner = p2pSessionManager.GetIsCurrentLobbyOwner();
                     byte selfIsOwnerAsByte = (byte)(resyncSelfIsOwner ? 1 : 0);
                     if (resyncLastObservedSelfIsOwner != selfIsOwnerAsByte) {
@@ -1096,7 +1210,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                         resyncTimerGapBrake = true;
                         resyncBrakeRdfCnt = 0;
                         resyncWaitLogRdfCnt = 0;
-                        resyncLastRetransmitRdfId = -1;
+                        resyncLastRetransmitAtRealtime = -1.0f;
                         resyncLastUdpLcacAdvanceAtRealtime = Time.realtimeSinceStartup;
                         resyncRetransmitSentCnt = 0;
                         resyncRetransmitEmptyCnt = 0;
@@ -1160,7 +1274,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             // the brake and re-punch, and let "sweepSuspectedDisconnectingPeers" decide when the peer is really gone.
             if (resyncTimerGapBrake && 0 < resyncRetransmitSentCnt && RESYNC_NO_ACK_TIMEOUT_MILLIS <= (Time.realtimeSinceStartup - resyncLastUdpLcacAdvanceAtRealtime) * 1000.0f) {
                 uint hostJoinIndex = p2pSessionManager.GetJoinIndexInLobby(p2pSessionManager.GetCurrentLobbyOwnerId().m_SteamID);
-                bool newlySuspected = (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != hostJoinIndex) && p2pSessionManager.MarkPeerSuspectedDisconnecting(hostJoinIndex, "resyncNoAckDeadManSwitch");
+                bool newlySuspected = (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != hostJoinIndex) && p2pSessionManager.MarkPeerSuspectedDisconnecting(hostJoinIndex, SteamP2PSessionManager.PeerDisconnectCause.ResyncNoAck, "resyncNoAckDeadManSwitch");
                 if (newlySuspected) {
                     p2pSessionManager.PunchPeers();
                 }
@@ -1179,7 +1293,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     frozenRdfCount = 0;
                     frozenGracingRdfCnt = 0;
                     SteamNetworkDoctor.Instance.LogIfdFrontLockedStepCnt();
-                    trySendResyncRetransmit(csharpTimerRdfId, toGenIfdId);
+                    trySendResyncRetransmit(toGenIfdId);
                     if (resyncLogEnabled) {
                         ++resyncWaitLogRdfCnt;
                         if (resyncWaitLogRdfCnt >= RESYNC_WAIT_LOG_INTERVAL_RDF) {
@@ -1202,7 +1316,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     // the freeze has lasted long enough to look like a real hole rather than a transient hiccup --
                     // this is what lets the other peer confirm our frames and release whichever of us is stuck.
                     if (frozenRdfCount >= RESYNC_RETRANSMIT_MIN_FROZEN_RDF) {
-                        trySendResyncRetransmit(csharpTimerRdfId, toGenIfdId);
+                        trySendResyncRetransmit(toGenIfdId);
                     }
                     if (!inFrozenGracePeriod && frozenRdfCount + 1 >= frozenRdfCountLimit) {
                         //startFrozenGracePeriod($"ifdLag={networkInfoPanel.ifdLagValue.text}, ifdFrontShouldFreeze={ifdFrontShouldFreeze}, frozenRdfCount={frozenRdfCount}");
@@ -1210,8 +1324,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     }
                     ++frozenRdfCount;
                     if (p2pSessionManager.GetIsCurrentLobbyOwner() && frozenRdfCountDaRegularBroadcastingThreshold == frozenRdfCount) {
-                        if (-1 != lastSentRefRdfAtTimerRdfIdAsOwner) {
-                            produceAndBroadcastAuthoritativeDaRegularAsOwner("", false); // For breaking "lag-induced-freezing avalanche across all players"
+                        if (-1 != lastRefBroadcastAttemptAtTimerRdfIdAsOwner) {
+                            produceAndBroadcastAuthoritativeDaRegularAsOwner(""); // For breaking "lag-induced-freezing avalanche across all players"
                         }
                     }
                 } else {
@@ -1237,7 +1351,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 }
             }
 
-            var currSelfInput = null == iptmgr ? 0 : iptmgr.GetEncodedInput();
+            // Forward cursor only: rollback/chase replays natively from "ifdBuffer" and never re-enters this encode.
+            var currSelfInput = null == iptmgr ? 0 : iptmgr.GetEncodedInput(timerRdfId);
             int rdfBufferStRdfId = 0, rdfBufferEdRdfId = 0;
 
             bool toGenIfdSelfConfirmed = false;
@@ -1266,10 +1381,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 FRONTEND_Step(battle);
 
                 if (p2pSessionManager.GetIsCurrentLobbyOwner()) {
-                    if (-1 == lastSentRefRdfAtTimerRdfIdAsOwner && csharpTimerRdfId > (REF_RDF_ID_INTERVAL_RDF_CNT << 1)) {
-                        produceAndBroadcastAuthoritativeDaRegularAsOwner("", true);
-                    } else if (csharpTimerRdfId > (lastSentRefRdfAtTimerRdfIdAsOwner + REF_RDF_ID_INTERVAL_RDF_CNT)) {
-                        produceAndBroadcastAuthoritativeDaRegularAsOwner("", false);
+                    bool initialRefDue = (-1 == lastRefBroadcastAttemptAtTimerRdfIdAsOwner) && (csharpTimerRdfId > (REF_RDF_ID_INTERVAL_RDF_CNT << 1));
+                    bool periodicRefDue = (-1 != lastRefBroadcastAttemptAtTimerRdfIdAsOwner) && (csharpTimerRdfId > (lastRefBroadcastAttemptAtTimerRdfIdAsOwner + REF_RDF_ID_INTERVAL_RDF_CNT));
+                    if (initialRefDue || periodicRefDue) {
+                        produceAndBroadcastAuthoritativeDaRegularAsOwner("");
                     }
                 }
 
@@ -1328,27 +1443,35 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 lastSentIfdId = newLcacIfdId;
             }
             if (lastSentIfdId < toGenIfdId) {
-                upsyncSnapshotReqBufferBytesCnt = pbBufferSizeLimit;
-                fixed (byte* upsyncSnapshotPtr = upsyncSnapshotReqBuffer)
-                fixed (long* outBytesCntPtr = &upsyncSnapshotReqBufferBytesCnt) {
-                    int proposedBatchIfdIdSt = lastSentIfdId + 1;
-                    int proposedBatchIfdIdEd = toGenIfdId + 1;
-                    int actualLastIfdInBatch = -1;
-                    FRONTEND_ProduceUpsyncSnapshotRequest(battle, upsyncSeqNo++, proposedBatchIfdIdSt, proposedBatchIfdIdEd, &actualLastIfdInBatch, (char*)upsyncSnapshotPtr, outBytesCntPtr);
-                    if (0 < upsyncSnapshotReqBufferBytesCnt) {
-                        if (newLcacIfdId < actualLastIfdInBatch) {
-                            byte[] copiedBytes = new byte[(int)upsyncSnapshotReqBufferBytesCnt];
-                            Buffer.BlockCopy(upsyncSnapshotReqBuffer, 0, copiedBytes, 0, copiedBytes.Length);
-                            p2pSessionManager.EnqueSenderBuffer(copiedBytes);
-                        } else {
-                            // else no need to waste bandwidth in sending an already all-confirmed "UpsyncSnapshot".
-                            Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, lastSentIfdId={lastSentIfdId}, toGenIfdId={toGenIfdId}, newLcacIfdId={newLcacIfdId}, actualLastIfdInBatch={actualLastIfdInBatch}, newUdpLcacIfdId={newUdpLcacIfdId}: skip sending (but still log sending rate for reference)");
-                        }
+                byte[] snapshotBytes = p2pSessionManager.RentUpsyncSnapshotBuffer(SteamP2PSessionManager.UPSYNC_SNAPSHOT_BUFFER_BYTES);
+                long snapshotBytesCnt = SteamP2PSessionManager.UPSYNC_SNAPSHOT_BUFFER_BYTES;
+                long* snapshotBytesCntPtr = &snapshotBytesCnt;
+                bool enqueued = false;
+                try {
+                    fixed (byte* snapshotBytesPtr = snapshotBytes) {
+                        int proposedBatchIfdIdSt = lastSentIfdId + 1;
+                        int proposedBatchIfdIdEd = toGenIfdId + 1;
+                        int actualLastIfdInBatch = -1;
+                        FRONTEND_ProduceUpsyncSnapshotRequest(battle, upsyncSeqNo++, proposedBatchIfdIdSt, proposedBatchIfdIdEd, &actualLastIfdInBatch, (char*)snapshotBytesPtr, snapshotBytesCntPtr);
+                        if (0 < snapshotBytesCnt) {
+                            if (newLcacIfdId < actualLastIfdInBatch) {
+                                int bytesCnt = (int)snapshotBytesCnt;
+                                p2pSessionManager.EnqueSenderBuffer(snapshotBytes, bytesCnt);
+                                enqueued = true;
+                            } else {
+                                // else no need to waste bandwidth in sending an already all-confirmed "UpsyncSnapshot".
+                                Debug.Log($"@csharpTimerRdfId={csharpTimerRdfId}, lastSentIfdId={lastSentIfdId}, toGenIfdId={toGenIfdId}, newLcacIfdId={newLcacIfdId}, actualLastIfdInBatch={actualLastIfdInBatch}, newUdpLcacIfdId={newUdpLcacIfdId}: skip sending (but still log sending rate for reference)");
+                            }
 
-                        lastSentIfdId = actualLastIfdInBatch;
-                        SteamNetworkDoctor.Instance.LogSending(proposedBatchIfdIdSt, proposedBatchIfdIdEd);
-                    } else if (toGenIfdSelfConfirmed) {
-                        Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId}, upsyncSnapshotReqBufferBytesCnt=0 while toGenIfdSelfConfirmed=true, couldn't send for lastSentIfdId={lastSentIfdId}, toGenIfdId={toGenIfdId}, newLcacIfdId={newLcacIfdId}, actualLastIfdInBatch={actualLastIfdInBatch}, newUdpLcacIfdId={newUdpLcacIfdId}");
+                            lastSentIfdId = actualLastIfdInBatch;
+                            SteamNetworkDoctor.Instance.LogSending(proposedBatchIfdIdSt, proposedBatchIfdIdEd);
+                        } else if (toGenIfdSelfConfirmed) {
+                            Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId}, produced 0 bytes while toGenIfdSelfConfirmed=true, couldn't send for lastSentIfdId={lastSentIfdId}, toGenIfdId={toGenIfdId}, newLcacIfdId={newLcacIfdId}, actualLastIfdInBatch={actualLastIfdInBatch}, newUdpLcacIfdId={newUdpLcacIfdId}");
+                        }
+                    }
+                } finally {
+                    if (!enqueued) {
+                        p2pSessionManager.ReturnUpsyncSnapshotBuffer(snapshotBytes);
                     }
                 }
             } else {
@@ -1356,7 +1479,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             }
 
             {
-                var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: slowDownIfdLagThreshold, p2pSessionManager.GetDisconnectedPeerJoinIndicesCount());
+                var (tooFastOrNot, ifdLag, sendingFps, peerUpsyncFps, rollbackFrames, ifdFrontLockedStepsCnt) = SteamNetworkDoctor.Instance.IsTooFast(roomCapacity, selfJoinIndexInt, maxPlayerInputFrontId, minPlayerInputFrontId: newUdpLcacIfdId, ifdLagTolerance: slowDownIfdLagThreshold, p2pSessionManager.GetUnavailablePeerJoinIndicesCount());
 
                 ifdFrontShouldLockStep = tooFastOrNot;
                 if (inFrozenGracePeriod && ifdFrontShouldLockStep) {
@@ -1419,11 +1542,12 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         battleResultIsSet = false;
 
         // Reset lockstep and the per-match resync state
+        frameLogDumped = false;
         ifdFrontShouldLockStep = false;
         ifdFrontShouldFreeze = false;
         resyncTimerGapBrake = false;
         resyncBrakeRdfCnt = 0;
-        resyncLastRetransmitRdfId = -1;
+        resyncLastRetransmitAtRealtime = -1.0f;
         resyncBrakeGaveUp = false;
         resyncLastObservedSelfIsOwner = 255;
         resyncLastObservedUdpLcacIfdId = -2;
@@ -1437,7 +1561,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         maxPlayerInputFrontId = 0;
         minPlayerInputFrontId = 0;
         lastSentRefRdfIdAsOwner = -1;
-        lastSentRefRdfAtTimerRdfIdAsOwner = -1;
+        lastRefBroadcastAttemptAtTimerRdfIdAsOwner = -1;
         timerEndedRdfDerivedFromAllConfirmedInputFrameDownsync = false;
         timeoutMillisAwaitingLastAllConfirmedInputFrameDownsync = DEFAULT_TIMEOUT_FOR_LAST_ALL_CONFIRMED_IFD;
 
@@ -1488,15 +1612,19 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     }
                 } else {
                     // "Task.Dispose()" on a still-running Task throws "InvalidOperationException", so it is skipped here;
-                    // calling it anyway would abort teardown mid-way. The wait itself is best-effort (the loops normally
-                    // exit within the 512ms "senderBuffer.TryTake" timeout), hence the loud log rather than silence.
-                    Debug.LogError($"{GetType()}.cleanupNetworkSessionsReentrantSafe, p2pSessionTask still running after 3000ms (status={p2pSessionTask.Status}), Task.Dispose() skipped: a recv loop may still be touching the battle handle");
+                    // calling it anyway would abort teardown mid-way. Background loops do not read the battle handle,
+                    // so the remaining hazard is shared session state rather than a use-after-free; keep the loud log.
+                    Debug.LogError($"{GetType()}.cleanupNetworkSessionsReentrantSafe, p2pSessionTask still running after 3000ms (status={p2pSessionTask.Status}), Task.Dispose() skipped: background loops may still touch shared session state");
                 }
             }
             p2pSessionTask = null;
         }
 
         p2pSessionManager.LeaveCurrentLobbyReentrantSafe();
+        // The sender task can enqueue its owner self-loopback after the receiver's finally has already drained the
+        // queue; clear once more after the teardown wait so no snapshot slot survives into the next battle on a
+        // reused MapController.
+        p2pSessionManager.ClearLocalBufferedSnapshots();
     }
 
     protected void showCharacterSelection() {
@@ -1536,6 +1664,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
     }
 
+    protected override bool useArenaReflectingPoolRehearsal => true;
+
     public override void OnSettingsClicked() {
         if (PbPrimitivesOverride.ROOM_STATE_IN_BATTLE != battleState) return;
         arenaModeSettings.ToggleUIInteractability(true);
@@ -1557,11 +1687,12 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
     protected void OnApplicationQuit() {
         Debug.LogWarning($"{GetType()}.OnApplicationQuit#1");
+        dumpFrameLogIfNeeded();
 
         // Cancel and join the p2p loops before the battle handles die: Unity calls "OnApplicationQuit" before
-        // "OnDestroy", and "OnDestroy" then skips its own destroy, so this is the only ordering that waits for the recv
-        // loops here -- a recv loop still inside "RemoveInactiveJoinIndexMask" after "APP_DestroyBattle" is a
-        // use-after-free.
+        // "OnDestroy", and "OnDestroy" then skips its own destroy. The loops no longer read the native battle
+        // handle (they use PeerInactiveSnapshot), but the join still keeps old loops from overlapping the shared
+        // session state of a restarted session.
         cleanupNetworkSessionsReentrantSafe();
 
         if (UIntPtr.Zero != battle) {

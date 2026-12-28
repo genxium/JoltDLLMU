@@ -7,10 +7,14 @@ namespace Assets.Scripts.MapParser {
         public OptionalUlong forceCtrlCmd;
         public uint activatesCameraBoundId;
 
-        // [NOTE] Foreground fade feature, scoped to ONE trigger and ONE tile layer: when this trigger fires, the
-        // referenced tilemap fades out while the player stands inside camera bound "labCameraBoundId", and fades
+        // [NOTE] Foreground fade feature, scoped to ONE trigger and ONE layer: when this trigger fires, the
+        // referenced renderer fades out while the player stands inside camera bound "labCameraBoundId", and fades
         // back in once the player leaves that bound. 0 == feature disabled for this trigger.
         public UnityEngine.Tilemaps.Tilemap fadesTilemap;
+        // [NOTE] Generic alternative for layers flattened to a plain Renderer (DestroyedAvalon's baked painted
+        // shells are MeshRenderers). When set it wins over "fadesTilemap"; the fade drives the renderer's
+        // per-instance material exactly as it did for a TilemapRenderer.
+        public Renderer fadesRenderer;
         public float fadeSeconds = 0.35f;
         public uint labCameraBoundId;
 

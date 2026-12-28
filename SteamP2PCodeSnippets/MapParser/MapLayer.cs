@@ -19,6 +19,7 @@ namespace Assets.Scripts.MapParser {
         CameraBound,
 
         Pickable,
+        Obstacle,
     }
 
     [Serializable]

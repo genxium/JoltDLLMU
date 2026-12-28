@@ -410,6 +410,13 @@ message CharacterConfig {
     // contacts are always sensors, regardless of the transient countdown. Dodging is unaffected -- it remains valid
     // whenever 0 < "dodged_frames_invincible".
     bool omit_soft_pushback = 281;
+    // Per-character transient counterparts of "omit_soft_pushback": when a skill bound to Sliding / Dashing|BackDashing /
+    // InAirDashing|InAirBackDashing starts, it arms "frames_to_omit_soft_pushback" for the skill's whole recovery window
+    // (same timer as "BulletConfig.omit_soft_pushback"). Default false: shared base dash/slide hits must stay solid for
+    // characters like BountyHunter unless their config opts in here.
+    bool sliding_omit_soft_pushback = 283;
+    bool dashing_omit_soft_pushback = 284;
+    bool air_dashing_omit_soft_pushback = 285;
 
     int32 hardness = 50;
     float vision_offset_x = 51;
@@ -574,6 +581,9 @@ message CharacterConfig {
 
 message CharacterBattleSpecificConfig {
     uint64 skill_tree_state = 1; // Per-battle seed of "CharacterDownsync.skill_tree_state", read by the same claim-keyed configs; absent means all-zero, i.e. the authored starter kit.
+    // Per-battle seed of "CharacterDownsync.attr_powerup_state" (run-scoped C2 shrine upgrades). Bits:
+    // bit0 = max HP +20, bit1 = start with +1 super charge, bit2 = HpSmall heal +10. Not persisted by the save.
+    uint64 attr_powerup_state = 5;
     repeated InventorySlotConfig init_inventory_slots = 2;
     map<int32, uint32> init_skill_transit = 3;
     DropOptionList drop_options_override = 4;
@@ -707,6 +717,12 @@ message CharacterDownsync {
     uint32 kk_count = 76;
 
     int32 frames_to_omit_soft_pushback = 77;
+
+    // Run-scoped attribute powerups for player characters, copied per rdf and seeded at battle start from
+    // "CharacterBattleSpecificConfig.attr_powerup_state". Kept separate from "skill_tree_state" because these
+    // effects must not persist across runs. Bits: bit0 = max HP +20, bit1 = start with +1 super charge,
+    // bit2 = HpSmall heal +10.
+    uint64 attr_powerup_state = 78;
 }
 
 message PlayerCharacterDownsync {
@@ -740,6 +756,7 @@ message NpcCharacterDownsync {
     int32 activated_rdf_id = 3;
     uint64 cached_cue_cmd = 4;
     int32 last_fled_rdf_id = 5;
+    int32 last_lock_changed_rdf_id = 18; // Set by BaseBattle when "chd.locking_on_ud" changes; protects the new lock through a short grace window in the reaction layer. In the RDF so it rolls back/copies with the NPC.
     NpcGoal goal_as_npc = 6;
 
     uint32 publishing_to_trigger_id_upon_exhausted = 7; // Configured from UI/Story Editor
@@ -846,6 +863,7 @@ enum MultiHitType {
     FromPrevHitAnyway = 5;
     FromVisionSeekOrDefault = 6;
     FromPrevHitActualOrActiveTimeUp = 7;
+    FromGroundImpact = 8; // Spawn the next hit when this Active Melee hit's owner is stamped by a GroundImpact landing on non-character ground.
 }
 
 enum SkillInvocation {
@@ -910,7 +928,7 @@ message BulletConfig {
     bool remains_upon_hit = 38; 
     bool render_rotation_along_velocity = 39;
 
-    int32 repeat_quota = 40; // for long lasting bullet, applicable for "mh_type == (FromPrevHitActual | FromPrevHitAnyway)"
+    int32 repeat_quota = 40; // hop quota for a "HopperMissile" that "RemainsUponHit" (0 keeps the legacy no-hop behavior); also carried by "Bullet.repeat_quota_left"
 
     bool mh_vanish_on_melee_hit = 41; // "mh" short for "multihit"
 
@@ -919,8 +937,8 @@ message BulletConfig {
 
     bool for_ally = 44;
 
-    float hitbox_size_inc_x = 45; // Change of hitbox_size_x per second
-    float hitbox_size_inc_y = 46; // Change of hitbox_size_y per second
+    float hitbox_size_inc_x = 45; // Change of hitbox_half_size_x per Active render frame
+    float hitbox_size_inc_y = 46; // Change of hitbox_half_size_y per Active render frame
 
     bool allows_walking = 47;
     bool allows_crouching = 48;
@@ -983,12 +1001,28 @@ message BulletConfig {
 
     Vision is considered configured iff all of "missile_vision_half_height", "missile_vision_top_radius" and "missile_vision_bottom_radius" are set (and all three are positive); otherwise the bullet falls back to the "no vision" behavior, i.e. it merely traces its emission-time "target_ud" until its active frames end, without ever losing or re-acquiring a target. When vision IS configured, the bullet drops "target_ud" as soon as it escapes vision, then re-searches once per "missile_search_interval_pow2Minus1 + 1" render frames (the very same "&" trick as for "CharacterConfig.vision_search_interval_pow2_minus_1", i.e. the value is "2^k - 1"), preferring the nearest opponent (different "bullet_team_id" and not "frames_invincible") along its heading.
     */
+    // For an attached "Melee" bullet this instead drives a rotating hitbox: the rectangle pivots around
+    // ("spin_pivot_offset_x", "spin_pivot_offset_y") relative to the character anchor, its initial local
+    // rotation is the "init_q" quaternion, and this value is the sweep in radians/second over Active frames.
     optional float missile_angular_speed = 86;
     optional float missile_vision_offset_x = 87;
     optional float missile_vision_offset_y = 88;
     optional float missile_vision_half_height = 89;
     optional float missile_vision_top_radius = 90;
     optional float missile_vision_bottom_radius = 91;
+    optional float spin_pivot_offset_x = 92; // canvas pixels from the character anchor, rectified by PPU
+    optional float spin_pivot_offset_y = 93; // canvas pixels from the character anchor, rectified by PPU
+
+    /*
+    Axis-aligned bullet vision used by "MultiHitType.FromVisionSeekOrDefault" and by homing bullets that
+    configure it instead of the "missile_vision_*" tapered cone. The rectangle is centred at
+    (bullet.x + vision_offset_x, bullet.y + vision_offset_y) with full size (vision_size_x, vision_size_y).
+    All four lengths are canvas pixels on the C# side and are rectified by PPU.
+    */
+    optional float vision_offset_x = 94;
+    optional float vision_offset_y = 95;
+    optional float vision_size_x = 96;
+    optional float vision_size_y = 97;
 
     BuffConfig buff_config = 1031;
 
@@ -1010,6 +1044,18 @@ message BulletConfig {
     // "JoltBulletPrefabs/<hit_vfx_anim_name>" instead of "JoltBulletPrefabs/<anim_name>"; empty keeps the
     // legacy behavior of rendering the hitting bullet's own prefab "Hit" clip.
     string hit_vfx_anim_name = 2057;
+
+    // For a newly emitted tornado wind-up: choose the current locked opponent from the NPC vision
+    // target and place the bullet at that opponent's x, on the nearest non-character ground below it.
+    // The caster's own position is used only for ordinary bullets.
+    bool spawn_at_vision_target_ground = 2058;
+
+    // A bullet with this flag never registers a contact with a slip-jumpable platform.
+    bool ignore_slip_jumpable_platforms = 2059;
+
+    // When true, an Active -> Vanishing transition keeps the Active frame index instead of restarting at 0,
+    // letting a "Vanishing" clip continue the same visual animation after impact or Active timeout.
+    bool vanishing_inherits_frames_in_bl_state = 2060;
 }
 
 message Bullet {
@@ -1061,6 +1107,12 @@ message Bullet {
     float ground_vel_x = 30;
     float ground_vel_y = 31;
     float ground_vel_z = 32;
+
+    // GroundWave's current supporting surface; 0 while still falling toward its first support.
+    uint64 ground_ud = 33;
+
+    // Which of an offender trap's "damage_providing_sections" this TerrainMelee bullet follows.
+    uint32 terrain_spike_section_index = 34;
 }
 
 message TrapConfig {
@@ -1100,6 +1152,13 @@ message TrapConfig {
     optional float restitution = 37; 
     optional float collider_density = 38;
     optional float gravity_factor = 39;
+
+    // The 1-based hit emitted once from a dying destructible trap when "blow_up" is set.
+    uint32 death_explosion_skill_id = 40;
+    uint32 death_explosion_skill_hit = 41;
+
+    // Per-trap-type default for "TrapConfigFromTiled.bullet_team_id" when the placement doesn't override it.
+    optional int32 bullet_team_id = 42;
 
     string name = 1024;
 }
@@ -1169,6 +1228,10 @@ message TrapConfigFromTiled {
     optional bool init_not_com_move = 45;
     optional bool trigger_reverse_spin = 46;
 
+    // Damage-bullet team for this placed trap. Unset falls back to TrapConfig.bullet_team_id, then
+    // PrimitiveConsts.default_trap_bullet_team_id. Characters on this team take no damage from the trap.
+    optional int32 bullet_team_id = 47;
+
     // Used for constraint limit assignment
     optional float limit_1 = 128;  
     optional float limit_2 = 129;  
@@ -1183,6 +1246,8 @@ message TrapConfigFromTiled {
 
     SerializableConvexPolygon colliding_section_override = 1024; 
     repeated SerializableConvexPolygon damage_providing_sections = 1025; 
+    // Extra collision shapes rigidly attached to the dynamic trap body (e.g. a rideable base/dome).
+    repeated SerializableConvexPolygon extra_colliding_sections = 1026;
 }
 
 message BarrierColliderAttr {
@@ -1235,6 +1300,9 @@ message Trap {
     uint32 damaged_elemental_attrs = 29;
     repeated BulletImmuneRecord bullet_immune_records = 30; 
     uint32 bir_count = 31;
+
+    // Effective damage-bullet team for this instance, resolved from its config/trigger at spawn.
+    int32 team_id = 32;
 }
 
 message PeerUdpAddr {
@@ -1291,7 +1359,8 @@ message RenderFrame {
     uint32 pickable_id_counter = 15;
     uint32 pickable_count = 16;
 
-    // [WARNING] There's no "dynamic_trap_id_counter" by design, every "Trap.id" is assigned in UI almost arbitrarily.
+    // Authored traps keep their UI-assigned ids; runtime-spawned traps consume this counter.
+    uint32 trap_id_counter = 18;
     uint32 dynamic_trap_count = 17;
 }
 
@@ -1316,6 +1385,7 @@ enum UpsyncAct {
     UA_SELF_PARSED_RDF = 2;
     UA_HOLEPUNCH_BACKEND_UDP_TUNNEL = 3;
     UA_HOLEPUNCH_PEER_UDP_ADDR = 4;
+    UA_RECOVERY_PROBE = 5;
 }
 
 enum DownsyncAct {
@@ -1773,7 +1843,7 @@ message Trigger {
     int32 quota = 5; // the initial value is from static config, but decreases upon use 
     int32 bullet_team_id = 6; 
 
-    int32 sub_cycle_index = 9; // Only used by "character_spawner_time_seq" or "pickable_spawner_time_seq" 
+    int32 sub_cycle_index = 9; // Used by spawner sequences; Story trap-spawner scheduling also maintains it from "OfflineMapController".
 
     TriggerState state = 10; 
     int32 frames_in_state = 11; 
@@ -1861,6 +1931,7 @@ message TrapTypes {
     uint32 brick = 6;  
     uint32 boss_door = 7; 
     uint32 rigid_toy = 10;
+    uint32 powder_bucket = 11;
 
     uint32 none = 2048;
 }
@@ -1892,6 +1963,7 @@ message PickableTypes {
     uint32 coin = 6;
     uint32 dragon_crystal = 7;
     uint32 bomb = 8;
+    uint32 freezer_bomb = 9;
 
     uint32 none = 2048;
 }

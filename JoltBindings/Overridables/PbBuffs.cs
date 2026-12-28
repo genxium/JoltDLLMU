@@ -24,9 +24,32 @@ namespace JoltCSharp {
                 Stock = 480,
                 XformChSpeciesId = primitiveConsts.ChSpecies.None,
             }.AddAssociatedDebuff(primitiveConsts.DebuffSpecies.ShortFrozen);
-            
-            underlying = new MapField<uint, BuffConfig>() { };
-            underlying.Add(ShortFreezer.SpeciesId, ShortFreezer);
+            // These species ids preserve the shared DelayNoMore table's BuffSpecies numbering.
+            BuffConfig ShortParalyzer = new BuffConfig {
+                SpeciesId = 5,
+                StockType = BuffStockType.Timed,
+                Stock = 480,
+                XformChSpeciesId = primitiveConsts.ChSpecies.None,
+            }.AddAssociatedDebuff(primitiveConsts.DebuffSpecies.ShortParalyzed);
+            BuffConfig LongFreezer = new BuffConfig {
+                SpeciesId = 6,
+                StockType = BuffStockType.Timed,
+                Stock = 480,
+                XformChSpeciesId = primitiveConsts.ChSpecies.None,
+            }.AddAssociatedDebuff(primitiveConsts.DebuffSpecies.LongFrozen);
+            BuffConfig LongParalyzer = new BuffConfig {
+                SpeciesId = 7,
+                StockType = BuffStockType.Timed,
+                Stock = 480,
+                XformChSpeciesId = primitiveConsts.ChSpecies.None,
+            }.AddAssociatedDebuff(primitiveConsts.DebuffSpecies.LongParalyzed);
+
+            underlying = new MapField<uint, BuffConfig>() {
+                { ShortFreezer.SpeciesId, ShortFreezer },
+                { ShortParalyzer.SpeciesId, ShortParalyzer },
+                { LongFreezer.SpeciesId, LongFreezer },
+                { LongParalyzer.SpeciesId, LongParalyzer }
+            };
             return true;
         }
     

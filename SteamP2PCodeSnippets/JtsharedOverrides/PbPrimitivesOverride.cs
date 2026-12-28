@@ -7,6 +7,9 @@ namespace JoltCSharp {
 
         public const uint DEFAULT_PIXELS_PER_UNIT = 32;
 
+        // Reflecting Pool trading chest (Pattern-F interaction; matches "TRT_REFLECTING_POOL" in "PbConsts.h").
+        public new const uint TRT_REFLECTING_POOL = 10;
+
         public new const int DEFAULT_MELEE_HIT_SELF_STUN_FRAMES = BATTLE_DYNAMICS_FPS / 3;
 
         /////////////////////////////////////////////////////////////////////////////////////////
@@ -48,10 +51,18 @@ namespace JoltCSharp {
             // The pickable fade clips are 6 visible frames x 32 ms (~0.19 s); 12 rdf ends them at the last frame.
             underlying.DefaultPickableDisappearingAnimFrames = 12;
             underlying.DefaultPickableConsumedAnimFrames = 45;
-            underlying.DefaultPickableRisingVelY = 8f * BATTLE_DYNAMICS_FPS;
-            underlying.DefaultPickableLifetimeRdfCnt = 60 * BATTLE_DYNAMICS_FPS;
 
-            underlying.DefaultPhySysSubstepCnt = 1;
+            // [2026-12-27] Denser DestroyedAvalon roster: 25 map-placed NPCs (BlackSaber1 doubled to 12, Wolf1 to 6)
+            // plus the terminator overflow the base 24-slot NPC preallocation. AbstractJoltMapController sends this
+            // override's PrimitiveConsts to native via PrimitiveConsts_Init at Start, so setting it here is enough --
+            // Debug builds otherwise assert in BaseBattle::reportPreallocationOverflow (CopyRdf/ResetStartRdf) and
+            // Release would clamp/drop NPCs. 40 keeps headroom for the doubled packs and future density passes.
+            underlying.DefaultPreallocNpcCapacity = 40;
+
+        underlying.DefaultPickableRisingVelY = 8f * BATTLE_DYNAMICS_FPS;
+        underlying.DefaultPickableLifetimeRdfCnt = 60 * BATTLE_DYNAMICS_FPS;
+
+        underlying.DefaultPhySysSubstepCnt = 1;
             underlying.DefaultPhySysNumVelSteps = 10u;
             underlying.DefaultPhySysNumPosSteps = 2u;
             /*

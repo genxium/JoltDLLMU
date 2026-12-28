@@ -271,6 +271,11 @@ namespace jtshared {
             return this;
         }
 
+        public BulletConfig SetIgnoreSlipJumpablePlatforms(bool val) {
+            this.IgnoreSlipJumpablePlatforms = val;
+            return this;
+        }
+
         public BulletConfig SetMissileAngularSpeed(float radiansPerSecond) {
             this.MissileAngularSpeed = radiansPerSecond;
             return this;

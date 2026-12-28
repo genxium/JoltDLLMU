@@ -63,6 +63,17 @@ public class BattleInputManager : MonoBehaviour {
     public GameObject btnF;
     private bool customEnabled = true;
 
+    // Reflecting Pool choice bits: the same 64-bit command carries them above the existing direction/button bits.
+    // They are sent even while gameplay input is disabled (Arena's card focus), so choosing/cancelling never needs a
+    // separate RPC or an extra frame field. Consumed once per encoded input frame.
+    private ulong pendingShopCommandBits = 0;
+    private int pendingShopCommandTargetRdfId = -1;
+    // Arena's live rehearsal card keeps gameplay input active; suppress only the generic Esc/Select "pause/settings"
+    // action while that card is open so the same key/button merely cancels the wish.
+    private bool suppressCancelAction = false;
+    private const int SHOP_CHOICE_SHIFT = 12;
+    private const ulong SHOP_CANCEL_BIT = 1UL << 15;
+
     public bool enablePlatformSpecificHiding = false;
     public Image joystickImg;
     public Sprite joystickIdle, joystickLeft, joystickRight, joystickUp, joystickDown, joystickDownLeft, joystickDownRight, joystickUpLeft, joystickUpRight;
@@ -162,10 +173,14 @@ public class BattleInputManager : MonoBehaviour {
     }
 
     public void onBtnCancelInput(InputAction.CallbackContext context) {
-        if (!customEnabled) return;
+        if (!customEnabled || suppressCancelAction) return;
         if (context.performed) {
             OnCancel(null);
         }
+    }
+
+    public void SetCancelActionSuppressed(bool val) {
+        suppressCancelAction = val;
     }
 
     protected void OnCancel(BaseEventData eventData) {
@@ -198,8 +213,8 @@ public class BattleInputManager : MonoBehaviour {
         );
     }
 
-    public ulong GetEncodedInput() {
-        if (!customEnabled) return 0;
+    public ulong GetEncodedInput(int preStepTimerRdfId) {
+        if (!customEnabled) return takePendingShopCommandBits(preStepTimerRdfId);
 
         var btnALevel = cachedBtnALevel;
         var btnBLevel = cachedBtnBLevel;
@@ -270,8 +285,53 @@ public class BattleInputManager : MonoBehaviour {
                 joystickImg.sprite = joystickIdle;
                 break;
         }
-        ulong ret = Bindings.APP_EncodeInput(dx, dy, btnALevel, btnBLevel, btnCLevel, btnDLevel, btnELevel, btnFLevel, btnLLevel, btnRLevel);
+        ulong ret = Bindings.APP_EncodeInput(dx, dy, btnALevel, btnBLevel, btnCLevel, btnDLevel, btnELevel, btnFLevel, btnLLevel, btnRLevel)
+                    | takePendingShopCommandBits(preStepTimerRdfId);
         return ret;
+    }
+
+    public void QueueReflectingPoolChoice(int optionIndex) {
+        if (optionIndex < 0 || optionIndex > 2) return;
+        pendingShopCommandBits = ((ulong)(optionIndex + 1)) << SHOP_CHOICE_SHIFT;
+        pendingShopCommandTargetRdfId = -1;
+    }
+
+    public void QueueReflectingPoolCancel() {
+        pendingShopCommandBits = SHOP_CANCEL_BIT;
+        pendingShopCommandTargetRdfId = -1;
+    }
+
+    public void ClearReflectingPoolCommand() {
+        pendingShopCommandBits = 0;
+        pendingShopCommandTargetRdfId = -1;
+    }
+
+    /// <summary>True until "GetEncodedInput" consumes the queued wish choice/cancel bits.</summary>
+    public bool HasPendingReflectingPoolCommand => 0 != pendingShopCommandBits;
+
+    /// <summary>The first rendered RDF whose step consumes the last encoded wish command, or -1 before encoding.</summary>
+    public int ReflectingPoolCommandTargetRdfId => pendingShopCommandTargetRdfId;
+
+    /*
+    [ROLLBACK-SAFE ONE-SHOT] The queued bits are drained once for the forward pre-step cursor and immediately written
+    into the generating IFD by "FRONTEND_UpsertSelfCmd_With_Ifd_Output". A networked battle calls "GetEncodedInput"
+    once per forward "timerRdfId" (the FixedUpdate of OnlineMapController/SteamOnlineMapController):
+    "FrontendBattle::ChaseRolledBackRdfs" and "regulateCmdBeforeRender" replay natively from the already-encoded
+    "ifdBuffer", "handleIncorrectlyRenderedPrediction" rewinds only "chaserRdfId" (not "timerRdfId"), and
+    "OnDownsyncSnapshotReceived" only drags the timer forward. A replayed rdf is therefore never re-encoded here;
+    a second read returning 0 cannot desync a rollback. "preStepTimerRdfId" only computes the local close-ack target
+    RDF, not simulation state. If an owner snapshot already TCP-confirmed the IFD, the late one-shot command is
+    intentionally dropped by "getOrPrefabInputFrameDownsync" and the close-ack policy re-queues it.
+    */
+    private ulong takePendingShopCommandBits(int preStepTimerRdfId) {
+        ulong bits = pendingShopCommandBits;
+        pendingShopCommandBits = 0;
+        if (0 != bits) {
+            var primitives = PbPrimitivesOverride.Instance.getUnderlying();
+            pendingShopCommandTargetRdfId = ReflectingPoolInputTiming.ResolveAppliedRdfId(
+                preStepTimerRdfId, primitives.InputDelayFrames, primitives.InputScaleFrames);
+        }
+        return bits;
     }
 
     public bool enable(bool yesOrNo) {

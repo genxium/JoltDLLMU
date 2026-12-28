@@ -81,7 +81,7 @@ public class JoltInplaceHpBarAnimController : AbstractCacheableAnimNode<Characte
     }
 
     protected override bool updateAnimUnderlying(in int rdfId, in CharacterDownsync rdfCharacter, in CharacterState newCharacterState, in CharacterConfig chConfig, in int framesInNewState) {
-        updateHpByValsAndCaps(rdfCharacter.Hp, chConfig.Hp);
+        updateHpByValsAndCaps(rdfCharacter.Hp, AttrPowerupUtil.EffectiveMaxHp(chConfig, rdfCharacter));
         return true;
     }
 

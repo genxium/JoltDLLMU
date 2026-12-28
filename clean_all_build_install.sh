@@ -56,3 +56,7 @@ rm -rf "$basedir"/*.vcxproj "$basedir"/*.vcxproj.filters "$basedir"/*.dir
 rm -rf "$basedir"/*.slnx
 rm -rf "$basedir/Release" "$basedir/Debug" "$basedir/MinSizeRel" "$basedir/RelWithDebInfo"
 rm -rf "$basedir/pb_gen" "$basedir/x64"
+
+# The Linux Docker build keeps its build tree in a named volume instead of cmakeout/linux64
+# (see build_and_install_all.sh); remove it too when docker is reachable.
+docker volume rm joltc-linux64-cmakeout >/dev/null 2>&1 || true

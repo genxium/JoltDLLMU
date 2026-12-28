@@ -1,11 +1,11 @@
-﻿using JoltCSharp;
+using JoltCSharp;
 using jtshared;
 using System;
 using UnityEngine;
 
 namespace Assets.Scripts.MapParser {
 
-    public class TriggerPlaceholder : MonoBehaviour {
+    public partial class TriggerPlaceholder : MonoBehaviour {
         [Serializable]
         public struct ChAndOp {
             public uint speciesId;
@@ -46,6 +46,13 @@ namespace Assets.Scripts.MapParser {
         public OptionalBool subCycleDriven;
 
         public bool shouldRender;
+
+        // Optional explicit trigger/render box overrides (world units, half sizes). When >0 they take precedence over
+        // deriving the box from a child Animator/Renderer; used by runtime-spawned chests that have no editor preview.
+        public float boxHalfSizeXOverride;
+        public float boxHalfSizeYOverride;
+        public float renderBoxHalfSizeXOverride;
+        public float renderBoxHalfSizeYOverride;
 
         public CharacterSpawner[] characterSpawnerTimeSeq;
         public PickableSpawner[] pickableSpawnerTimeSeq;
@@ -128,7 +135,10 @@ namespace Assets.Scripts.MapParser {
             ret.RenderBoxHalfSizeY = 0;
 
             var animatorChild = gameObject.GetComponentInChildren<Animator>();
-            if (null != animatorChild) {
+            if (0 < boxHalfSizeXOverride && 0 < boxHalfSizeYOverride) {
+                ret.BoxHalfSizeX = boxHalfSizeXOverride;
+                ret.BoxHalfSizeY = boxHalfSizeYOverride;
+            } else if (null != animatorChild) {
                 Renderer renderer = animatorChild.GetComponent<Renderer>();
                 Bounds worldBounds = renderer.bounds;
                 Vector3 center = worldBounds.center;
@@ -137,6 +147,10 @@ namespace Assets.Scripts.MapParser {
                 ret.BoxHalfSizeY = scaledSize.y * 0.5f;
                 ret.RenderBoxHalfSizeX = scaledSize.x * 0.5f;
                 ret.RenderBoxHalfSizeY = scaledSize.y * 0.5f;
+            }
+            if (0 < renderBoxHalfSizeXOverride && 0 < renderBoxHalfSizeYOverride) {
+                ret.RenderBoxHalfSizeX = renderBoxHalfSizeXOverride;
+                ret.RenderBoxHalfSizeY = renderBoxHalfSizeYOverride;
             }
 
             var collidingSectionOverride = MapLayer.parseSerializableConvexPolygon(gameObject.transform.Find("CollidingSectionOverride"));

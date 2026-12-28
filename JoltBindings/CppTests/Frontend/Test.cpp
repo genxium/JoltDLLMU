@@ -9,13 +9,17 @@
 #include <cstdlib>
 #include <fstream>
 #include <filesystem>
+#include <iterator>
+#include <string>
+#include <vector>
 
+#include <google/protobuf/arena.h>
 #include <google/protobuf/repeated_field.h>
 
 using namespace jtshared;
 using namespace std::filesystem;
 
-const int pbBufferSizeLimit = (1 << 14);
+const int pbBufferSizeLimit = (1 << 16);
 char pbByteBuffer[pbBufferSizeLimit];
 char rdfFetchBuffer[pbBufferSizeLimit];
 char stepResultFetchBuffer[pbBufferSizeLimit];
@@ -3005,6 +3009,63 @@ RenderFrame* mockSpringTrapTestStartRdf(google::protobuf::Arena* theAllocator) {
 
     startRdf->set_dynamic_trap_count(dynamicTrapCount);
 
+    return startRdf;
+}
+
+RenderFrame* mockPowderBucketTestStartRdf(google::protobuf::Arena* theAllocator) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    const int roomCapacity = 1;
+    auto* startRdf = TestHelper::NewPreallocatedRdf(roomCapacity, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    uint32_t pickableIdCounter = 1;
+    uint32_t npcIdCounter = 1;
+    uint32_t bulletIdCounter = 1;
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+    auto player1 = startRdf->mutable_players(0);
+    auto playerCh1 = player1->mutable_chd();
+    auto playerCh1Species = chSpecies.bladegirl();
+    auto cc1 = characterConfigs[playerCh1Species];
+    playerCh1->set_x(100);
+    playerCh1->set_y(132);
+    playerCh1->set_speed(cc1.speed());
+    playerCh1->set_ch_state(CharacterState::InAirIdle1NoJump);
+    playerCh1->set_frames_to_recover(0);
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_hp(1000);
+    playerCh1->set_species_id(playerCh1Species);
+    playerCh1->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_w(1);
+
+    auto powderBucket = startRdf->mutable_dynamic_traps(0);
+    powderBucket->set_id(77);
+    powderBucket->set_tpt(globalPrimitiveConsts->tpts().powder_bucket());
+    powderBucket->set_x(100);
+    powderBucket->set_y(116);
+    startRdf->set_dynamic_trap_count(1);
+
+    auto bl1 = startRdf->mutable_bullets(0);
+    bl1->set_id(bulletIdCounter++);
+    bl1->set_skill_id(1027);
+    bl1->set_active_skill_hit(2);
+    bl1->set_bl_state(BulletState::Active);
+    bl1->set_frames_in_bl_state(0);
+    bl1->set_x(100);
+    bl1->set_y(116);
+    bl1->set_q_w(1);
+    bl1->set_team_id(1);
+    bl1->set_offender_ud(UDT_PLAYER + player1->join_index());
+    bl1->set_originated_render_frame_id(startRdf->id());
+    startRdf->set_bullet_count(1);
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+
+    startRdf->set_npc_id_counter(npcIdCounter);
+    startRdf->set_npc_count(npcIdCounter - 1);
+    startRdf->set_pickable_id_counter(pickableIdCounter);
     return startRdf;
 }
 
@@ -7409,6 +7470,19 @@ RenderFrame* mockWolverine1SummonAiStartRdf(google::protobuf::Arena* theAllocato
 
 void initTest47Data(WsReq* initializerMapData, std::vector<std::vector<float>>& hulls, google::protobuf::Arena* theAllocator) {
     auto startRdf = mockWolverine1SummonAiStartRdf(theAllocator);
+    // TestCase47 exercises the summon-AI decision in isolation, so use the vision-enabled TEST mirror:
+    // the live "wolverine1" now also does an anti-air leap, which would move the caster during this fixture.
+    auto* casterChd = startRdf->mutable_npcs(0)->mutable_chd();
+    casterChd->set_species_id(globalPrimitiveConsts->ch_species().wolverine1_test_with_vision());
+    // The test mirror carries no "SuperAtkGauge" config, so arm its super (quota 1) right here: the summon AI
+    // only returns "TARGET_CH_REACTION_USE_SLOT_C" when "super_atk_gauge().quota() > 0", and "WolverineSummon1"
+    // consumes exactly "SuperAtkGaugeDelta == 1". "ResetStartRdf"'s "FillInventoryFromConfig" leaves this untouched
+    // because the mirror has no gauge config to overwrite it with.
+    auto* armedGauge = casterChd->mutable_super_atk_gauge();
+    armedGauge->set_stock_type(InventorySlotStockType::QuotaIv);
+    armedGauge->set_quota(1);
+    armedGauge->set_frames_to_recover(0);
+    armedGauge->set_gauge_charged(0);
     TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
     initializerMapData->set_allocated_self_parsed_rdf(startRdf);
 }
@@ -7449,7 +7523,7 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     */
     const CharacterConfig* npcCcPtr = nullptr;
     for (auto& kv : globalConfigConsts->character_configs()) {
-        if (kv.first == chSpecies.wolverine1()) {
+        if (kv.first == chSpecies.wolverine1_test_with_vision()) {
             npcCcPtr = &(kv.second);
             break;
         }
@@ -7477,6 +7551,7 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     int gaugeQuotaAtSummon = -1;
     int npcCntAtEnd = -1;
     int hpAtEnd = -1;
+    bool summonedSpawnGraceOnly = false, summonedVulnerableAtEnd = false;
     std::vector<uint32_t> spawnedSpecies;
 
     while (loopRdfCnt > outerTimerRdfId) {
@@ -7534,8 +7609,20 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
                 // [REMINDER] The summoned NPCs belong to the summoner's team.
                 JPH_ASSERT(npcChd.bullet_team_id() == candChd.bullet_team_id());
             }
+            summonedSpawnGraceOnly = true;
+            for (int k = 1; k <= expectedSpawnCnt; k++) {
+                // [Summon] Summoned NPCs get only the standard short spawn grace, never the infinite sentinel.
+                const int fi = outerTimerRdf->npcs(k).chd().frames_invincible();
+                if (globalPrimitiveConsts->magic_rdf_cnt_infinite() == fi || 8 < fi) summonedSpawnGraceOnly = false;
+            }
         }
-
+        if (0 != summonRdfId) {
+            bool allSummonedVulnerable = true;
+            for (int k = 1; k <= expectedSpawnCnt; k++) {
+                if (0 != outerTimerRdf->npcs(k).chd().frames_invincible()) allSummonedVulnerable = false;
+            }
+            if (allSummonedVulnerable) summonedVulnerableAtEnd = true;
+        }
         npcCntAtEnd = outerTimerRdf->npc_count();
         hpAtEnd = npcChd.hp();
 
@@ -7573,12 +7660,20 @@ bool runTestCase47(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 == gaugeQuotaAtSummon);
     JPH_ASSERT((1 + expectedSpawnCnt) == npcCntAtEnd);
     JPH_ASSERT(hpAfterHit == hpAtEnd);
+    JPH_ASSERT(summonedSpawnGraceOnly);
+    JPH_ASSERT(summonedVulnerableAtEnd);
+    if (!summonedSpawnGraceOnly || !summonedVulnerableAtEnd) {
+        std::cerr << "Failed TestCase47: summoned NPCs must get only the finite spawn grace and become vulnerable after it; "
+                  << "summonedSpawnGraceOnly=" << summonedSpawnGraceOnly << ", summonedVulnerableAtEnd=" << summonedVulnerableAtEnd << std::endl;
+        exit(1);
+    }
 
     std::cout << "TestCase47/hpAtShoot=" << hpAtShoot << " (1/10 of " << npcCc.hp() << "), hit=" << hitRdfId << ", hpAfterHit=" << hpAfterHit << ", firstWindup=" << firstWindupRdfId << ", summon=" << summonRdfId << ", firstSummon=" << firstSummonRdfId << ", spawnedSpecies=[";
     for (int k = 0; k < (int)spawnedSpecies.size(); k++) {
         std::cout << (0 == k ? "" : ", ") << spawnedSpecies[k];
     }
-    std::cout << "], gaugeQuotaAtSummon=" << gaugeQuotaAtSummon << ", npcCntAtEnd=" << npcCntAtEnd << std::endl;
+    std::cout << "], gaugeQuotaAtSummon=" << gaugeQuotaAtSummon << ", npcCntAtEnd=" << npcCntAtEnd
+              << ", summonedSpawnGraceOnly=" << summonedSpawnGraceOnly << ", summonedVulnerableAtEnd=" << summonedVulnerableAtEnd << std::endl;
     std::cout << "Passed TestCase47: Wolverine1 summoning skill used by AI\n" << std::endl;
     theAllocator->Reset();
     reusedBattle->Clear();
@@ -7790,6 +7885,9 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     std::vector<int> carrierFirstVanishingRdfIds; // the rdf at which each carrier was first seen in "Vanishing"
     int carrierCntAtWindupReap = 0;
     int windupOverlapNpcRdfId = 0, passedNpcRdfId = 0;
+    bool summonedNeverInfinite = false, summonedVulnerableAfterGrace = false;
+    int casterInvincibleAtCast = -1, casterInvincibleAtFirstLowered = -1;
+    int casterFirstLoweredRdfId = 0, casterFirstVulnerableRdfId = 0;
 
     while (loopRdfCnt > outerTimerRdfId) {
         uint64_t inSingleInput = 0;
@@ -7863,6 +7961,18 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
                 }
             }
         }
+        if (castRdfId == outerTimerRdfId) casterInvincibleAtCast = p1Chd.frames_invincible();
+        if (castRdfId <= outerTimerRdfId) {
+            int casterInvincibleNow = p1Chd.frames_invincible();
+            if (0 == casterFirstLoweredRdfId) {
+                if (globalPrimitiveConsts->magic_rdf_cnt_infinite() != casterInvincibleNow) {
+                    casterFirstLoweredRdfId = outerTimerRdfId;
+                    casterInvincibleAtFirstLowered = casterInvincibleNow;
+                }
+            } else if (0 == casterFirstVulnerableRdfId && 0 == casterInvincibleNow) {
+                casterFirstVulnerableRdfId = outerTimerRdfId;
+            }
+        }
         if (0 == passedNpcRdfId && 0 < outerTimerRdf->npc_count() && p1Chd.x() < outerTimerRdf->npcs(0).chd().x()) {
             passedNpcRdfId = outerTimerRdfId;
         }
@@ -7904,6 +8014,21 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
                 const auto& candChd = outerTimerRdf->npcs(1 + i).chd();
                 spawnedSpecies.push_back(candChd.species_id());
             }
+            summonedNeverInfinite = true;
+            for (int i = 0; i < expectedSpawnCnt; i++) {
+                // [Summon] Summoned NPCs get only the standard short spawn grace, never the infinite sentinel.
+                const int fi = outerTimerRdf->npcs(1 + i).chd().frames_invincible();
+                if (globalPrimitiveConsts->magic_rdf_cnt_infinite() == fi || 8 < fi) summonedNeverInfinite = false;
+            }
+        }
+        if (0 != summonRdfId) {
+            bool allSummonedVulnerable = true;
+            for (int i = 0; i < expectedSpawnCnt; i++) {
+                const int fi = outerTimerRdf->npcs(1 + i).chd().frames_invincible();
+                if (globalPrimitiveConsts->magic_rdf_cnt_infinite() == fi) summonedNeverInfinite = false;
+                if (0 != fi) allSummonedVulnerable = false;
+            }
+            if (allSummonedVulnerable) summonedVulnerableAfterGrace = true;
         }
         if (0 != summonRdfId && secondCastRdfId < outerTimerRdfId) {
             npcCntAfterSecondCast = outerTimerRdf->npc_count();
@@ -7929,6 +8054,27 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 != windupReapedRdfId && windupReapedRdfId < secondCastRdfId);
     JPH_ASSERT(1 == gaugeQuotaBeforeCast);
     JPH_ASSERT(0 == gaugeQuotaAtCast);
+    // [Summon invincibility] The caster is invincible from cast through the variable-length windup via the infinite
+    // sentinel; the wall-impact branch lowers it to CooldownFrames, which then counts down together with
+    // frames_to_recover, so the caster is vulnerable again exactly CooldownFrames rdfs after that wall impact.
+    JPH_ASSERT(globalPrimitiveConsts->magic_rdf_cnt_infinite() == casterInvincibleAtCast);
+    JPH_ASSERT(0 != casterFirstLoweredRdfId);
+    JPH_ASSERT(windupBc.cooldown_frames() == casterInvincibleAtFirstLowered);
+    JPH_ASSERT(casterFirstLoweredRdfId >= castRdfId + windupBc.startup_frames() + 1);
+    JPH_ASSERT(windupReapedRdfId - casterFirstLoweredRdfId == windupBc.cooldown_frames());
+    JPH_ASSERT(0 != casterFirstVulnerableRdfId);
+    JPH_ASSERT(windupBc.cooldown_frames() == casterFirstVulnerableRdfId - casterFirstLoweredRdfId);
+    JPH_ASSERT(casterFirstVulnerableRdfId == windupReapedRdfId);
+    if (globalPrimitiveConsts->magic_rdf_cnt_infinite() != casterInvincibleAtCast
+        || 0 == casterFirstLoweredRdfId
+        || windupBc.cooldown_frames() != casterInvincibleAtFirstLowered
+        || 0 == casterFirstVulnerableRdfId
+        || casterFirstVulnerableRdfId != windupReapedRdfId) {
+        std::cerr << "Failed TestCase46: Wolverine1 must be invincible through the summon windup and become vulnerable when the state ends; "
+                  << "atCast=" << casterInvincibleAtCast << ", firstLowered=" << casterInvincibleAtFirstLowered
+                  << ", firstVulnerable=" << casterFirstVulnerableRdfId << ", windupReaped=" << windupReapedRdfId << std::endl;
+        exit(1);
+    }
 
     // hits[1] assertions.
     JPH_ASSERT(0 != summonRdfId);
@@ -7947,6 +8093,13 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(0 != firstSummonRdfId && firstSummonRdfId < summonRdfId);
     for (int k = 0; k < expectedSpawnCnt; k++) {
         JPH_ASSERT(summoneeSpeciesId == spawnedSpecies[k]);
+    }
+    JPH_ASSERT(summonedNeverInfinite);
+    JPH_ASSERT(summonedVulnerableAfterGrace);
+    if (!summonedNeverInfinite || !summonedVulnerableAfterGrace) {
+        std::cerr << "Failed TestCase46: summoned NPCs must get only finite spawn grace and become vulnerable after it; "
+                  << "summonedNeverInfinite=" << summonedNeverInfinite << ", summonedVulnerableAfterGrace=" << summonedVulnerableAfterGrace << std::endl;
+        exit(1);
     }
 
     /*
@@ -7991,7 +8144,8 @@ bool runTestCase46(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     for (int k = 0; k < (int)npcSpawnRdfIds.size(); k++) {
         std::cout << (0 == k ? "" : ", ") << npcSpawnRdfIds[k];
     }
-    std::cout << "], gaugeQuotaBeforeCast=" << gaugeQuotaBeforeCast << ", gaugeQuotaAtCast=" << gaugeQuotaAtCast << ", npcCntAfterSecondCast=" << npcCntAfterSecondCast << std::endl;
+    std::cout << "], gaugeQuotaBeforeCast=" << gaugeQuotaBeforeCast << ", gaugeQuotaAtCast=" << gaugeQuotaAtCast << ", npcCntAfterSecondCast=" << npcCntAfterSecondCast << ", summonedNeverInfinite=" << summonedNeverInfinite << ", summonedVulnerableAfterGrace=" << summonedVulnerableAfterGrace << std::endl;
+    std::cout << "TestCase46/casterInvincible: atCast=" << casterInvincibleAtCast << ", firstLowered=" << casterFirstLoweredRdfId << " (value=" << casterInvincibleAtFirstLowered << "), firstVulnerable=" << casterFirstVulnerableRdfId << ", cooldown=" << windupBc.cooldown_frames() << ", windupReaped=" << windupReapedRdfId << ", summon=" << summonRdfId << std::endl;
     std::cout << "Passed TestCase46: Wolverine1 summoning skill\n" << std::endl;
     theAllocator->Reset();
     reusedBattle->Clear();
@@ -13258,7 +13412,170 @@ bool runTestCase54(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     JPH_ASSERT(sawExplosion);
     JPH_ASSERT(emptyPressIsNoOp);
 
-    std::cout << "Passed TestCase54: pickable adhoc Bomb (grant -> BtnD use -> explosion, empty slot no-op)\n" << std::endl;
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase54/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+    {
+        const auto skillConfigsCopyForBomb = globalConfigConsts->skill_configs();
+        auto bombSkillIt = skillConfigsCopyForBomb.find(bombSkillId);
+        check(bombSkillIt != skillConfigsCopyForBomb.end() && 2 == bombSkillIt->second.hits_size(), "the ad-hoc Bomb skill has its projectile and explosion");
+        if (bombSkillIt != skillConfigsCopyForBomb.end() && 2 == bombSkillIt->second.hits_size()) {
+            const BulletConfig& bombProjectile = bombSkillIt->second.hits(0);
+            check(0.0f == bombProjectile.self_lock_vel_x() && 0.0f == bombProjectile.self_lock_vel_y() && 0.0f == bombProjectile.self_lock_vel_y_when_flying(), "the ad-hoc Bomb projectile locks self velocity to 0 on the ground and in air");
+        }
+    }
+
+    /*
+    [ADHOC-BOMB-STATES] The throw must also start from walking on the ground and from the air, and it is a
+    stationary cast: the caster's velocity stays 0 for the whole "AdhocBomb" state (an airborne throw also
+    cancels gravity, so it hangs in place instead of falling through the animation).
+    */
+    const uint64_t cWalkRight = 3u; // "encodeDir(1, 0)"
+
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    {
+        WsReq* walkingMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        initTest54Data(walkingMapData, hulls, theAllocator);
+        reusedBattle->ResetStartRdf(walkingMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+        int walkPickedRdfId = -1, walkPressRdfId = -1, walkCastRdfId = -1, walkEndRdfId = -1;
+        int walkFrames = 0, walkFramesAfterEnd = 0;
+        float xAtWalkPick = 0, walkCastX = 0, walkCastY = 0;
+        bool walkedBeforeCast = false, walkStayedLocked = true, walkedAfterCast = false;
+        int walkChaserRdfId = 0;
+        for (int outerTimerRdfId = startRdfId; outerTimerRdfId < startRdfId + 8 * globalPrimitiveConsts->battle_dynamics_fps(); outerTimerRdfId++) {
+            uint64_t inSingleInput = 0;
+            if (0 <= walkPickedRdfId) {
+                inSingleInput = cWalkRight;
+                if (0 > walkPressRdfId && 0 > walkCastRdfId) {
+                    walkFrames++;
+                    if (12 == walkFrames) {
+                        // Press BtnD while still holding right, so the cast starts from the Walking state.
+                        inSingleInput = cWalkRight | cBtnDOnly;
+                        walkPressRdfId = outerTimerRdfId;
+                    }
+                }
+            }
+            bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &walkChaserRdfId);
+            JPH_ASSERT(cmdInjected);
+            FRONTEND_Step(reusedBattle);
+            RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+            const CharacterDownsync& chd = rdf->players(0).chd();
+            if (0 > walkPickedRdfId) {
+                if (0 < chd.inventory_slots_size() && bombSkillId == chd.inventory_slots(0).adhoc_skill_id()) {
+                    walkPickedRdfId = outerTimerRdfId;
+                    xAtWalkPick = chd.x();
+                }
+            } else if (0 > walkCastRdfId) {
+                if (bombSkillId == chd.active_skill_id()) {
+                    walkCastRdfId = outerTimerRdfId;
+                    check(CharacterState::AdhocBomb == chd.ch_state(), "the walking cast enters AdhocBomb");
+                    walkCastX = chd.x();
+                    walkCastY = chd.y();
+                    walkedBeforeCast = (walkCastX - xAtWalkPick > 0.5f);
+                }
+            } else if (0 > walkEndRdfId) {
+                if (CharacterState::AdhocBomb == chd.ch_state()) {
+                    if (std::fabs(chd.x() - walkCastX) > 0.01f || std::fabs(chd.y() - walkCastY) > 0.01f || std::fabs(chd.vel_x()) > 0.01f || std::fabs(chd.vel_y()) > 0.01f) {
+                        walkStayedLocked = false;
+                    }
+                } else {
+                    walkEndRdfId = outerTimerRdfId;
+                }
+            } else {
+                ++walkFramesAfterEnd;
+                if (chd.x() - walkCastX > 0.5f) walkedAfterCast = true;
+                if (walkFramesAfterEnd >= 10) break;
+            }
+        }
+        check(0 < walkPickedRdfId, "walking phase picked up the Bomb");
+        check(0 < walkPressRdfId && 0 < walkCastRdfId, "BtnD while walking on the ground starts AdhocBomb");
+        check(walkedBeforeCast, "the caster was actually walking when BtnD was pressed");
+        check(0 < walkEndRdfId && walkEndRdfId - walkCastRdfId >= 55, "the walking cast holds the AdhocBomb state for the full throw animation");
+        check(walkStayedLocked, "the walking cast stays at self-lock velocity 0 for the whole AdhocBomb state");
+        check(walkedAfterCast, "the caster can walk again once AdhocBomb ends");
+        std::cout << "TestCase54/walking cast at rdfId=" << walkCastRdfId << ", ended at " << walkEndRdfId << std::endl;
+    }
+
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    {
+        WsReq* airMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        initTest54Data(airMapData, hulls, theAllocator);
+        reusedBattle->ResetStartRdf(airMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+        int airPickedRdfId = -1, airJumpRdfId = -1, airFirstAirRdfId = -1, airPressRdfId = -1, airCastRdfId = -1, airEndRdfId = -1;
+        int airFramesAfterEnd = 0;
+        float airCastX = 0, airCastY = 0;
+        bool airCastInAir = false, airStayedLocked = true, airFellAfterCast = false;
+        int airChaserRdfId = 0;
+        for (int outerTimerRdfId = startRdfId; outerTimerRdfId < startRdfId + 10 * globalPrimitiveConsts->battle_dynamics_fps(); outerTimerRdfId++) {
+            uint64_t inSingleInput = 0;
+            if (0 <= airPickedRdfId) {
+                if (0 > airJumpRdfId) {
+                    inSingleInput = (1u << 4); // a single BtnA edge starts the jump
+                    airJumpRdfId = outerTimerRdfId;
+                } else if (0 > airCastRdfId && 0 <= airFirstAirRdfId) {
+                    // Hold BtnD while airborne until the cast registers: each input frame covers 4 render frames
+                    // and is frozen once confirmed, so a one-render-frame pulse can be swallowed.
+                    inSingleInput = cBtnDOnly;
+                    if (0 > airPressRdfId) airPressRdfId = outerTimerRdfId;
+                }
+            }
+            bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &airChaserRdfId);
+            JPH_ASSERT(cmdInjected);
+            FRONTEND_Step(reusedBattle);
+            RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+            const CharacterDownsync& chd = rdf->players(0).chd();
+            if (0 > airPickedRdfId) {
+                if (0 < chd.inventory_slots_size() && bombSkillId == chd.inventory_slots(0).adhoc_skill_id()) {
+                    airPickedRdfId = outerTimerRdfId;
+                }
+            } else {
+                if (0 > airFirstAirRdfId && 0 == chd.ground_ud() && bombSkillId != chd.active_skill_id()) {
+                    airFirstAirRdfId = outerTimerRdfId;
+                }
+                if (0 > airCastRdfId) {
+                    if (bombSkillId == chd.active_skill_id()) {
+                        airCastRdfId = outerTimerRdfId;
+                        check(CharacterState::AdhocBomb == chd.ch_state(), "the air cast enters AdhocBomb");
+                        airCastInAir = (0 == chd.ground_ud());
+                        airCastX = chd.x();
+                        airCastY = chd.y();
+                    }
+                } else if (0 > airEndRdfId) {
+                    if (CharacterState::AdhocBomb == chd.ch_state()) {
+                        if (std::fabs(chd.x() - airCastX) > 0.01f || std::fabs(chd.y() - airCastY) > 0.01f || std::fabs(chd.vel_x()) > 0.01f || std::fabs(chd.vel_y()) > 0.01f) {
+                            airStayedLocked = false;
+                        }
+                    } else {
+                        airEndRdfId = outerTimerRdfId;
+                    }
+                } else {
+                    ++airFramesAfterEnd;
+                    if (chd.y() < airCastY - 0.5f) airFellAfterCast = true;
+                    if (airFramesAfterEnd >= 30) break;
+                }
+            }
+        }
+        check(0 < airPickedRdfId, "air phase picked up the Bomb");
+        check(0 < airFirstAirRdfId, "the jump left the ground");
+        check(0 < airPressRdfId && 0 < airCastRdfId, "BtnD while airborne starts AdhocBomb");
+        check(airCastInAir, "the air cast starts with ground_ud == 0");
+        check(0 < airEndRdfId && airEndRdfId - airCastRdfId >= 55, "the air cast holds the AdhocBomb state for the full throw animation");
+        check(airStayedLocked, "the air cast stays at self-lock velocity 0 for the whole AdhocBomb state");
+        check(airFellAfterCast, "gravity resumes once the air AdhocBomb state ends");
+        std::cout << "TestCase54/air cast at rdfId=" << airCastRdfId << ", ended at " << airEndRdfId << std::endl;
+    }
+
+    if (!ok) {
+        std::cerr << "Failed TestCase54: pickable adhoc Bomb (grant -> BtnD use -> explosion -> walking/air stationary casts)" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase54: pickable adhoc Bomb (grant -> BtnD use -> explosion -> empty slot no-op -> walking & air stationary casts)\n" << std::endl;
     theAllocator->Reset();
     reusedBattle->Clear();
     return true;
@@ -15588,7 +15905,7 @@ bool runTestCase77(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
 with a zero "CharacterDownsync.frames_to_omit_soft_pushback" countdown, and the dodge must still fire.
 The existing dodge regressions (TestCase56, TestCase61) cover the other dodge-capable species.
 */
-RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::protobuf::Arena* theAllocator);
+RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::protobuf::Arena* theAllocator, const bool inAirDashing = false, const int inFramesInChState = 7);
 
 static bool probeConfigOmitSoftPushbackPassThrough(std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* arena, int* outCrossRdfId, float* outMinGap, int32_t* outMaxFosp, int32_t* outMaxFri) {
     *outCrossRdfId = -1;
@@ -16042,6 +16359,130 @@ static bool runAimingVisionTiltScenario(std::vector<std::vector<float>>& hulls, 
     return acquired;
 }
 
+static bool runVisionThroughPlatformScenario(std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const uint32_t npcSpeciesId, const bool withPlatform, const bool platformProvidesSlipJump) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    RenderFrame* startRdf = mockAimingVisionTiltTestRdf(theAllocator, true, npcSpeciesId);
+    const int startRdfId = startRdf->id();
+    std::vector<std::vector<float>> mapHulls = hulls;
+    std::vector<bool> providesSlipJump(mapHulls.size(), false);
+    if (withPlatform) {
+        // Straddles the line of sight from the tilted shooter to the target.
+        mapHulls.push_back({ 30.f, 120.f, 30.f, 140.f, 80.f, 140.f, 80.f, 120.f });
+        providesSlipJump.push_back(platformProvidesSlipJump);
+    }
+    TestHelper::AddHullsToWsReq(initializerMapData, mapHulls, std::vector<bool>(mapHulls.size(), true), providesSlipJump);
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    FrontendBattle* battle = static_cast<FrontendBattle*>(FRONTEND_CreateBattle(512, true));
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    int newChaserRdfId = 0;
+    if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+        std::cerr << "TestCase85/Failed to inject start cmd" << std::endl;
+        exit(1);
+    }
+    FRONTEND_Step(battle);
+
+    RenderFrame* nextRdf = battle->rdfBuffer.GetByFrameId(startRdfId + 1);
+    const bool acquired = (nullptr != nextRdf && 0 != nextRdf->npcs(0).chd().locking_on_ud());
+
+    theAllocator->Reset();
+    APP_DestroyBattle(battle);
+    return acquired;
+}
+
+static void initThunderBoltChd(CharacterDownsync* chd, const uint32_t speciesId, const float x, const float y, const int hp, const int mp, const int teamId, const bool faceLeft);
+
+struct LockChangeGraceObservation {
+    uint64_t step1LockUd = 0;
+    uint64_t step2LockUd = 0;
+};
+
+/*
+Two opponents sit on opposite sides of a BlackShooter: the left one 90 units away (inside both species' forward reach)
+and the right one 250 units away (beyond any behind reach of the vision shape). The shooter faces left with an
+identity aim and starts with its incumbent lock on the right-hand player, so the left-facing vision pass selects the
+left player: an immediate target switch. With a fresh "last_lock_changed_rdf_id" the reaction must keep the right-hand
+lock; with an expired anchor or a dying incumbent it must release that lock and re-target the left.
+*/
+static RenderFrame* mockLockChangeGraceTestRdf(google::protobuf::Arena* theAllocator, const uint32_t npcSpeciesId, const int lastLockChangedRdfId, const bool incumbentDying) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(2, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+
+    auto* player1 = startRdf->mutable_players(0);
+    initThunderBoltChd(player1->mutable_chd(), chSpecies.bountyhunter(), -90.0f, 100.0f, 200, 300, 1, false);
+    player1->set_join_index(1);
+    player1->set_revival_x(-90.0f);
+    player1->set_revival_y(100.0f);
+    player1->set_revival_q_w(1.0f);
+
+    auto* player2 = startRdf->mutable_players(1);
+    initThunderBoltChd(player2->mutable_chd(), chSpecies.bountyhunter(), 250.0f, 100.0f, 200, 300, 2, true);
+    player2->set_join_index(2);
+    player2->set_revival_x(250.0f);
+    player2->set_revival_y(100.0f);
+    player2->set_revival_q_w(1.0f);
+    if (incumbentDying) {
+        player2->mutable_chd()->set_ch_state(CharacterState::Dying);
+        player2->mutable_chd()->set_frames_in_ch_state(0);
+    }
+
+    auto* npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(1);
+    npc1->set_goal_as_npc(NpcGoal::NPatrol);
+    initThunderBoltChd(npc1->mutable_chd(), npcSpeciesId, 0.0f, 100.0f, 100, 300, 3, true);
+    npc1->mutable_chd()->set_locking_on_ud(BaseBattleCollisionFilter::calcPlayerUserData(2));
+    npc1->mutable_chd()->set_aiming_q_x(0.0f);
+    npc1->mutable_chd()->set_aiming_q_y(0.0f);
+    npc1->mutable_chd()->set_aiming_q_z(0.0f);
+    npc1->mutable_chd()->set_aiming_q_w(1.0f);
+    npc1->set_last_lock_changed_rdf_id(lastLockChangedRdfId);
+
+    startRdf->set_npc_id_counter(2);
+    startRdf->set_npc_count(1);
+    startRdf->set_bullet_id_counter(1);
+    startRdf->set_pickable_id_counter(1);
+    startRdf->set_trigger_count(0);
+    return startRdf;
+}
+
+static LockChangeGraceObservation runLockChangeGraceScenario(const int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const uint32_t npcSpeciesId, const int lastLockChangedRdfId, const bool incumbentDying) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    RenderFrame* startRdf = mockLockChangeGraceTestRdf(theAllocator, npcSpeciesId, lastLockChangedRdfId, incumbentDying);
+    const int startRdfId = startRdf->id();
+    std::vector<std::vector<float>> wideFloor = {
+        { -1000, 0, -1000, 100, 1000, 100, 1000, 0 }
+    };
+    TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    FrontendBattle* battle = static_cast<FrontendBattle*>(FRONTEND_CreateBattle(512, true));
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    LockChangeGraceObservation observation;
+    int newChaserRdfId = 0;
+    for (int step = 1; step <= 2; ++step) {
+        if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+            std::cerr << "TestCase81/Failed to inject cmd for lock-grace step " << step << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(battle);
+        RenderFrame* nextRdf = battle->rdfBuffer.GetByFrameId(startRdfId + step);
+        if (nullptr == nextRdf || 0 >= nextRdf->npc_count()) {
+            std::cerr << "TestCase81/Missing RDF or NPC at lock-grace step " << step << std::endl;
+            exit(1);
+        }
+        const uint64_t lockUd = nextRdf->npcs(0).chd().locking_on_ud();
+        if (1 == step) {
+            observation.step1LockUd = lockUd;
+        } else {
+            observation.step2LockUd = lockUd;
+        }
+    }
+    theAllocator->Reset();
+    APP_DestroyBattle(battle);
+    return observation;
+}
+
 bool runTestCase81(FrontendBattle* inUnusedReusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     // BlackShooter1 uses the base reaction; BlackShooter2 overrides the post-step vision pass.
     const auto sh1Species = globalPrimitiveConsts->ch_species().blackshooter1();
@@ -16050,15 +16491,1566 @@ bool runTestCase81(FrontendBattle* inUnusedReusedBattle, std::vector<std::vector
     const bool baseAcquiredWithoutTilt = runAimingVisionTiltScenario(hulls, inSingleJoinIndex, theAllocator, false, sh1Species);
     const bool shooter2AcquiredWithTilt = runAimingVisionTiltScenario(hulls, inSingleJoinIndex, theAllocator, true, sh2Species);
     const bool shooter2AcquiredWithoutTilt = runAimingVisionTiltScenario(hulls, inSingleJoinIndex, theAllocator, false, sh2Species);
+    const uint64_t leftUd = BaseBattleCollisionFilter::calcPlayerUserData(1);
+    const uint64_t rightUd = BaseBattleCollisionFilter::calcPlayerUserData(2);
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const LockChangeGraceObservation sh2Grace = runLockChangeGraceScenario(inSingleJoinIndex, theAllocator, sh2Species, startRdfId, false);
+    const LockChangeGraceObservation sh1Grace = runLockChangeGraceScenario(inSingleJoinIndex, theAllocator, sh1Species, startRdfId, false);
+    const LockChangeGraceObservation sh2Expired = runLockChangeGraceScenario(inSingleJoinIndex, theAllocator, sh2Species, startRdfId - LOCK_CHANGE_GRACE_RDF_CNT, false);
+    const LockChangeGraceObservation sh1Expired = runLockChangeGraceScenario(inSingleJoinIndex, theAllocator, sh1Species, startRdfId - LOCK_CHANGE_GRACE_RDF_CNT, false);
+    const LockChangeGraceObservation sh2Dying = runLockChangeGraceScenario(inSingleJoinIndex, theAllocator, sh2Species, startRdfId, true);
+    const bool sh2GraceHeld = (rightUd == sh2Grace.step1LockUd && rightUd == sh2Grace.step2LockUd);
+    const bool sh1GraceHeld = (rightUd == sh1Grace.step1LockUd && rightUd == sh1Grace.step2LockUd);
+    const bool sh2AfterGraceSwapped = (0 == sh2Expired.step1LockUd && leftUd == sh2Expired.step2LockUd);
+    const bool sh1AfterGraceSwapped = (0 == sh1Expired.step1LockUd && leftUd == sh1Expired.step2LockUd);
+    const bool sh2DyingSwapped = (0 == sh2Dying.step1LockUd && leftUd == sh2Dying.step2LockUd);
     std::cout << "TestCase81/baseTilt=" << baseAcquiredWithTilt
               << ", baseNoTilt=" << baseAcquiredWithoutTilt
               << ", blackShooter2Tilt=" << shooter2AcquiredWithTilt
-              << ", blackShooter2NoTilt=" << shooter2AcquiredWithoutTilt << std::endl;
-    if (!baseAcquiredWithTilt || baseAcquiredWithoutTilt || !shooter2AcquiredWithTilt || shooter2AcquiredWithoutTilt) {
-        std::cerr << "Failed TestCase81: NPC vision volume does not follow aiming_q" << std::endl;
+              << ", blackShooter2NoTilt=" << shooter2AcquiredWithoutTilt
+              << ", lockGrace(sh1=" << sh1GraceHeld << ", sh2=" << sh2GraceHeld << ")"
+              << ", afterGraceSwap(sh1=" << sh1AfterGraceSwapped << ", sh2=" << sh2AfterGraceSwapped << ")"
+              << ", dyingTargetSwap(sh2=" << sh2DyingSwapped << ")"
+              << ", sh2GraceLocks=(" << sh2Grace.step1LockUd << "," << sh2Grace.step2LockUd << ")"
+              << ", sh2ExpiredLocks=(" << sh2Expired.step1LockUd << "," << sh2Expired.step2LockUd << ")"
+              << ", sh2DyingLocks=(" << sh2Dying.step1LockUd << "," << sh2Dying.step2LockUd << ")" << std::endl;
+    if (!baseAcquiredWithTilt || baseAcquiredWithoutTilt || !shooter2AcquiredWithTilt || shooter2AcquiredWithoutTilt
+        || !sh1GraceHeld || !sh2GraceHeld || !sh1AfterGraceSwapped || !sh2AfterGraceSwapped || !sh2DyingSwapped) {
+        std::cerr << "Failed TestCase81: NPC vision volume does not follow aiming_q or the lock-change grace does not hold/release correctly" << std::endl;
         exit(1);
     }
-    std::cout << "Passed TestCase81: NPC vision volume follows aiming_q" << std::endl << std::endl;
+    std::cout << "Passed TestCase81: NPC vision volume follows aiming_q and the lock-change grace holds the incumbent target only while it is alive and within its window" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase85(FrontendBattle* inUnusedReusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    const auto sh1Species = globalPrimitiveConsts->ch_species().blackshooter1();
+    const auto sh2Species = globalPrimitiveConsts->ch_species().blackshooter2();
+    const auto ac1Species = globalPrimitiveConsts->ch_species().acrobat1();
+    const bool sh2NoPlatform = runVisionThroughPlatformScenario(hulls, inSingleJoinIndex, theAllocator, sh2Species, false, false);
+    const bool sh2SlipJumpPlatform = runVisionThroughPlatformScenario(hulls, inSingleJoinIndex, theAllocator, sh2Species, true, true);
+    const bool sh2SolidPlatform = runVisionThroughPlatformScenario(hulls, inSingleJoinIndex, theAllocator, sh2Species, true, false);
+    const bool sh1SlipJumpPlatform = runVisionThroughPlatformScenario(hulls, inSingleJoinIndex, theAllocator, sh1Species, true, true);
+    const bool ac1NoPlatform = runVisionThroughPlatformScenario(hulls, inSingleJoinIndex, theAllocator, ac1Species, false, false);
+    const bool ac1SlipJumpPlatform = runVisionThroughPlatformScenario(hulls, inSingleJoinIndex, theAllocator, ac1Species, true, true);
+    const bool ac1SolidPlatform = runVisionThroughPlatformScenario(hulls, inSingleJoinIndex, theAllocator, ac1Species, true, false);
+    std::cout << "TestCase85/sh2NoPlatform=" << sh2NoPlatform
+              << ", sh2SlipJumpPlatform=" << sh2SlipJumpPlatform
+              << ", sh2SolidPlatform=" << sh2SolidPlatform
+              << ", sh1SlipJumpPlatform=" << sh1SlipJumpPlatform
+              << ", ac1NoPlatform=" << ac1NoPlatform
+              << ", ac1SlipJumpPlatform=" << ac1SlipJumpPlatform
+              << ", ac1SolidPlatform=" << ac1SolidPlatform << std::endl;
+    if (!sh2NoPlatform || !sh2SlipJumpPlatform || sh2SolidPlatform || sh1SlipJumpPlatform
+        || !ac1NoPlatform || !ac1SlipJumpPlatform || ac1SolidPlatform) {
+        std::cerr << "Failed TestCase85: slip-jumpable platforms must be transparent to BlackShooter2 and Acrobat1 vision without ignoring solid terrain or changing other species" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase85: BlackShooter2 and Acrobat1 see through slip-jumpable platforms without ignoring solid terrain or changing other species" << std::endl << std::endl;
+    return true;
+}
+
+static RenderFrame* mockSlipJumpBulletTestRdf(google::protobuf::Arena* theAllocator, const uint32_t skillId, const uint32_t skillHit) {
+    RenderFrame* startRdf = mockAimingRayLatchTestRdf(theAllocator);
+    startRdf->set_npc_count(0);
+
+    // The player is the bullet's offender and faces left. The BlackShooter2Pistol's first-Active-frame
+    // "startup_carries_hitbox_offset" pose then lands at (-30 - 16, 100 + 28) = (-46, 128); the bullets
+    // without that flag keep the same seeded pose.
+    auto* playerChd = startRdf->mutable_players(0)->mutable_chd();
+    playerChd->set_q_x(0.f);
+    playerChd->set_q_y(1.f);
+    playerChd->set_q_z(0.f);
+    playerChd->set_q_w(0.f);
+    const uint64_t offenderUd = APP_CalcPlayerUserData(startRdf->players(0).join_index());
+
+    auto* bl = startRdf->mutable_bullets(0);
+    bl->set_id(1);
+    bl->set_skill_id(skillId);
+    bl->set_active_skill_hit(skillHit);
+    bl->set_bl_state(BulletState::Active);
+    bl->set_frames_in_bl_state(0);
+    bl->set_x(-46.f);
+    bl->set_y(128.f);
+    bl->set_z(0.f);
+    bl->set_q_x(0.f);
+    bl->set_q_y(0.f);
+    bl->set_q_z(0.f);
+    bl->set_q_w(1.f);
+    // -200 px/s == 10/3 px per rdf: from x=-46 it clears the platform's x=-90 edge within 30 rdfs.
+    bl->set_vel_x(-200.f);
+    bl->set_vel_y(0.f);
+    bl->set_vel_z(0.f);
+    bl->set_team_id(playerChd->bullet_team_id());
+    bl->set_offender_ud(offenderUd);
+    bl->set_originated_render_frame_id(startRdf->id());
+
+    startRdf->set_bullet_count(1);
+    startRdf->set_bullet_id_counter(2);
+    return startRdf;
+}
+
+static bool runSlipJumpBulletScenario(std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const uint32_t skillId, const bool platformProvidesSlipJump, const bool expectCross) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    RenderFrame* startRdf = mockSlipJumpBulletTestRdf(theAllocator, skillId, 1);
+    // Floor only (no side walls): the bullet flies past the platform's far edge and stays Active.
+    std::vector<std::vector<float>> mapHulls = { hulls[0] };
+    mapHulls.push_back({ -90.f, 118.f, -90.f, 138.f, -55.f, 138.f, -55.f, 118.f });
+    std::vector<bool> providesSlipJump(mapHulls.size(), false);
+    providesSlipJump.back() = platformProvidesSlipJump;
+    TestHelper::AddHullsToWsReq(initializerMapData, mapHulls, std::vector<bool>(mapHulls.size(), true), providesSlipJump);
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    FrontendBattle* battle = static_cast<FrontendBattle*>(FRONTEND_CreateBattle(512, true));
+    battle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    bool sawBullet = false;
+    bool crossedPlatform = false;
+    bool activeAtEnd = false;
+    float minX = FLT_MAX;
+    int newChaserRdfId = 0;
+    int timerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    for (int step = 0; step < 30; ++step) {
+        if (!FRONTEND_UpsertSelfCmd(battle, 0, &newChaserRdfId)) {
+            std::cerr << "TestCase86/Failed to inject start cmd" << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(battle);
+        RenderFrame* rdf = battle->rdfBuffer.GetByFrameId(timerRdfId);
+        JPH_ASSERT(nullptr != rdf);
+        activeAtEnd = false;
+        for (int i = 0; i < rdf->bullet_count(); ++i) {
+            const Bullet& bl = rdf->bullets(i);
+            if (globalPrimitiveConsts->terminating_bullet_id() == bl.id()) break;
+            if (1 != bl.id()) continue;
+            sawBullet = true;
+            if (bl.x() < minX) minX = bl.x();
+            if (bl.x() < -90.f) crossedPlatform = true;
+            if (BulletState::Active == bl.bl_state()) activeAtEnd = true;
+        }
+        timerRdfId++;
+    }
+
+    const bool ok = sawBullet && (crossedPlatform == expectCross) && (expectCross ? activeAtEnd : !activeAtEnd);
+    std::cout << "SlipJumpBulletScenario(skill=" << skillId << ", slipJump=" << platformProvidesSlipJump << "): saw=" << sawBullet << ", crossed=" << crossedPlatform << ", activeAtEnd=" << activeAtEnd << ", minX=" << minX << std::endl;
+
+    theAllocator->Reset();
+    APP_DestroyBattle(battle);
+    return ok;
+}
+
+bool runTestCase86(FrontendBattle* inUnusedReusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    const auto& skills = globalConfigConsts->skill_configs();
+    bool sh2PistolFlag = false, sh2CannonFlag = false, hunterPistolFlag = true;
+    for (const auto& kv : skills) {
+        if (9001 == kv.first) sh2PistolFlag = kv.second.hits(0).ignore_slip_jumpable_platforms();
+        else if (1033 == kv.first) sh2CannonFlag = kv.second.hits(0).ignore_slip_jumpable_platforms();
+        else if (130 == kv.first) hunterPistolFlag = kv.second.hits(0).ignore_slip_jumpable_platforms();
+    }
+
+    const bool sh2PistolThrough = runSlipJumpBulletScenario(hulls, inSingleJoinIndex, theAllocator, 9001, true, true);
+    const bool sh2PistolBlocked = runSlipJumpBulletScenario(hulls, inSingleJoinIndex, theAllocator, 9001, false, false);
+    const bool sh2CannonThrough = runSlipJumpBulletScenario(hulls, inSingleJoinIndex, theAllocator, 1033, true, true);
+    const bool sh2CannonBlocked = runSlipJumpBulletScenario(hulls, inSingleJoinIndex, theAllocator, 1033, false, false);
+    const bool hunterPistolBlocked = runSlipJumpBulletScenario(hulls, inSingleJoinIndex, theAllocator, 130, true, false);
+
+    std::cout << "TestCase86/flags(sh2Pistol=" << sh2PistolFlag << ", sh2Cannon=" << sh2CannonFlag << ", hunterPistol=" << hunterPistolFlag << "), outcomes="
+              << sh2PistolThrough << "/" << sh2PistolBlocked << "/" << sh2CannonThrough << "/" << sh2CannonBlocked << "/" << hunterPistolBlocked << std::endl;
+    if (!sh2PistolFlag || !sh2CannonFlag || hunterPistolFlag
+        || !sh2PistolThrough || !sh2PistolBlocked || !sh2CannonThrough || !sh2CannonBlocked || !hunterPistolBlocked) {
+        std::cerr << "Failed TestCase86: only the flagged BlackShooter2 bullets must pass through slip-jumpable platforms" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase86: flagged BlackShooter2 bullets pass through slip-jumpable platforms and still collide with solid ones" << std::endl << std::endl;
+    return true;
+}
+
+/*
+[DEBUFF_SKILLS] The test carriers below reuse the HopperMissileDemo lock-only hit because it is already an
+authored, non-homing Active bullet that these tests can place directly on a target. The test copies it into
+new skill ids and attaches a real BuffConfig/DebuffConfig association; no production character is changed.
+*/
+static uint32_t findBuffForTestDebuff(uint32_t debuffSpeciesId) {
+    const auto buffConfigs = globalConfigConsts->buff_configs();
+    for (const auto& kv : buffConfigs) {
+        for (int i = 0; i < kv.second.associated_debuffs_size(); ++i) {
+            if (debuffSpeciesId == kv.second.associated_debuffs(i)) return kv.first;
+        }
+    }
+    return 0;
+}
+
+static void installDebuffTestSkill(uint32_t newSkillId, const Skill& baseSkill, uint32_t debuffSpeciesId, int damage, int hitStunFrames, int hardness, bool blowUp) {
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    Skill skill(baseSkill);
+    skill.set_id(newSkillId);
+    JPH_ASSERT(2 <= skill.hits_size());
+    BulletConfig& hit = *skill.mutable_hits(1);
+    hit.set_damage(damage);
+    hit.set_hit_stun_frames(hitStunFrames);
+    hit.set_block_stun_frames(hitStunFrames);
+    hit.set_hardness(hardness);
+    hit.set_blow_up(blowUp);
+    hit.set_blow_up_on_air_hit_only(false);
+    if (0 == debuffSpeciesId) {
+        hit.clear_buff_config();
+    } else {
+        const uint32_t buffSpeciesId = findBuffForTestDebuff(debuffSpeciesId);
+        JPH_ASSERT(0 != buffSpeciesId);
+        const auto buffConfigs = mutableConfigs->buff_configs();
+        auto buffIt = buffConfigs.find(buffSpeciesId);
+        JPH_ASSERT(buffIt != buffConfigs.end());
+        if (buffIt != buffConfigs.end()) {
+            hit.mutable_buff_config()->CopyFrom(buffIt->second);
+        }
+    }
+    skill.set_id(newSkillId);
+    bool replaced = false;
+    for (auto& kv : *mutableConfigs->mutable_skill_configs()) {
+        if (kv.first == newSkillId) {
+            kv.second.CopyFrom(skill);
+            replaced = true;
+            break;
+        }
+    }
+    JPH_ASSERT(replaced);
+}
+
+static void appendDebuffTestBullet(RenderFrame* startRdf, int slotIdx, uint32_t skillId, uint64_t offenderUd) {
+    auto* bl = startRdf->mutable_bullets(slotIdx);
+    bl->Clear();
+    bl->set_id(slotIdx + 1);
+    bl->set_skill_id(skillId);
+    bl->set_active_skill_hit(2);
+    bl->set_bl_state(BulletState::Active);
+    bl->set_frames_in_bl_state(0);
+    bl->set_x(-1600.0f);
+    bl->set_y(124.0f);
+    bl->set_z(0.0f);
+    bl->set_q_x(0.0f);
+    bl->set_q_y(0.0f);
+    bl->set_q_z(0.0f);
+    bl->set_q_w(1.0f);
+    bl->set_vel_x(0.0f);
+    bl->set_vel_y(0.0f);
+    bl->set_vel_z(0.0f);
+    bl->set_team_id(2);
+    bl->set_offender_ud(offenderUd);
+    bl->set_originated_render_frame_id(startRdf->id());
+}
+
+static void setStartDebuff(CharacterDownsync* chd, uint32_t speciesId, int stock) {
+    while (0 == chd->debuff_list_size()) chd->add_debuff_list();
+    chd->set_debuff_count(1);
+    auto* debuff = chd->mutable_debuff_list(0);
+    debuff->set_species_id(speciesId);
+    debuff->set_stock(stock);
+}
+
+static RenderFrame* mockDebuffTestStartRdf(google::protobuf::Arena* theAllocator, uint32_t skillIdA, uint32_t skillIdB, uint32_t preExistingDebuffSpeciesId, int preExistingDebuffStock) {
+    RenderFrame* startRdf = mockHopperMissileStartRdf(HMS_NoVisionTrace, theAllocator);
+    auto characterConfigs = globalConfigConsts->character_configs();
+
+    // Player 0 is the victim; the HeadQuarter1 NPC only supplies the enemy bullet's offender identity.
+    auto* playerChd = startRdf->mutable_players(0)->mutable_chd();
+    const auto playerCc = characterConfigs[playerChd->species_id()];
+    playerChd->set_x(-1600.0f);
+    playerChd->set_y(100.0f);
+    playerChd->set_ch_state(CharacterState::Idle1);
+    playerChd->set_frames_in_ch_state(0);
+    playerChd->set_frames_to_recover(0);
+    playerChd->set_frames_invincible(0);
+    playerChd->set_vel_x(0.0f);
+    playerChd->set_vel_y(0.0f);
+    playerChd->set_hp(playerCc.hp());
+    auto* npcChd = startRdf->mutable_npcs(0)->mutable_chd();
+    npcChd->set_x(0.0f);
+    npcChd->set_y(100.0f);
+    npcChd->set_ch_state(CharacterState::Idle1);
+    npcChd->set_frames_in_ch_state(0);
+    npcChd->set_frames_to_recover(0);
+    npcChd->set_vel_x(0.0f);
+    npcChd->set_vel_y(0.0f);
+    if (0 != preExistingDebuffSpeciesId) {
+        setStartDebuff(playerChd, preExistingDebuffSpeciesId, preExistingDebuffStock);
+        const auto debuffConfigsCopy = globalConfigConsts->debuff_configs();
+        auto preDebuffIt = debuffConfigsCopy.find(preExistingDebuffSpeciesId);
+        if (preDebuffIt != debuffConfigsCopy.end() && DebuffType::FrozenPositionLocked == preDebuffIt->second.type()) {
+            playerChd->set_ch_state(CharacterState::Atked1);
+            playerChd->set_frames_to_recover(preExistingDebuffStock);
+        }
+    }
+
+    const uint64_t npcUd = APP_CalcNpcUserData(startRdf->npcs(0).id());
+    appendDebuffTestBullet(startRdf, 0, skillIdA, npcUd);
+    const int bulletCnt = (0 == skillIdB ? 1 : 2);
+    if (0 != skillIdB) {
+        appendDebuffTestBullet(startRdf, 1, skillIdB, npcUd);
+    }
+    startRdf->set_bullet_count(bulletCnt);
+    startRdf->set_bullet_id_counter(bulletCnt + 1);
+    return startRdf;
+}
+
+static void initDebuffTestData(WsReq* initializerMapData, uint32_t skillIdA, uint32_t skillIdB, uint32_t preExistingDebuffSpeciesId, int preExistingDebuffStock, google::protobuf::Arena* theAllocator) {
+    RenderFrame* startRdf = mockDebuffTestStartRdf(theAllocator, skillIdA, skillIdB, preExistingDebuffSpeciesId, preExistingDebuffStock);
+    std::vector<std::vector<float>> debuffTestHulls = {
+        { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+    };
+    TestHelper::AddHullsToWsReq(initializerMapData, debuffTestHulls, std::vector<bool>(debuffTestHulls.size(), true), std::vector<bool>(debuffTestHulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+}
+
+static RenderFrame* stepDebuffTest(FrontendBattle* battle, uint64_t selfInput, int startRdfId, int& simStep) {
+    int newChaserRdfId = 0;
+    const bool cmdInjected = FRONTEND_UpsertSelfCmd(battle, selfInput, &newChaserRdfId);
+    JPH_ASSERT(cmdInjected);
+    FRONTEND_Step(battle);
+    ++simStep;
+    return battle->rdfBuffer.GetByFrameId(startRdfId + simStep);
+}
+
+static constexpr int kFreezerBombCrowdSize = 4;
+// The victims are HeadQuarter1 structures (capsule radius 24) spaced 60 px apart, so they never overlap each other.
+// The first three sit inside the 64-px hitbox half width, the last one stands outside it.
+static constexpr float kFreezerBombCrowdOffsets[kFreezerBombCrowdSize] = { -60.0f, 0.0f, 60.0f, 120.0f };
+static constexpr int kFreezerBombCrowdFrozenCount = 3;
+
+static void initFreezerBombCrowdTestData(WsReq* initializerMapData, uint32_t skillId, google::protobuf::Arena* theAllocator) {
+    const float blastX = -1600.0f;
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const uint32_t victimSpecies = chSpecies.headquarter1();
+    const CharacterConfig victimCc = characterConfigs[victimSpecies];
+    RenderFrame* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+
+    // The only player is the self join slot; it stays far outside the blast.
+    {
+        const uint32_t playerSpecies = chSpecies.bountyhunter();
+        const CharacterConfig playerCc = characterConfigs[playerSpecies];
+        auto* player = startRdf->mutable_players(0);
+        auto* chd = player->mutable_chd();
+        const float x = blastX - 150.0f;
+        chd->set_x(x);
+        chd->set_y(100.0f);
+        chd->set_speed(playerCc.speed());
+        chd->set_ch_state(CharacterState::Idle1);
+        chd->set_frames_in_ch_state(0);
+        chd->set_frames_to_recover(0);
+        chd->set_frames_invincible(0);
+        chd->set_q_x(0.0f);
+        chd->set_q_y(0.0f);
+        chd->set_q_z(0.0f);
+        chd->set_q_w(1.0f);
+        chd->set_aiming_q_x(0.0f);
+        chd->set_aiming_q_y(0.0f);
+        chd->set_aiming_q_z(0.0f);
+        chd->set_aiming_q_w(1.0f);
+        chd->set_vel_x(0.0f);
+        chd->set_vel_y(0.0f);
+        chd->set_hp(playerCc.hp());
+        chd->set_species_id(playerSpecies);
+        chd->set_bullet_team_id(1);
+        player->set_join_index(1);
+        player->set_revival_x(x);
+        player->set_revival_y(100.0f);
+        player->set_revival_q_x(0.0f);
+        player->set_revival_q_y(0.0f);
+        player->set_revival_q_z(0.0f);
+        player->set_revival_q_w(1.0f);
+    }
+
+    // NPC 0 is a static team-2 HeadQuarter1 that supplies the explosion bullet's offender identity only; NPCs 1..4
+    // are the team-1 crowd victims.
+    for (int i = 0; i <= kFreezerBombCrowdSize; ++i) {
+        auto* npc = startRdf->mutable_npcs(i);
+        npc->set_id(i + 1);
+        npc->set_goal_as_npc(NpcGoal::NIdle);
+        auto* npcChd = npc->mutable_chd();
+        npcChd->set_x(0 == i ? 0.0f : blastX + kFreezerBombCrowdOffsets[i - 1]);
+        npcChd->set_y(100.0f);
+        npcChd->set_speed(victimCc.speed());
+        npcChd->set_ch_state(CharacterState::Idle1);
+        npcChd->set_frames_in_ch_state(0);
+        npcChd->set_frames_to_recover(0);
+        npcChd->set_frames_invincible(0);
+        npcChd->set_q_x(0.0f);
+        npcChd->set_q_y(0.0f);
+        npcChd->set_q_z(0.0f);
+        npcChd->set_q_w(1.0f);
+        npcChd->set_aiming_q_x(0.0f);
+        npcChd->set_aiming_q_y(0.0f);
+        npcChd->set_aiming_q_z(0.0f);
+        npcChd->set_aiming_q_w(1.0f);
+        npcChd->set_vel_x(0.0f);
+        npcChd->set_vel_y(0.0f);
+        npcChd->set_hp(victimCc.hp());
+        npcChd->set_species_id(victimSpecies);
+        npcChd->set_bullet_team_id(0 == i ? 2 : 1);
+    }
+    startRdf->set_npc_id_counter(kFreezerBombCrowdSize + 2);
+    startRdf->set_npc_count(kFreezerBombCrowdSize + 1);
+
+    appendDebuffTestBullet(startRdf, 0, skillId, APP_CalcNpcUserData(1));
+    startRdf->set_bullet_count(1);
+    startRdf->set_bullet_id_counter(2);
+    startRdf->set_pickable_id_counter(1);
+
+    std::vector<std::vector<float>> crowdHulls = {
+        { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+    };
+    TestHelper::AddHullsToWsReq(initializerMapData, crowdHulls, std::vector<bool>(crowdHulls.size(), true), std::vector<bool>(crowdHulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+}
+
+bool runTestCase87(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase87/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+    reloadNativeConfigBaseline();
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    const auto debuffConfigs = mutableConfigs->debuff_configs();
+    const auto buffConfigs = mutableConfigs->buff_configs();
+    const auto& debuffSpecies = globalPrimitiveConsts->debuff_species();
+    const uint32_t shortFrozen = debuffSpecies.short_frozen();
+    const uint32_t longFrozen = debuffSpecies.long_frozen();
+    const uint32_t shortParalyzed = debuffSpecies.short_paralyzed();
+    const uint32_t longParalyzed = debuffSpecies.long_paralyzed();
+    auto isDebuff = [&debuffConfigs](uint32_t speciesId, DebuffType expectedType, int expectedStock) {
+        auto it = debuffConfigs.find(speciesId);
+        return it != debuffConfigs.end() && expectedType == it->second.type() && expectedStock == it->second.stock();
+    };
+    check(4 == debuffConfigs.size(), "all four debuff configs are uploaded");
+    check(4 == buffConfigs.size(), "all four buff configs are uploaded");
+    check(isDebuff(shortFrozen, DebuffType::FrozenPositionLocked, 120), "ShortFrozen is a 120-rdf FrozenPositionLocked debuff");
+    check(isDebuff(longFrozen, DebuffType::FrozenPositionLocked, 210), "LongFrozen is a 210-rdf FrozenPositionLocked debuff");
+    check(isDebuff(shortParalyzed, DebuffType::PositionLockedOnly, 180), "ShortParalyzed is a 180-rdf PositionLockedOnly debuff");
+    check(isDebuff(longParalyzed, DebuffType::PositionLockedOnly, 300), "LongParalyzed is a 300-rdf PositionLockedOnly debuff");
+    check(0 != findBuffForTestDebuff(shortFrozen) && 0 != findBuffForTestDebuff(longFrozen), "Freezer buffs reference their frozen debuffs");
+
+    const uint32_t hopperSkillId = findHopperMissileDemoSkillId();
+    const auto skillConfigsCopy = mutableConfigs->skill_configs();
+    auto hopperIt = skillConfigsCopy.find(hopperSkillId);
+    JPH_ASSERT(hopperIt != skillConfigsCopy.end());
+    const Skill baseSkill(hopperIt->second);
+    installDebuffTestSkill(hopperSkillId, baseSkill, shortFrozen, 0, 0, 4, false);
+
+    auto* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initDebuffTestData(initializerMapData, hopperSkillId, 0, 0, 0, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    int simStep = 0;
+
+    RenderFrame* hitRdf = nullptr;
+    int hitStep = -1;
+    for (int i = 0; i < 4 && nullptr == hitRdf; ++i) {
+        RenderFrame* candidate = stepDebuffTest(reusedBattle, 0, startRdfId, simStep);
+        if (nullptr != candidate && 0 < candidate->players(0).chd().debuff_count()) {
+            hitRdf = candidate;
+            hitStep = simStep;
+        }
+    }
+    check(nullptr != hitRdf, "an Active test bullet applies its BuffConfig-associated Freeze through the real hit path");
+    if (nullptr != hitRdf) {
+        const auto& hitChd = hitRdf->players(0).chd();
+        check(1 == hitChd.debuff_count(), "the hit stores one elemental debuff");
+        check(shortFrozen == hitChd.debuff_list(0).species_id() && 120 == hitChd.debuff_list(0).stock(), "the hit stores ShortFrozen with its configured stock");
+        check(CharacterState::Atked1 == hitChd.ch_state(), "Freezing puts the victim in Atked1");
+        check(120 == hitChd.frames_to_recover(), "Freezing sets FramesToRecover to the debuff stock");
+        check(0.0f == hitChd.vel_x(), "Freezing zeroes X velocity");
+        const float lockedX = hitChd.x();
+        const uint32_t noSkill = globalPrimitiveConsts->no_skill();
+        bool stayedLocked = true;
+        for (int i = 0; i < 8; ++i) {
+            RenderFrame* heldRdf = stepDebuffTest(reusedBattle, 3u | (1u << 4) | (1u << 5), startRdfId, simStep);
+            const auto& chd = heldRdf->players(0).chd();
+            stayedLocked = stayedLocked && 0 < chd.debuff_count() && CharacterState::Atked1 == chd.ch_state()
+                && noSkill == chd.active_skill_id() && std::fabs(chd.x() - lockedX) < 0.01f;
+        }
+        check(stayedLocked, "Freezing blocks held right, jump and attack inputs");
+
+        int expiryStep = -1;
+        for (int i = 0; i < 125; ++i) {
+            RenderFrame* nextRdf = stepDebuffTest(reusedBattle, 0, startRdfId, simStep);
+            if (0 == nextRdf->players(0).chd().debuff_count()) {
+                expiryStep = simStep;
+                break;
+            }
+        }
+        check(expiryStep == hitStep + 120, "ShortFrozen expires exactly 120 RDF after application");
+        if (0 <= expiryStep) {
+            const float expiryX = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + expiryStep)->players(0).chd().x();
+            for (int i = 0; i < 8; ++i) stepDebuffTest(reusedBattle, 3, startRdfId, simStep);
+            const auto& thawed = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->players(0).chd();
+            check(std::fabs(thawed.x() - expiryX) > 0.5f, "the victim can move again after Freezing expires");
+        }
+    }
+
+    // The production ad-hoc FreezerBomb disables "BlowUp" on its explosion so "ShortFreezer" is not overridden by
+    // "BlownUp1", and leaves the pushback velocities unset (X zero, Y "NoLockVel") so the victim stays put instead
+    // of being launched; the regular Bomb keeps the original explosive 30-damage blast.
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    // [WARNING] Iterate instead of hashing: the config maps live in "joltc.dll" with its own statically
+    // linked protobuf copy, so hash lookups from this executable miss even when iteration sees the key.
+    auto pickableAdhocSkillId = [](uint32_t pickupType) -> uint32_t {
+        for (const auto& pkPair : globalConfigConsts->pickable_configs()) {
+            if (pkPair.first != pickupType) continue;
+            return pkPair.second.has_grants_adhoc_skill_id() ? pkPair.second.grants_adhoc_skill_id() : 0;
+        }
+        return 0;
+    };
+    const uint32_t adhocBombId = pickableAdhocSkillId(globalPrimitiveConsts->pkts().bomb());
+    const uint32_t adhocFreezerBombId = pickableAdhocSkillId(globalPrimitiveConsts->pkts().freezer_bomb());
+    check(0 != adhocBombId, "the Bomb pickable grants an ad-hoc skill");
+    check(0 != adhocFreezerBombId && adhocFreezerBombId != adhocBombId, "the FreezerBomb pickable grants its own ad-hoc skill");
+    {
+        const auto skillConfigsCopyForBomb = mutableConfigs->skill_configs();
+        auto bombSkillIt = skillConfigsCopyForBomb.find(adhocBombId);
+        check(bombSkillIt != skillConfigsCopyForBomb.end(), "the ad-hoc Bomb skill config exists");
+        if (bombSkillIt != skillConfigsCopyForBomb.end() && 2 == bombSkillIt->second.hits_size()) {
+            const BulletConfig& bombExplosion = bombSkillIt->second.hits(1);
+            check(bombExplosion.blow_up(), "the regular Bomb explosion keeps BlowUp");
+            check(30 == bombExplosion.damage(), "the regular Bomb explosion deals 30 damage");
+            bool shortFrozenBound = false;
+            if (bombExplosion.has_buff_config()) {
+                const BuffConfig& bombBuff = bombExplosion.buff_config();
+                for (int i = 0; i < bombBuff.associated_debuffs_size(); ++i) {
+                    shortFrozenBound = shortFrozenBound || (shortFrozen == bombBuff.associated_debuffs(i));
+                }
+            }
+            check(!shortFrozenBound, "the regular Bomb explosion does not carry ShortFrozen");
+            check(30 == bombSkillIt->second.hits(0).startup_frames() && 60 == bombSkillIt->second.recovery_frames(), "the regular Bomb releases at 0.5s and recovers at 1.0s to match the throw animation");
+            check(!bombExplosion.remains_upon_hit() && 16.0f == bombExplosion.hitbox_half_size_x() && 16.0f == bombExplosion.hitbox_half_size_y(), "the regular Bomb keeps its original single-target 32x32 px blast");
+        }
+        auto freezerBombSkillIt = skillConfigsCopyForBomb.find(adhocFreezerBombId);
+        check(freezerBombSkillIt != skillConfigsCopyForBomb.end(), "the ad-hoc FreezerBomb skill config exists");
+        if (freezerBombSkillIt != skillConfigsCopyForBomb.end() && 2 == freezerBombSkillIt->second.hits_size()) {
+            const BulletConfig& bombExplosion = freezerBombSkillIt->second.hits(1);
+            bool shortFrozenBound = false;
+            if (bombExplosion.has_buff_config()) {
+                const BuffConfig& bombBuff = bombExplosion.buff_config();
+                for (int i = 0; i < bombBuff.associated_debuffs_size(); ++i) {
+                    shortFrozenBound = shortFrozenBound || (shortFrozen == bombBuff.associated_debuffs(i));
+                }
+            }
+            check(!bombExplosion.blow_up(), "the ad-hoc FreezerBomb explosion clears BlowUp so the Freeze is not overridden by BlownUp1");
+            check(0.0f == bombExplosion.pushback_vel_x() && globalPrimitiveConsts->no_lock_vel() == bombExplosion.pushback_vel_y(), "the ad-hoc FreezerBomb explosion applies no launch pushback");
+            check(bombExplosion.remains_upon_hit() && 64.0f == bombExplosion.hitbox_half_size_x() && 48.0f == bombExplosion.hitbox_half_size_y(), "the ad-hoc FreezerBomb shockwave is a lingering 128x96 px box that catches a crowd");
+            check(shortFrozenBound, "the ad-hoc FreezerBomb explosion carries ShortFreezer's ShortFrozen association");
+            check(1 == bombExplosion.damage(), "the ad-hoc FreezerBomb explosion deals its configured 1 damage");
+            check("FreezerBombHit" == bombExplosion.hit_vfx_anim_name(), "the ad-hoc FreezerBomb explosion uses the IcePick hit VFX");
+            check(30 == freezerBombSkillIt->second.hits(0).startup_frames() && 60 == freezerBombSkillIt->second.recovery_frames(), "the ad-hoc FreezerBomb releases at 0.5s and recovers at 1.0s to match the throw animation");
+        }
+    }
+    auto* adhocBombMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initDebuffTestData(adhocBombMapData, adhocFreezerBombId, 0, 0, 0, theAllocator);
+    const int adhocBombBeforeHp = adhocBombMapData->self_parsed_rdf().players(0).chd().hp();
+    reusedBattle->ResetStartRdf(adhocBombMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    int adhocBombSimStep = 0;
+    RenderFrame* adhocBombHitRdf = nullptr;
+    for (int i = 0; i < 4 && nullptr == adhocBombHitRdf; ++i) {
+        RenderFrame* candidate = stepDebuffTest(reusedBattle, 0, startRdfId, adhocBombSimStep);
+        if (nullptr != candidate && 0 < candidate->players(0).chd().debuff_count()) {
+            adhocBombHitRdf = candidate;
+        }
+    }
+    check(nullptr != adhocBombHitRdf, "an AdhocFreezerBombExplosion hit applies ShortFrozen through the real hit path");
+    if (nullptr != adhocBombHitRdf) {
+        const auto& bombHitChd = adhocBombHitRdf->players(0).chd();
+        check(1 == bombHitChd.debuff_count(), "the ad-hoc FreezerBomb hit stores one elemental debuff");
+        check(shortFrozen == bombHitChd.debuff_list(0).species_id() && 120 == bombHitChd.debuff_list(0).stock(), "the ad-hoc FreezerBomb hit stores ShortFrozen with its configured stock");
+        check(CharacterState::Atked1 == bombHitChd.ch_state(), "the ad-hoc FreezerBomb explodes into a freeze instead of BlownUp1");
+        check(120 == bombHitChd.frames_to_recover(), "the ad-hoc FreezerBomb freeze sets FramesToRecover to the ShortFrozen stock");
+        check(0.0f == bombHitChd.vel_x(), "the ad-hoc FreezerBomb freeze zeroes the victim's X velocity");
+        check(adhocBombBeforeHp - bombHitChd.hp() == 1, "the ad-hoc FreezerBomb explosion deals its configured 1 damage");
+    }
+
+    // [FreezerBomb crowd] One explosion must freeze every enemy inside its shockwave once, and leave a target
+    // standing outside the box untouched.
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    auto* crowdMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initFreezerBombCrowdTestData(crowdMapData, adhocFreezerBombId, theAllocator);
+    int crowdBeforeHp[kFreezerBombCrowdSize];
+    for (int i = 0; i < kFreezerBombCrowdSize; ++i) {
+        crowdBeforeHp[i] = crowdMapData->self_parsed_rdf().npcs(i + 1).chd().hp();
+    }
+    reusedBattle->ResetStartRdf(crowdMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    int crowdSimStep = 0;
+    RenderFrame* crowdHitRdf = nullptr;
+    for (int i = 0; i < 8 && nullptr == crowdHitRdf; ++i) {
+        RenderFrame* candidate = stepDebuffTest(reusedBattle, 0, startRdfId, crowdSimStep);
+        if (nullptr == candidate) continue;
+        for (int pi = 0; pi < kFreezerBombCrowdSize; ++pi) {
+            if (0 < candidate->npcs(pi + 1).chd().debuff_count()) {
+                crowdHitRdf = candidate;
+                break;
+            }
+        }
+    }
+    check(nullptr != crowdHitRdf, "a single AdhocFreezerBombExplosion reaches the crowd");
+    if (nullptr != crowdHitRdf) {
+        int frozenCnt = 0;
+        bool allNearFrozen = true, farStayedClear = true, noDoubleHit = true;
+        for (int pi = 0; pi < kFreezerBombCrowdSize; ++pi) {
+            const auto& crowdChd = crowdHitRdf->npcs(pi + 1).chd();
+            const bool expectFrozen = (pi < kFreezerBombCrowdFrozenCount);
+            const bool isFrozen = (1 == crowdChd.debuff_count()) && shortFrozen == crowdChd.debuff_list(0).species_id() && 120 == crowdChd.debuff_list(0).stock();
+            if (isFrozen) ++frozenCnt;
+            if (expectFrozen) {
+                allNearFrozen = allNearFrozen && isFrozen && CharacterState::Atked1 == crowdChd.ch_state()
+                    && 120 == crowdChd.frames_to_recover() && 0.0f == crowdChd.vel_x()
+                    && (crowdBeforeHp[pi] - crowdChd.hp() == 1);
+            } else {
+                farStayedClear = farStayedClear && (0 == crowdChd.debuff_count()) && (crowdBeforeHp[pi] == crowdChd.hp());
+            }
+        }
+        check(kFreezerBombCrowdFrozenCount == frozenCnt, "one shockwave freezes all three nearby enemies");
+        check(allNearFrozen, "every enemy inside the shockwave gets ShortFrozen, stays put and takes 1 damage");
+        check(farStayedClear, "an enemy outside the shockwave is neither frozen nor damaged");
+        for (int i = 0; i < 12; ++i) {
+            RenderFrame* heldRdf = stepDebuffTest(reusedBattle, 0, startRdfId, crowdSimStep);
+            for (int pi = 0; pi < kFreezerBombCrowdSize; ++pi) {
+                const int expectedDrop = (pi < kFreezerBombCrowdFrozenCount ? 1 : 0);
+                if (crowdBeforeHp[pi] - heldRdf->npcs(pi + 1).chd().hp() != expectedDrop) noDoubleHit = false;
+            }
+        }
+        check(noDoubleHit, "the lingering shockwave hits each victim at most once");
+    }
+
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    auto* regularBombMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initDebuffTestData(regularBombMapData, adhocBombId, 0, 0, 0, theAllocator);
+    const int regularBombBeforeHp = regularBombMapData->self_parsed_rdf().players(0).chd().hp();
+    reusedBattle->ResetStartRdf(regularBombMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    int regularBombSimStep = 0;
+    RenderFrame* regularBombHitRdf = nullptr;
+    for (int i = 0; i < 4 && nullptr == regularBombHitRdf; ++i) {
+        RenderFrame* candidate = stepDebuffTest(reusedBattle, 0, startRdfId, regularBombSimStep);
+        if (nullptr != candidate && regularBombBeforeHp != candidate->players(0).chd().hp()) {
+            regularBombHitRdf = candidate;
+        }
+    }
+    check(nullptr != regularBombHitRdf, "an AdhocBombExplosion hit reaches the victim through the real hit path");
+    if (nullptr != regularBombHitRdf) {
+        const auto& bombHitChd = regularBombHitRdf->players(0).chd();
+        check(0 == bombHitChd.debuff_count(), "the regular Bomb hit does not freeze");
+        check(regularBombBeforeHp - bombHitChd.hp() == 30, "the regular Bomb explosion deals 30 damage through the real hit path");
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    reloadNativeConfigBaseline();
+    if (!ok) {
+        std::cerr << "Failed TestCase87: Freezing application/timer/input lock" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase87: Freeze config maps, bullet application, 120-rdf timer, input lock, thaw, FreezerBomb freeze and regular Bomb BlowUp damage" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase88(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase88/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+    reloadNativeConfigBaseline();
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    const uint32_t shortParalyzed = globalPrimitiveConsts->debuff_species().short_paralyzed();
+    const uint32_t hopperSkillId = findHopperMissileDemoSkillId();
+    const auto skillConfigsCopy = mutableConfigs->skill_configs();
+    auto hopperIt = skillConfigsCopy.find(hopperSkillId);
+    JPH_ASSERT(hopperIt != skillConfigsCopy.end());
+    const Skill baseSkill(hopperIt->second);
+    installDebuffTestSkill(hopperSkillId, baseSkill, shortParalyzed, 5, 10, 999, false);
+
+    auto* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initDebuffTestData(initializerMapData, hopperSkillId, 0, 0, 0, theAllocator);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    int simStep = 0;
+    RenderFrame* hitRdf = nullptr;
+    int hitStep = -1;
+    for (int i = 0; i < 4 && nullptr == hitRdf; ++i) {
+        RenderFrame* candidate = stepDebuffTest(reusedBattle, 0, startRdfId, simStep);
+        if (nullptr != candidate && 0 < candidate->players(0).chd().debuff_count()) {
+            hitRdf = candidate;
+            hitStep = simStep;
+        }
+    }
+    check(nullptr != hitRdf, "the Active test bullet applies its associated ShortParalyzed debuff");
+    if (nullptr != hitRdf) {
+        const auto& hitChd = hitRdf->players(0).chd();
+        check(shortParalyzed == hitChd.debuff_list(0).species_id() && 180 == hitChd.debuff_list(0).stock(), "the hit stores ShortParalyzed with its configured stock");
+        check(10 == hitChd.frames_to_recover(), "Paralyzing leaves the hit's 10-rdf FramesToRecover instead of using the 180-rdf debuff stock");
+        check(CharacterState::Atked1 == hitChd.ch_state() && 0.0f == hitChd.vel_x(), "Paralyzing puts the victim in Atked1 with X velocity zero");
+        const uint32_t noSkill = globalPrimitiveConsts->no_skill();
+        int quietSteps = 0;
+        while (0 < reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->players(0).chd().frames_to_recover() && quietSteps < 30) {
+            stepDebuffTest(reusedBattle, 0, startRdfId, simStep);
+            ++quietSteps;
+        }
+        const auto& rootedChd = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->players(0).chd();
+        check(0 == rootedChd.frames_to_recover() && 0 < rootedChd.debuff_count(), "Paralyzing remains after the hitstun has ended");
+        const float rootedX = rootedChd.x();
+        for (int i = 0; i < 8; ++i) {
+            RenderFrame* heldRdf = stepDebuffTest(reusedBattle, 3, startRdfId, simStep);
+            const auto& chd = heldRdf->players(0).chd();
+            check(std::fabs(chd.x() - rootedX) < 0.01f, "Paralyzing blocks walking while the victim's state is otherwise free");
+        }
+        bool sawAttackWhileParalyzed = false;
+        for (int i = 0; i < 4; ++i) {
+            RenderFrame* attackHeldRdf = stepDebuffTest(reusedBattle, 3u | (1u << 5), startRdfId, simStep);
+            sawAttackWhileParalyzed = sawAttackWhileParalyzed || (noSkill != attackHeldRdf->players(0).chd().active_skill_id());
+            check(std::fabs(attackHeldRdf->players(0).chd().x() - rootedX) < 0.05f, "an attack while Paralyzed does not create walking movement");
+        }
+        check(sawAttackWhileParalyzed, "Paralyzing still allows attacks in place after hitstun");
+
+        int expiryStep = -1;
+        for (int i = 0; i < 190; ++i) {
+            RenderFrame* nextRdf = stepDebuffTest(reusedBattle, 0, startRdfId, simStep);
+            if (0 == nextRdf->players(0).chd().debuff_count()) {
+                expiryStep = simStep;
+                break;
+            }
+        }
+        check(expiryStep == hitStep + 180, "ShortParalyzed expires exactly 180 RDF after application");
+        if (0 <= expiryStep) {
+            const float expiryX = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + expiryStep)->players(0).chd().x();
+            for (int i = 0; i < 30; ++i) stepDebuffTest(reusedBattle, 3, startRdfId, simStep);
+            const float movedX = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->players(0).chd().x();
+            check(std::fabs(movedX - expiryX) > 0.5f, "the victim can walk again after Paralyzing expires");
+        }
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    reloadNativeConfigBaseline();
+    if (!ok) {
+        std::cerr << "Failed TestCase88: Paralyzing application/timer/rooted-but-actionable rules" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase88: Paralyze keeps hitstun separate, blocks walking, allows attacks in place, and expires at 180 RDF" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase89(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase89/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+    reloadNativeConfigBaseline();
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    const auto& debuffSpecies = globalPrimitiveConsts->debuff_species();
+    const uint32_t shortFrozen = debuffSpecies.short_frozen();
+    const uint32_t longFrozen = debuffSpecies.long_frozen();
+    const uint32_t shortParalyzed = debuffSpecies.short_paralyzed();
+    const uint32_t longParalyzed = debuffSpecies.long_paralyzed();
+    const uint32_t hopperSkillId = findHopperMissileDemoSkillId();
+    const auto skillConfigsCopy = mutableConfigs->skill_configs();
+    auto hopperIt = skillConfigsCopy.find(hopperSkillId);
+    JPH_ASSERT(hopperIt != skillConfigsCopy.end());
+    const Skill baseSkill(hopperIt->second);
+    std::vector<uint32_t> carrierSkillIds;
+    for (const auto& kv : skillConfigsCopy) {
+        if (carrierSkillIds.size() < 6) carrierSkillIds.push_back(kv.first);
+    }
+    JPH_ASSERT(6 == carrierSkillIds.size());
+    const uint32_t shortFreezeSkillId = carrierSkillIds[0];
+    const uint32_t longFreezeSkillId = carrierSkillIds[1];
+    const uint32_t shortParalyzeSkillId = carrierSkillIds[2];
+    const uint32_t longParalyzeSkillId = carrierSkillIds[3];
+    const uint32_t blowUpFreezeSkillId = carrierSkillIds[4];
+    const uint32_t blowUpOnlySkillId = carrierSkillIds[5];
+    installDebuffTestSkill(shortFreezeSkillId, baseSkill, shortFrozen, 0, 0, 4, false);
+    installDebuffTestSkill(longFreezeSkillId, baseSkill, longFrozen, 0, 0, 4, false);
+    installDebuffTestSkill(shortParalyzeSkillId, baseSkill, shortParalyzed, 0, 0, 4, false);
+    installDebuffTestSkill(longParalyzeSkillId, baseSkill, longParalyzed, 5, 10, 999, false);
+    installDebuffTestSkill(blowUpFreezeSkillId, baseSkill, shortFrozen, 5, 10, 999, true);
+    installDebuffTestSkill(blowUpOnlySkillId, baseSkill, 0, 5, 10, 999, true);
+
+    auto runFirstFrame = [&](uint32_t skillA, uint32_t skillB, uint32_t preSpecies, int preStock, uint32_t* outSpecies, int* outStock, int* outDebuffCnt, CharacterState* outState, int* outFramesToRecover, int* outHpDelta) {
+        auto* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        initDebuffTestData(initializerMapData, skillA, skillB, preSpecies, preStock, theAllocator);
+        const int beforeHp = initializerMapData->self_parsed_rdf().players(0).chd().hp();
+        reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+        const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+        int simStep = 0;
+        RenderFrame* rdf = stepDebuffTest(reusedBattle, 0, startRdfId, simStep);
+        const auto& chd = rdf->players(0).chd();
+        *outSpecies = (0 < chd.debuff_count() ? chd.debuff_list(0).species_id() : 0);
+        *outStock = (0 < chd.debuff_count() ? chd.debuff_list(0).stock() : 0);
+        *outDebuffCnt = chd.debuff_count();
+        *outState = chd.ch_state();
+        *outFramesToRecover = chd.frames_to_recover();
+        *outHpDelta = beforeHp - chd.hp();
+        theAllocator->Reset();
+        reusedBattle->Clear();
+    };
+
+    uint32_t species = 0;
+    int stock = 0, framesToRecover = 0, hpDelta = 0;
+    int debuffCnt = 0;
+    CharacterState state = CharacterState::Idle1;
+    runFirstFrame(shortFreezeSkillId, longParalyzeSkillId, 0, 0, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(shortFrozen == species, "same-RDF Freeze outranks a longer Paralyze");
+    runFirstFrame(longParalyzeSkillId, shortFreezeSkillId, 0, 0, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(shortFrozen == species, "the same-RDF Freeze winner is independent of bullet verdict order");
+    runFirstFrame(longFreezeSkillId, shortFreezeSkillId, 0, 0, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(longFrozen == species && 210 == stock, "same-RDF Freeze vs Freeze picks the longer remaining stock");
+    runFirstFrame(shortFreezeSkillId, longFreezeSkillId, 0, 0, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(longFrozen == species && 210 == stock, "the Freeze-vs-Freeze winner is independent of verdict order");
+    runFirstFrame(shortFreezeSkillId, 0, shortFrozen, 5, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(shortFrozen == species && 120 == stock, "an incoming Freeze refreshes the stored debuff to its full stock");
+    runFirstFrame(blowUpFreezeSkillId, 0, 0, 0, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(CharacterState::BlownUp1 == state && 0 == species && 5 == hpDelta, "a hit that both blows up and applies Freeze lets BlownUp1 win");
+    // BlowUp while Frozen transits the simulation ch_state normally (the frontend keeps rendering Atked1).
+    runFirstFrame(blowUpOnlySkillId, 0, shortFrozen, 120, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(CharacterState::BlownUp1 == state && shortFrozen == species && 119 == stock && 1 == debuffCnt && 5 == hpDelta, "an already-frozen victim is blown up into BlownUp1 while the Freeze keeps ticking");
+    // BlowUp while Paralyzed transits the simulation ch_state normally as well.
+    runFirstFrame(blowUpOnlySkillId, 0, shortParalyzed, 180, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(CharacterState::BlownUp1 == state && shortParalyzed == species && 179 == stock && 1 == debuffCnt && 5 == hpDelta, "an already-paralyzed victim is blown up into BlownUp1 while the Paralyze keeps ticking");
+    // Incoming Freeze during an active Paralyze replaces it in the same elemental slot.
+    runFirstFrame(shortFreezeSkillId, 0, shortParalyzed, 180, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(shortFrozen == species && 120 == stock && 1 == debuffCnt && CharacterState::Atked1 == state && 120 == framesToRecover, "an incoming Freeze overrides an active Paralyze in the same debuff slot");
+    // Incoming Paralyze during an active Freeze is rejected, even with a longer stock.
+    runFirstFrame(longParalyzeSkillId, 0, shortFrozen, 120, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(shortFrozen == species && 119 == stock && 1 == debuffCnt && CharacterState::Atked1 == state && 119 == framesToRecover && 5 == hpDelta, "an incoming Paralyze is rejected while Freeze is active while its damage and hitstun still land");
+    // The rejected Paralyze's hitstun can outlast a nearly-expired Freeze timer.
+    runFirstFrame(longParalyzeSkillId, 0, shortFrozen, 5, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(shortFrozen == species && 4 == stock && 1 == debuffCnt && CharacterState::Atked1 == state && 10 == framesToRecover && 5 == hpDelta, "hitstun from a rejected Paralyze is independent of the remaining Freeze stock");
+    // A Freeze that expires on the hit rdf no longer rejects the Paralyze.
+    runFirstFrame(longParalyzeSkillId, 0, shortFrozen, 1, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(longParalyzed == species && 300 == stock && 1 == debuffCnt && CharacterState::Atked1 == state && 10 == framesToRecover && 5 == hpDelta, "a Paralyze landing on the Freeze expiry rdf is applied");
+    // Same-RDF Freeze still outranks Paralyze when the victim already has an active Freeze.
+    runFirstFrame(shortFreezeSkillId, longParalyzeSkillId, shortFrozen, 5, &species, &stock, &debuffCnt, &state, &framesToRecover, &hpDelta);
+    check(shortFrozen == species && 120 == stock && 1 == debuffCnt, "same-RDF Freeze outranks Paralyze against an active Freeze too");
+
+    // The simulation knock-down chain proceeds while Freeze stays active (the frontend keeps rendering Atked1).
+    {
+        auto* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        initDebuffTestData(initializerMapData, blowUpOnlySkillId, 0, shortFrozen, 120, theAllocator);
+        reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+        const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+        int simStep = 0;
+        RenderFrame* hitRdf = stepDebuffTest(reusedBattle, 0, startRdfId, simStep);
+        const int hitStep = simStep;
+        const auto& hitChd = hitRdf->players(0).chd();
+        check(CharacterState::BlownUp1 == hitChd.ch_state() && 1 == hitChd.debuff_count() && 119 == hitChd.debuff_list(0).stock(), "BlowUp during Freeze enters BlownUp1 on the hit RDF with the Freeze ticking");
+        const uint64_t heldInput = 3u | (1u << 4) | (1u << 5); // right + jump + attack: Freeze must suppress all of them
+        bool sawLayDown = false, sawGetUp = false, sawIdleAfterGetUp = false, chainOrderOk = true;
+        bool stockOk = true, stayedFrozenUntilExpiry = true, hadIdleWhileFrozen = false, lockedWhileFrozen = true;
+        float idleWhileFrozenX = 0.0f;
+        int expiryStep = -1;
+        for (int i = 0; i < 120; ++i) {
+            RenderFrame* followRdf = stepDebuffTest(reusedBattle, heldInput, startRdfId, simStep);
+            const auto& followChd = followRdf->players(0).chd();
+            const CharacterState cs = followChd.ch_state();
+            if (CharacterState::Atked1 == cs || CharacterState::CrouchAtked1 == cs) chainOrderOk = false;
+            if (CharacterState::LayDown1 == cs) {
+                if (sawGetUp) chainOrderOk = false;
+                sawLayDown = true;
+            } else if (CharacterState::GetUp1 == cs) {
+                if (!sawLayDown) chainOrderOk = false;
+                sawGetUp = true;
+            } else if (CharacterState::Idle1 == cs && sawGetUp) {
+                sawIdleAfterGetUp = true;
+            }
+            if (CharacterState::Idle1 == cs && 0 < followChd.debuff_count()) {
+                if (!hadIdleWhileFrozen) {
+                    hadIdleWhileFrozen = true;
+                    idleWhileFrozenX = followChd.x();
+                } else {
+                    lockedWhileFrozen = lockedWhileFrozen && std::fabs(followChd.x() - idleWhileFrozenX) < 0.05f;
+                }
+            }
+            if (0 == followChd.debuff_count()) {
+                expiryStep = simStep;
+                break;
+            }
+            stayedFrozenUntilExpiry = stayedFrozenUntilExpiry && shortFrozen == followChd.debuff_list(0).species_id();
+            stockOk = stockOk && (119 - (i + 1) == followChd.debuff_list(0).stock());
+        }
+        check(chainOrderOk && sawLayDown && sawGetUp && sawIdleAfterGetUp, "BlowUp during Freeze runs the normal BlownUp1 -> LayDown1 -> GetUp1 -> Idle1 chain in simulation");
+        check(stayedFrozenUntilExpiry && stockOk, "the Freeze slot survives the knock-down chain and ticks one per RDF");
+        check(hadIdleWhileFrozen && lockedWhileFrozen, "after the chain the still-frozen victim remains locked out of walk/jump/attack");
+        check(expiryStep == hitStep + 119, "a pre-existing ShortFrozen expires on its original schedule after the knock-down chain");
+        if (0 <= expiryStep) {
+            const float expiryX = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->players(0).chd().x();
+            for (int i = 0; i < 8; ++i) stepDebuffTest(reusedBattle, 3, startRdfId, simStep);
+            const float movedX = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->players(0).chd().x();
+            check(std::fabs(movedX - expiryX) > 0.5f, "the victim can walk again after the Freeze expires");
+        }
+        theAllocator->Reset();
+        reusedBattle->Clear();
+    }
+
+    reloadNativeConfigBaseline();
+    if (!ok) {
+        std::cerr << "Failed TestCase89: same-RDF debuff arbitration, active-debuff priority and BlowUp boundaries" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase89: deterministic same-RDF arbitration, Freeze refresh, active-debuff priority and BlowUp boundaries" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase82(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    const uint32_t diveSkillId = 6; // PbPrimitives.BladeGirlDiverImpactId
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    auto& skillMap = *mutableConfigs->mutable_skill_configs();
+    Skill* divePtr = nullptr;
+    for (auto& kv : skillMap) {
+        if (diveSkillId == kv.first) {
+            divePtr = &kv.second;
+            break;
+        }
+    }
+    if (nullptr == divePtr) {
+        std::cerr << "Failed TestCase82: missing BladeGirl DiverImpact skill " << diveSkillId << std::endl;
+        exit(1);
+    }
+    Skill& dive = *divePtr;
+    Skill savedDive = dive;
+
+    BulletConfig& hit1 = *dive.mutable_hits(0);
+    hit1.set_mh_type(MultiHitType::FromGroundImpact);
+    hit1.set_remains_upon_hit(false);
+    hit1.set_damage(4);
+    hit1.set_melee_hit_self_stun_frames(20); // PbPrimitivesOverride.DEFAULT_MELEE_HIT_SELF_STUN_FRAMES (FPS / 3)
+
+    BulletConfig wave;
+    wave.CopyFrom(hit1);
+    wave.set_b_type(BulletType::GroundWave);
+    wave.set_startup_frames(0);
+    wave.set_active_frames(200);
+    wave.set_cooldown_frames(0);
+    wave.set_mh_type(MultiHitType::None);
+    wave.set_remains_upon_hit(false);
+    wave.set_damage(2);
+    wave.set_speed(5.625f);
+    wave.set_hitbox_offset_x(0.0f);
+    wave.set_hitbox_offset_y(0.1875f);
+    wave.set_hitbox_half_size_x(0.25f);
+    wave.set_hitbox_half_size_y(0.1875f);
+    wave.set_gravity_factor(1.0f);
+    wave.set_anim_name("");
+    dive.add_hits()->CopyFrom(wave);
+
+    struct DiveObs {
+        int diveStartRdf = -1;
+        int landRdf = -1;
+        int firstWaveRdf = -1;
+        int firstSupportRdf = -1;
+        int firstAfterCooldownRdf = -1;
+        int cooldownAtLand = -1;
+        int hitAtLand = -1;
+        int hitMidCooldown = -1;
+        int waveCountBeforeLand = 0;
+        int waveCountAtLand = 0;
+        int waveCountAfterCooldown = 0;
+        int maxWaveCountAfterLand = 0;
+        int supportedFrames = 0;
+        bool supportYStable = true;
+        float playerAtLandX = 0;
+        float playerAtLandY = 0;
+        float waveSpawnX = 0;
+        float waveSpawnY = 0;
+        float firstSupportX = 0;
+        float supportY = 0;
+        float lastSupportX = 0;
+        uint64_t landGroundUd = 0;
+        uint64_t supportUd = 0;
+    };
+    auto runDive = [&](bool landOnCharacter) -> DiveObs {
+        DiveObs obs;
+        WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        auto* startRdf = mockBladeGirlSkillRdf2(theAllocator);
+        if (!landOnCharacter) {
+            startRdf->set_npc_count(0);
+            startRdf->set_npc_id_counter(1);
+        }
+        TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+        initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+        seedAirMobilityClaims(initializerMapData, true, false);
+        reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+        const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+        int newChaserRdfId = 0;
+        int prevState = -1;
+        int prevSkill = -1;
+        int prevFc = -1;
+        int lastHit2Count = 0;
+        for (int rdfId = startRdfId; rdfId < startRdfId + 420; ++rdfId) {
+            const uint64_t input = getSelfCmdByRdfId(testCmds42, rdfId);
+            if (!FRONTEND_UpsertSelfCmd(reusedBattle, input, &newChaserRdfId)) {
+                std::cerr << "TestCase82: UpsertSelfCmd failed at rdf=" << rdfId << std::endl;
+                exit(1);
+            }
+            FRONTEND_Step(reusedBattle);
+            RenderFrame* rf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+            if (nullptr == rf) break;
+            const auto& chd = rf->players(0).chd();
+            const int state = (int)chd.ch_state();
+            if (state == CharacterState::Atk7 && obs.diveStartRdf < 0) obs.diveStartRdf = rdfId;
+            const bool stampedNow = state == CharacterState::Atk7 && prevState == CharacterState::Atk7 && prevFc >= 0
+                && prevFc < globalPrimitiveConsts->magic_rdf_cnt_infinite()
+                && chd.frames_in_ch_state() >= globalPrimitiveConsts->magic_rdf_cnt_infinite();
+            if (obs.landRdf < 0 && stampedNow
+                && (!landOnCharacter || chd.ground_ud() == APP_CalcNpcUserData(1))) {
+                obs.landRdf = rdfId;
+                obs.cooldownAtLand = chd.frames_to_recover();
+                obs.hitAtLand = chd.active_skill_hit();
+                obs.landGroundUd = chd.ground_ud();
+                obs.playerAtLandX = chd.x();
+                obs.playerAtLandY = chd.y();
+                obs.waveCountBeforeLand = lastHit2Count;
+            }
+            if (obs.landRdf >= 0 && rdfId == obs.landRdf + 8) obs.hitMidCooldown = chd.active_skill_hit();
+            if (obs.landRdf >= 0 && obs.firstAfterCooldownRdf < 0 && prevState == CharacterState::Atk7 && state != CharacterState::Atk7) {
+                obs.firstAfterCooldownRdf = rdfId;
+            }
+            int hit2Count = 0;
+            for (int bi = 0; bi < rf->bullet_count(); bi++) {
+                const auto& b = rf->bullets(bi);
+                if (b.skill_id() != diveSkillId || b.active_skill_hit() != 2) continue;
+                hit2Count++;
+                if (!landOnCharacter) {
+                    if (obs.firstWaveRdf < 0) {
+                        obs.firstWaveRdf = rdfId;
+                        obs.waveSpawnX = b.x();
+                        obs.waveSpawnY = b.y();
+                    }
+                    if (b.bl_state() == BulletState::Active && b.ground_ud() != 0) {
+                        if (obs.firstSupportRdf < 0) {
+                            obs.firstSupportRdf = rdfId;
+                            obs.supportUd = b.ground_ud();
+                            obs.supportY = b.y();
+                            obs.firstSupportX = b.x();
+                        }
+                        obs.supportedFrames++;
+                        if (std::fabs(b.y() - obs.supportY) > 2.0e-3f) obs.supportYStable = false;
+                        obs.lastSupportX = b.x();
+                    }
+                }
+            }
+            if (rdfId == obs.landRdf) obs.waveCountAtLand = hit2Count;
+            if (rdfId == obs.firstAfterCooldownRdf) obs.waveCountAfterCooldown = hit2Count;
+            if (obs.landRdf >= 0) obs.maxWaveCountAfterLand = std::max(obs.maxWaveCountAfterLand, hit2Count);
+            prevState = state;
+            prevSkill = chd.active_skill_id();
+            prevFc = chd.frames_in_ch_state();
+            lastHit2Count = hit2Count;
+            if (obs.firstAfterCooldownRdf >= 0 && (!landOnCharacter ? obs.supportedFrames >= 8 : true)) break;
+        }
+        return obs;
+    };
+
+    auto dump = [](const char* label, const DiveObs& o) {
+        std::cout << "TestCase82/" << label << ": diveStart=" << o.diveStartRdf << " land=" << o.landRdf << " wave=" << o.firstWaveRdf
+                  << " support=" << o.firstSupportRdf << " afterCooldown=" << o.firstAfterCooldownRdf
+                  << " cd=" << o.cooldownAtLand << " hitLand=" << o.hitAtLand << " hitMid=" << o.hitMidCooldown
+                  << " waveBefore=" << o.waveCountBeforeLand << " waveLand=" << o.waveCountAtLand
+                  << " waveAfter=" << o.waveCountAfterCooldown << " waveMaxAfterLand=" << o.maxWaveCountAfterLand
+                  << " groundUd=" << o.landGroundUd << " supportUd=" << o.supportUd
+                  << " player=(" << o.playerAtLandX << "," << o.playerAtLandY << ") spawn=(" << o.waveSpawnX << "," << o.waveSpawnY << ")"
+                  << " supportY=" << o.supportY << " supportedFrames=" << o.supportedFrames << " yStable=" << o.supportYStable << std::endl;
+    };
+
+    bool ok = true;
+    DiveObs terrain = runDive(false);
+    dump("terrain", terrain);
+    if (terrain.landRdf < 0 || terrain.firstWaveRdf != terrain.landRdf) ok = false;
+    if (terrain.cooldownAtLand != 16 || terrain.hitAtLand != 1 || terrain.hitMidCooldown != 1) ok = false;
+    if (terrain.firstAfterCooldownRdf - terrain.landRdf != 16) ok = false;
+    if (terrain.waveCountBeforeLand != 0 || terrain.waveCountAtLand != 1 || terrain.waveCountAfterCooldown != 1) ok = false;
+    if (std::fabs(terrain.waveSpawnX - terrain.playerAtLandX) > 1.0e-3f || std::fabs(terrain.waveSpawnY - (terrain.playerAtLandY + 0.1875f)) > 1.0e-3f) ok = false;
+    if (terrain.firstSupportRdf < terrain.firstWaveRdf + 1 || terrain.firstSupportRdf > terrain.firstWaveRdf + 3) ok = false;
+    if (terrain.supportUd == 0) ok = false;
+    if (!terrain.supportYStable || terrain.supportedFrames < 8) ok = false;
+    if (std::fabs((terrain.supportY - 0.1875f) - 100.0f) > 1.0e-2f) ok = false;
+    if (terrain.supportedFrames >= 2) {
+        const float movedX = terrain.lastSupportX - terrain.firstSupportX;
+        const float expectedX = (terrain.supportedFrames - 1) * (5.625f / 60.0f);
+        if (std::fabs(movedX - expectedX) > 0.01f) ok = false;
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    DiveObs head = runDive(true);
+    dump("characterGround", head);
+    if (head.landRdf < 0 || head.landGroundUd != APP_CalcNpcUserData(1)) ok = false;
+    if (head.cooldownAtLand != 16 || head.hitAtLand != 1 || head.hitMidCooldown != 1) ok = false;
+    if (head.firstAfterCooldownRdf - head.landRdf != 16) ok = false;
+    if (head.waveCountAtLand != head.waveCountBeforeLand
+        || head.waveCountAfterCooldown != head.waveCountBeforeLand
+        || head.maxWaveCountAfterLand != head.waveCountBeforeLand) ok = false;
+
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    auto seedWave = [&](std::vector<std::vector<float>>& mapHulls, std::vector<bool>& boxOpts, std::vector<bool>& slipOpts, const float waveX, const float waveY, const bool keepNpc, const float npcX, const float npcY) {
+        WsReq* req = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        auto* seedRdf = mockBladeGirlSkillRdf2(theAllocator);
+        if (keepNpc) {
+            auto* npcChd = seedRdf->mutable_npcs(0)->mutable_chd();
+            npcChd->set_x(npcX);
+            npcChd->set_y(npcY);
+            npcChd->set_vel_x(0);
+            npcChd->set_vel_y(0);
+            npcChd->set_ch_state(CharacterState::Idle1);
+            npcChd->set_frames_to_recover(0);
+            seedRdf->mutable_npcs(0)->set_goal_as_npc(NpcGoal::NIdle);
+        } else {
+            seedRdf->set_npc_count(0);
+            seedRdf->set_npc_id_counter(1);
+        }
+        auto* bl = seedRdf->mutable_bullets(0);
+        bl->set_id(1);
+        bl->set_skill_id(diveSkillId);
+        bl->set_active_skill_hit(2);
+        bl->set_bl_state(BulletState::Active);
+        bl->set_frames_in_bl_state(0);
+        bl->set_x(waveX);
+        bl->set_y(waveY);
+        bl->set_z(0);
+        bl->set_q_w(1);
+        bl->set_team_id(1);
+        bl->set_vel_x(5.625f);
+        bl->set_vel_y(0);
+        bl->set_vel_z(0);
+        bl->set_originated_render_frame_id(seedRdf->id());
+        seedRdf->set_bullet_id_counter(2);
+        seedRdf->set_bullet_count(1);
+        TestHelper::AddHullsToWsReq(req, mapHulls, boxOpts, slipOpts);
+        req->set_allocated_self_parsed_rdf(seedRdf);
+        reusedBattle->ResetStartRdf(req, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    };
+    auto stepSeeded = [&](const int rdfId, const int newChaserRdfId) -> const Bullet* {
+        (void)newChaserRdfId;
+        RenderFrame* rf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        if (nullptr == rf) return nullptr;
+        for (int bi = 0; bi < rf->bullet_count(); bi++) {
+            const auto& b = rf->bullets(bi);
+            if (b.skill_id() == diveSkillId && b.active_skill_hit() == 2) return &b;
+        }
+        return nullptr;
+    };
+
+    struct SeedTick {
+        int rdfId = 0;
+        int state = 0;
+        int fc = 0;
+        uint64_t groundUd = 0;
+        float x = 0;
+        float y = 0;
+        float vx = 0;
+        float vy = 0;
+    };
+    auto runSeeded = [&](std::vector<std::vector<float>>& mapHulls, std::vector<bool> boxOpts, std::vector<bool> slipOpts, const float startX, const float startY, const int maxSteps) {
+        std::vector<SeedTick> ticks;
+        seedWave(mapHulls, boxOpts, slipOpts, startX, startY, false, 0.0f, 0.0f);
+        int newChaserRdfId = 0;
+        const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+        for (int rdfId = startRdfId; rdfId < startRdfId + maxSteps; ++rdfId) {
+            if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) {
+                std::cerr << "TestCase82: seeded UpsertSelfCmd failed at rdf=" << rdfId << std::endl;
+                exit(1);
+            }
+            FRONTEND_Step(reusedBattle);
+            const Bullet* wb = stepSeeded(rdfId, newChaserRdfId);
+            if (nullptr == wb) break;
+            SeedTick t;
+            t.rdfId = rdfId;
+            t.state = (int)wb->bl_state();
+            t.fc = wb->frames_in_bl_state();
+            t.groundUd = wb->ground_ud();
+            t.x = wb->x();
+            t.y = wb->y();
+            t.vx = wb->vel_x();
+            t.vy = wb->vel_y();
+            ticks.push_back(t);
+        }
+        return ticks;
+    };
+    auto summarize = [](const char* label, const std::vector<SeedTick>& ticks, const int startRdfId) {
+        int firstSupport = -1, vanish = -1;
+        float minY = 1.0e9f, maxY = -1.0e9f, vanishX = 0;
+        for (int i = 0; i < (int)ticks.size(); ++i) {
+            if (firstSupport < 0 && ticks[i].state == (int)BulletState::Active && ticks[i].groundUd != 0) firstSupport = i;
+            if (firstSupport >= 0 && vanish < 0 && ticks[i].state == (int)BulletState::Vanishing) { vanish = i; vanishX = ticks[i].x; }
+            if (firstSupport >= 0 && vanish < 0) { minY = std::min(minY, ticks[i].y); maxY = std::max(maxY, ticks[i].y); }
+        }
+        const float lastX = ticks.empty() ? 0 : ticks.back().x;
+        const float lastY = ticks.empty() ? 0 : ticks.back().y;
+        std::cout << "TestCase82/" << label << ": n=" << ticks.size() << " firstSupportRdf=" << (firstSupport < 0 ? -1 : ticks[firstSupport].rdfId)
+                  << " vanishRdf=" << (vanish < 0 ? -1 : ticks[vanish].rdfId) << " vanishX=" << vanishX
+                  << " supportY=[" << minY << "," << maxY << "] last=(" << lastX << "," << lastY << ")"
+                  << " lastState=" << (ticks.empty() ? -1 : ticks.back().state) << " lastGroundUd=" << (ticks.empty() ? 0 : ticks.back().groundUd) << std::endl;
+    };
+
+    std::vector<float> flatHull = { -200.0f, -4.0f, -200.0f, 0.0f, 8.0f, 0.0f, 8.0f, -4.0f };
+    std::vector<std::vector<float>> flatMap = { flatHull };
+    std::vector<bool> flatBox = { true };
+    std::vector<bool> flatSlip = { false };
+    auto flatTicks = runSeeded(flatMap, flatBox, flatSlip, 0.0f, 0.1875f, 130);
+    summarize("flatLedge", flatTicks, 1);
+    {
+        int firstSupport = -1, vanish = -1;
+        for (int i = 0; i < (int)flatTicks.size(); ++i) {
+            if (firstSupport < 0 && flatTicks[i].state == (int)BulletState::Active && flatTicks[i].groundUd != 0) firstSupport = i;
+            if (firstSupport >= 0 && vanish < 0 && flatTicks[i].state == (int)BulletState::Vanishing) vanish = i;
+        }
+        if (flatTicks.empty() || flatTicks[0].state != (int)BulletState::Active || flatTicks[0].groundUd != 0) ok = false;
+        if (firstSupport < 1 || firstSupport > 4) ok = false;
+        if (vanish < 0 || flatTicks[vanish].x < 7.9f || flatTicks[vanish].x > 8.5f) ok = false;
+        for (int i = 0; i < (int)flatTicks.size(); ++i) {
+            if (firstSupport >= 0 && i < vanish && flatTicks[i].state != (int)BulletState::Active) ok = false;
+            if (firstSupport >= 0 && i >= firstSupport && i < vanish && flatTicks[i].groundUd != 1) ok = false;
+            if (vanish >= 0 && i > vanish && flatTicks[i].state == (int)BulletState::Active) ok = false;
+        }
+        if (firstSupport >= 0 && vanish > firstSupport) {
+            float minY = 1.0e9f, maxY = -1.0e9f;
+            for (int i = firstSupport; i < vanish; ++i) { minY = std::min(minY, flatTicks[i].y); maxY = std::max(maxY, flatTicks[i].y); }
+            if (maxY - minY > 2.0e-3f) ok = false;
+            if (std::fabs((minY - 0.1875f) + 0.005f) > 2.0e-3f) ok = false;
+            const int n = vanish - 1 - firstSupport;
+            const float dx = flatTicks[vanish - 1].x - flatTicks[firstSupport].x;
+            if (n > 0 && std::fabs(dx - n * (5.625f / 60.0f)) > 0.01f) ok = false;
+        }
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    std::vector<bool> slipTrue = { true };
+    auto slipTicks = runSeeded(flatMap, flatBox, slipTrue, 0.0f, 0.1875f, 130);
+    summarize("slipJumpFlatLedge", slipTicks, 1);
+    if (slipTicks.size() != flatTicks.size() || slipTicks.empty()) ok = false;
+    else {
+        for (int i = 0; i < (int)slipTicks.size(); ++i) {
+            if (slipTicks[i].state != flatTicks[i].state || slipTicks[i].groundUd != flatTicks[i].groundUd) { ok = false; break; }
+        }
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    std::vector<float> wallFloor = { -200.0f, -4.0f, -200.0f, 0.0f, 30.0f, 0.0f, 30.0f, -4.0f };
+    std::vector<float> wallBox = { 4.0f, 0.0f, 4.0f, 5.0f, 6.0f, 5.0f, 6.0f, 0.0f };
+    std::vector<std::vector<float>> wallMap = { wallFloor, wallBox };
+    std::vector<bool> wallIsBox = { true, true };
+    std::vector<bool> wallSlip = { false, false };
+    auto wallTicks = runSeeded(wallMap, wallIsBox, wallSlip, 0.0f, 0.1875f, 100);
+    summarize("wall", wallTicks, 1);
+    {
+        int firstSupport = -1, vanish = -1;
+        for (int i = 0; i < (int)wallTicks.size(); ++i) {
+            if (firstSupport < 0 && wallTicks[i].state == (int)BulletState::Active && wallTicks[i].groundUd != 0) firstSupport = i;
+            if (firstSupport >= 0 && vanish < 0 && wallTicks[i].state == (int)BulletState::Vanishing) vanish = i;
+        }
+        if (firstSupport < 0 || vanish < 0) ok = false;
+        if (vanish >= 0 && (wallTicks[vanish].x > 4.3f || wallTicks[vanish].x < 3.4f)) ok = false;
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    std::vector<float> slopeHull = { -30.0f, -4.0f, -30.0f, 0.0f, 20.0f, 10.0f, 20.0f, -4.0f };
+    std::vector<std::vector<float>> slopeMap = { slopeHull };
+    std::vector<bool> slopeBox = { false };
+    std::vector<bool> slopeSlip = { false };
+    auto slopeTicks = runSeeded(slopeMap, slopeBox, slopeSlip, -10.0f, 4.23f, 170);
+    summarize("slope", slopeTicks, 1);
+    {
+        int firstSupport = -1;
+        float firstSupportedY = 0, lastY = 0;
+        for (int i = 0; i < (int)slopeTicks.size(); ++i) {
+            if (firstSupport < 0 && slopeTicks[i].state == (int)BulletState::Active && slopeTicks[i].groundUd != 0) {
+                firstSupport = i;
+                firstSupportedY = slopeTicks[i].y;
+            }
+            if (firstSupport >= 0 && slopeTicks[i].state == (int)BulletState::Active) lastY = slopeTicks[i].y;
+        }
+        if (firstSupport < 0) ok = false;
+        else if (lastY - firstSupportedY < 1.0f) ok = false;
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    // A GroundWave emitted from terrain hits a standing opponent once and retires, even though RemainsUponHit is false.
+    {
+        std::vector<float> contactFloor = { -200.0f, -4.0f, -200.0f, 0.0f, 30.0f, 0.0f, 30.0f, -4.0f };
+        std::vector<std::vector<float>> contactMap = { contactFloor };
+        std::vector<bool> contactBox = { true };
+        std::vector<bool> contactSlip = { false };
+        seedWave(contactMap, contactBox, contactSlip, 0.0f, 0.1875f, true, 10.0f, 0.0f);
+        int newChaserRdfId = 0;
+        const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+        auto* firstFrame = reusedBattle->rdfBuffer.GetByFrameId(startRdfId);
+        const int initialHp = firstFrame->npcs(0).chd().hp();
+        int minHp = initialHp;
+        int firstDropRdf = -1;
+        int vanishRdf = -1;
+        int firstSupportRdf = -1;
+        int hpDropTicks = 0;
+        for (int rdfId = startRdfId; rdfId < startRdfId + 220; ++rdfId) {
+            if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) break;
+            FRONTEND_Step(reusedBattle);
+            RenderFrame* rf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+            const int hp = rf->npcs(0).chd().hp();
+            if (hp < minHp) {
+                if (firstDropRdf < 0) firstDropRdf = rdfId;
+                hpDropTicks++;
+                minHp = hp;
+            }
+            const Bullet* wb = stepSeeded(rdfId, newChaserRdfId);
+            if (nullptr == wb) break;
+            if (firstSupportRdf < 0 && wb->bl_state() == BulletState::Active && wb->ground_ud() != 0) firstSupportRdf = rdfId;
+            if (vanishRdf < 0 && wb->bl_state() == BulletState::Vanishing) vanishRdf = rdfId;
+        }
+        std::cout << "T82 npcContact: hpStart=" << initialHp << " hpMin=" << minHp << " hpDropTicks=" << hpDropTicks
+                  << " firstDropRdf=" << firstDropRdf << " firstSupportRdf=" << firstSupportRdf
+                  << " vanishRdf=" << vanishRdf << std::endl;
+        if (initialHp - minHp != 2 || hpDropTicks != 1) ok = false;
+        if (firstSupportRdf <= 0 || firstDropRdf < 0 || vanishRdf != firstDropRdf || firstSupportRdf >= firstDropRdf) ok = false;
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    dive = savedDive;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!ok) {
+        std::cerr << "Failed TestCase82: GroundWave landing/support contract" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase82: FromGroundImpact emits at landing only on non-character ground, keeps cooldown, and GroundWave follows flat/slip-jumpable/slope support, retires at ledges and walls, and hits a character once" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase83(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTest44Data(initializerMapData, hulls, theAllocator);
+
+    // Give the same RigidToy a second damage-providing section, far enough away not to overlap the first.
+    auto* trapConfig = initializerMapData->mutable_trap_config_from_tile_list(0);
+    auto* extraSection = trapConfig->add_damage_providing_sections();
+    extraSection->CopyFrom(trapConfig->damage_providing_sections(0));
+    for (auto& point : *extraSection->mutable_points()) {
+        point.set_x(point.x() + 5000.0f);
+    }
+    // Extra standable pieces ride on the same dynamic trap body as the primary colliding section.
+    auto* extraBox = trapConfig->add_extra_colliding_sections();
+    extraBox->set_is_box(true);
+    extraBox->set_box_q_w(1.0f);
+    extraBox->add_points()->set_x(0.0f); extraBox->mutable_points(0)->set_y(1000.0f);
+    extraBox->add_points()->set_x(0.0f); extraBox->mutable_points(1)->set_y(1001.0f);
+    extraBox->add_points()->set_x(1.0f); extraBox->mutable_points(2)->set_y(1001.0f);
+    extraBox->add_points()->set_x(1.0f); extraBox->mutable_points(3)->set_y(1000.0f);
+    auto* extraHull = trapConfig->add_extra_colliding_sections();
+    extraHull->add_points()->set_x(1000.0f); extraHull->mutable_points(0)->set_y(1000.0f);
+    extraHull->add_points()->set_x(1001.0f); extraHull->mutable_points(1)->set_y(1000.0f);
+    extraHull->add_points()->set_x(1000.0f); extraHull->mutable_points(2)->set_y(1001.0f);
+    const uint32_t trapTpt = trapConfig->tpt();
+    const uint32_t trapId = trapConfig->id();
+    const uint64_t trapUd = BaseBattleCollisionFilter::calcTrapUserData(trapId);
+
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    bool seenSection0 = false, seenSection1 = false;
+    int duplicateBulletRdfCnt = 0;
+
+    for (int step = 0; step < 32; ++step) {
+        const int rdfId = startRdfId + step;
+        int newChaserRdfId = 0;
+        const uint64_t inSingleInput = getSelfCmdByRdfId(testCmds44, rdfId);
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId)) {
+            std::cerr << "Failed TestCase83: cannot upsert input at rdfId=" << rdfId << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+        auto* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        if (nullptr == rdf || rdf->dynamic_trap_count() <= 0) {
+            std::cerr << "Failed TestCase83: missing trap at rdfId=" << rdfId << std::endl;
+            exit(1);
+        }
+        if (3 != reusedBattle->getCachedCompoundTrapSubShapeCountForTest(trapTpt)) {
+            std::cerr << "Failed TestCase83: expected a compound dynamic trap body with primary+2 extra colliders at rdfId=" << rdfId << std::endl;
+            exit(1);
+        }
+
+        int section0Count = 0, section1Count = 0;
+        for (int i = 0; i < rdf->bullet_count(); ++i) {
+            const auto& bl = rdf->bullets(i);
+            if (bl.offender_ud() != trapUd || bl.skill_id() != globalPrimitiveConsts->terrain_spike_skill_id()) continue;
+            if (0 == bl.terrain_spike_section_index()) ++section0Count;
+            else if (1 == bl.terrain_spike_section_index()) ++section1Count;
+        }
+        if (0 < section0Count) seenSection0 = true;
+        if (0 < section1Count) seenSection1 = true;
+        if (2 <= step && (1 != section0Count || 1 != section1Count)) ++duplicateBulletRdfCnt;
+    }
+
+    const bool ok = seenSection0 && seenSection1 && 0 == duplicateBulletRdfCnt;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!ok) {
+        std::cerr << "Failed TestCase83: TerrainMelee did not keep exactly one bullet per damage section (seenSection0=" << seenSection0
+                  << ", seenSection1=" << seenSection1 << ", duplicateBulletRdfCnt=" << duplicateBulletRdfCnt << ")" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase83: multiple damage sections keep one TerrainMelee bullet per section" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase84(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    const uint32_t powderBucketTpt = globalPrimitiveConsts->tpts().powder_bucket();
+    const uint32_t explosionSkillId = 1027;
+    auto trapConfigs = globalConfigConsts->trap_configs();
+    auto skillConfigs = globalConfigConsts->skill_configs();
+    auto trapConfigIt = trapConfigs.find(powderBucketTpt);
+    auto skillConfigIt = skillConfigs.find(explosionSkillId);
+    bool ok = trapConfigIt != trapConfigs.end()
+        && skillConfigIt != skillConfigs.end()
+        && 2 <= skillConfigIt->second.hits_size();
+    if (!ok) {
+        std::cerr << "Failed TestCase84 setup: powderBucketTpt=" << powderBucketTpt
+                  << " trapConfigs=" << trapConfigs.size()
+                  << " skillConfigs=" << skillConfigs.size()
+                  << " trapConfigFound=" << (trapConfigIt != trapConfigs.end())
+                  << " skillConfigFound=" << (skillConfigIt != skillConfigs.end()) << std::endl;
+        exit(1);
+    }
+    const int expectedExplosionDamage = skillConfigIt->second.hits(1).damage();
+    const TrapConfig& powderBucketConfig = trapConfigIt->second;
+    ok = powderBucketConfig.destructible()
+        && powderBucketConfig.blow_up()
+        && explosionSkillId == powderBucketConfig.death_explosion_skill_id()
+        && 2 == powderBucketConfig.death_explosion_skill_hit()
+        && 0 < expectedExplosionDamage;
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockPowderBucketTestStartRdf(theAllocator);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    const uint32_t trapId = startRdf->dynamic_traps(0).id();
+    const uint64_t trapUd = BaseBattleCollisionFilter::calcTrapUserData(trapId);
+    auto* trapConfigFromTile = initializerMapData->add_trap_config_from_tile_list();
+    trapConfigFromTile->set_id(trapId);
+    trapConfigFromTile->set_tpt(powderBucketTpt);
+    trapConfigFromTile->set_hp(12);
+    trapConfigFromTile->set_box_half_size_x(16.f);
+    trapConfigFromTile->set_box_half_size_y(16.f);
+    trapConfigFromTile->set_init_x(startRdf->dynamic_traps(0).x());
+    trapConfigFromTile->set_init_y(startRdf->dynamic_traps(0).y());
+    trapConfigFromTile->set_init_q_w(1);
+
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    int bucketDeadRdfId = -1;
+    int explosionSpawnRdfId = -1;
+    int playerDamageRdfId = -1;
+    int minPlayerHp = 1000;
+    uint32_t firstExplosionId = 0;
+    int distinctExplosionIdCnt = 0;
+    uint64_t firstExplosionOffenderUd = 0;
+    uint32_t firstExplosionSkillId = 0;
+    int firstExplosionSkillHit = 0;
+    int firstExplosionTeamId = -1;
+    float firstExplosionX = 0, firstExplosionY = 0;
+    BulletState firstExplosionState = BulletState::StartUp;
+
+    for (int step = 0; step < 40 && ok; ++step) {
+        const int rdfId = startRdfId + step;
+        int newChaserRdfId = 0;
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) {
+            ok = false;
+            break;
+        }
+        FRONTEND_Step(reusedBattle);
+        auto* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        if (nullptr == rdf) {
+            ok = false;
+            break;
+        }
+
+        for (int i = 0; i < rdf->dynamic_trap_count(); ++i) {
+            const auto& tp = rdf->dynamic_traps(i);
+            if (tp.id() == trapId && TrapState::TpDead == tp.trap_state() && 0 > bucketDeadRdfId) {
+                bucketDeadRdfId = rdfId;
+            }
+        }
+        for (int i = 0; i < rdf->bullet_count(); ++i) {
+            const auto& bl = rdf->bullets(i);
+            if (trapUd != bl.offender_ud() || explosionSkillId != bl.skill_id() || 2 != bl.active_skill_hit()) continue;
+            if (BulletState::Hit == bl.bl_state()) continue;
+            if (0 == firstExplosionId) {
+                firstExplosionId = bl.id();
+                explosionSpawnRdfId = rdfId;
+                firstExplosionOffenderUd = bl.offender_ud();
+                firstExplosionSkillId = bl.skill_id();
+                firstExplosionSkillHit = bl.active_skill_hit();
+                firstExplosionTeamId = bl.team_id();
+                firstExplosionX = bl.x();
+                firstExplosionY = bl.y();
+                firstExplosionState = bl.bl_state();
+                distinctExplosionIdCnt = 1;
+            } else if (firstExplosionId != bl.id()) {
+                distinctExplosionIdCnt = 2;
+            }
+        }
+
+        const auto& playerChd = rdf->players(0).chd();
+        minPlayerHp = std::min(minPlayerHp, playerChd.hp());
+        if (1000 > playerChd.hp() && 0 > playerDamageRdfId) {
+            playerDamageRdfId = rdfId;
+        }
+    }
+
+    ok = ok
+        && 0 <= bucketDeadRdfId
+        && 0 <= explosionSpawnRdfId
+        && explosionSpawnRdfId == bucketDeadRdfId
+        && 1 == distinctExplosionIdCnt
+        && firstExplosionOffenderUd == trapUd
+        && firstExplosionSkillId == explosionSkillId
+        && 2 == firstExplosionSkillHit
+        && firstExplosionTeamId == globalPrimitiveConsts->default_trap_bullet_team_id()
+        && BulletState::StartUp == firstExplosionState
+        && std::fabs(firstExplosionX - 100.f) < 8.f
+        && std::fabs(firstExplosionY - 116.f) < 8.f
+        && 0 <= playerDamageRdfId
+        && playerDamageRdfId > explosionSpawnRdfId
+        && minPlayerHp == 1000 - expectedExplosionDamage;
+
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!ok) {
+        std::cerr << "Failed TestCase84: PowderBucket death/explosion"
+                  << " bucketDeadRdfId=" << bucketDeadRdfId
+                  << " explosionSpawnRdfId=" << explosionSpawnRdfId
+                  << " distinctExplosionIdCnt=" << distinctExplosionIdCnt
+                  << " firstExplosionId=" << firstExplosionId
+                  << " team=" << firstExplosionTeamId
+                  << " skill=" << firstExplosionSkillId
+                  << " hit=" << firstExplosionSkillHit
+                  << " state=" << static_cast<int>(firstExplosionState)
+                  << " pos=(" << firstExplosionX << "," << firstExplosionY << ")"
+                  << " playerDamageRdfId=" << playerDamageRdfId
+                  << " minPlayerHp=" << minPlayerHp
+                  << " expectedExplosionDamage=" << expectedExplosionDamage
+                  << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase84: destroyable PowderBucket emits BlackThrower1TimedBomb hit 2 once at its death pose" << std::endl << std::endl;
     return true;
 }
 
@@ -16083,6 +18075,2223 @@ void reloadNativeConfigBaseline() {
     configConstsFin.read(pbByteBuffer, pbBufferSizeLimit);
     bytesRead = configConstsFin.gcount();
     ConfigConsts_Init(pbByteBuffer, bytesRead);
+}
+
+bool runTestCaseObstaclePassThrough(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& regularHulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockStartRdf(theAllocator);
+
+    // Regular floor/walls plus one "Obstacle" barrier above player 1. The obstacle is marked
+    // with the same provides_hard_pushback bit the map parser sets for MapLayerType.Obstacle.
+    std::vector<std::vector<float>> mapHulls = regularHulls;
+    mapHulls.push_back({ -110.f, 185.f, -110.f, 190.f, 0.f, 190.f, 0.f, 185.f });
+    TestHelper::AddHullsToWsReq(initializerMapData, mapHulls, std::vector<bool>(mapHulls.size(), true), std::vector<bool>(mapHulls.size(), false));
+    initializerMapData->mutable_serialized_barriers(mapHulls.size() - 1)->mutable_attr()->set_provides_hard_pushback(true);
+
+    const uint32_t brickTpt = globalPrimitiveConsts->tpts().brick();
+    const uint32_t brickId = 7001;
+    auto* brick = startRdf->mutable_dynamic_traps(0);
+    brick->set_id(brickId);
+    brick->set_tpt(brickTpt);
+    brick->set_x(-85.f);
+    brick->set_y(220.f);
+    startRdf->set_dynamic_trap_count(1);
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+    auto* brickCfg = initializerMapData->add_trap_config_from_tile_list();
+    brickCfg->set_id(brickId);
+    brickCfg->set_tpt(brickTpt);
+    brickCfg->set_hp(12);
+    brickCfg->set_box_half_size_x(12.f);
+    brickCfg->set_box_half_size_y(12.f);
+    brickCfg->set_init_x(brick->x());
+    brickCfg->set_init_y(brick->y());
+    brickCfg->set_init_q_w(1.f);
+
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    float p1Y = 0.f, p2Y = 0.f, brickY = 0.f;
+    for (int step = 0; step < 180; ++step) {
+        int newChaserRdfId = 0;
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) {
+            std::cerr << "TestCaseObstaclePassThrough: failed to upsert cmd at step=" << step << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+        auto* rdf = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + step);
+        JPH_ASSERT(nullptr != rdf);
+        p1Y = rdf->players(0).chd().y();
+        p2Y = rdf->players(1).chd().y();
+        brickY = rdf->dynamic_traps(0).y();
+    }
+    const bool blockedCharacter = 185.f < p1Y;                 // stopped on the obstacle instead of falling to floor y~100
+    const bool passedThroughObstacle = brickY < 180.f;          // got below the obstacle's [185,190] band
+    const bool stillBlockedByRegularFloor = 100.f < brickY;    // did not tunnel through the regular floor
+    const bool controlFellToFloor = p2Y < 150.f;                // no obstacle over player 2
+    const bool ok = blockedCharacter && passedThroughObstacle && stillBlockedByRegularFloor && controlFellToFloor;
+    std::cout << "TestCaseObstaclePassThrough: p1Y=" << p1Y << " (blocked=" << blockedCharacter
+              << "), p2Y=" << p2Y << " (fell=" << controlFellToFloor << "), brickY=" << brickY
+              << " (passed=" << passedThroughObstacle << ", floorHeld=" << stillBlockedByRegularFloor << ")" << std::endl;
+    if (!ok) {
+        std::cerr << "Failed TestCaseObstaclePassThrough" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCaseObstaclePassThrough: obstacles block characters but let dynamic traps pass to regular terrain" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+RenderFrame* mockThunderBoltStartRdf(google::protobuf::Arena* theAllocator, const bool targetInVision) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const float playerX = -20.0f;
+    const float playerY = 100.0f;
+
+    auto player1 = startRdf->mutable_players(0);
+    auto* playerChd = player1->mutable_chd();
+    const uint32_t playerSpecies = chSpecies.acrobat1();
+    const CharacterConfig& playerCc = characterConfigs.at(playerSpecies);
+    playerChd->set_x(playerX);
+    playerChd->set_y(playerY);
+    playerChd->set_speed(playerCc.speed());
+    playerChd->set_ch_state(CharacterState::InAirIdle1NoJump);
+    playerChd->set_frames_to_recover(0);
+    playerChd->set_q_x(0);
+    playerChd->set_q_y(0);
+    playerChd->set_q_z(0);
+    playerChd->set_q_w(1);
+    playerChd->set_aiming_q_x(0);
+    playerChd->set_aiming_q_y(0);
+    playerChd->set_aiming_q_z(0);
+    playerChd->set_aiming_q_w(1);
+    playerChd->set_vel_x(0);
+    playerChd->set_vel_y(0);
+    playerChd->set_hp(playerCc.hp());
+    playerChd->set_mp(playerCc.mp());
+    playerChd->set_species_id(playerSpecies);
+    playerChd->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerX);
+    player1->set_revival_y(playerY);
+    player1->set_revival_q_x(0);
+    player1->set_revival_q_y(0);
+    player1->set_revival_q_z(0);
+    player1->set_revival_q_w(1);
+
+    const uint32_t npcSpecies = chSpecies.blacksaber1_test_no_vision();
+    const CharacterConfig& npcCc = characterConfigs.at(npcSpecies);
+    int npcCount = 0;
+    auto addPassiveNpc = [&](const uint32_t npcId, const float x) {
+        auto npc = startRdf->mutable_npcs(npcCount++);
+        npc->set_id(npcId);
+        npc->set_goal_as_npc(NpcGoal::NIdle);
+        auto* npcChd = npc->mutable_chd();
+        npcChd->set_x(x);
+        npcChd->set_y(playerY);
+        npcChd->set_speed(npcCc.speed());
+        npcChd->set_ch_state(CharacterState::InAirIdle1NoJump);
+        npcChd->set_frames_to_recover(0);
+        npcChd->set_q_x(0);
+        npcChd->set_q_y(0);
+        npcChd->set_q_z(0);
+        npcChd->set_q_w(1);
+        npcChd->set_aiming_q_x(0);
+        npcChd->set_aiming_q_y(0);
+        npcChd->set_aiming_q_z(0);
+        npcChd->set_aiming_q_w(1);
+        npcChd->set_vel_x(0);
+        npcChd->set_vel_y(0);
+        npcChd->set_hp(npcCc.hp());
+        npcChd->set_species_id(npcSpecies);
+        npcChd->set_bullet_team_id(2);
+        npcChd->set_frames_to_omit_soft_pushback(100000);
+    };
+    if (targetInVision) {
+        // Both stand in the Starter's 120x32 bullet-vision rectangle (playerX .. playerX+120); the first is
+        // closer to its centre. After the first dies, the second is still in the Hopper's 300x300 vision.
+        addPassiveNpc(1, playerX + 30.0f);
+        addPassiveNpc(2, playerX + 100.0f);
+    } else {
+        // Far outside the Starter's vision rectangle: the wind-up must stay over the caster.
+        addPassiveNpc(1, playerX + 300.0f);
+    }
+
+    startRdf->set_npc_id_counter(npcCount + 1);
+    startRdf->set_npc_count(npcCount);
+    startRdf->set_bullet_id_counter(1);
+    startRdf->set_pickable_id_counter(1);
+    return startRdf;
+}
+
+bool runThunderBoltCase(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const int testCaseNo, const bool targetInVision, const bool turnAroundToLeft, const char* label) {
+    reloadNativeConfigBaseline();
+
+    uint32_t thunderSkillId = 0;
+    const Skill* thunderSkill = nullptr;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        const Skill& cand = kv.second;
+        if (3 != cand.hits_size()) continue;
+        if (MultiHitType::FromVisionSeekOrDefault != cand.hits(0).mh_type()) continue;
+        if (MultiHitType::FromPrevHitActual != cand.hits(1).mh_type()) continue;
+        if (!cand.hits(2).hopper_missile()) continue;
+        thunderSkillId = kv.first;
+        thunderSkill = &cand;
+        break;
+    }
+    if (nullptr == thunderSkill) {
+        std::cerr << "TestCase" << testCaseNo << "/ThunderBolt/" << label << ": skill config not found" << std::endl << std::endl;
+        exit(1);
+    }
+    const BulletConfig& starterBc = thunderSkill->hits(0);
+    const BulletConfig& strikerBc = thunderSkill->hits(1);
+    const BulletConfig& hopperBc = thunderSkill->hits(2);
+    JPH_ASSERT(0 < starterBc.vision_size_x() && 0 < starterBc.vision_size_y());
+    JPH_ASSERT(0 < hopperBc.vision_size_x() && 0 < hopperBc.vision_size_y());
+    JPH_ASSERT(0 < strikerBc.hitbox_size_inc_y());
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockThunderBoltStartRdf(theAllocator, targetInVision);
+    // Wide enough that the out-of-vision target stays on the ground instead of falling out of the world.
+    std::vector<std::vector<float>> wideFloor = {
+        { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+    };
+    TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const CharacterConfig& acrobatCc = characterConfigs.at(globalPrimitiveConsts->ch_species().acrobat1());
+    const CharacterConfig& targetCc = characterConfigs.at(globalPrimitiveConsts->ch_species().blacksaber1_test_no_vision());
+    const float acrobatHalfHeight = acrobatCc.capsule_half_height();
+    const float targetHalfHeight = targetCc.capsule_half_height();
+    const uint64_t target0Ud = APP_CalcNpcUserData(1);
+    const uint64_t target1Ud = APP_CalcNpcUserData(2);
+    const float eps = 1e-3f;
+
+    const uint64_t btnBCmd = APP_EncodeInput(0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    const uint64_t leftMoveCmd = APP_EncodeInput(-1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    const int startingRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int castRdfId = startingRdfId + 10;
+    const int loopEndRdfId = castRdfId + 300;
+    const float facingSign = (turnAroundToLeft ? -1.0f : 1.0f);
+    int newChaserRdfId = 0;
+
+    int starterFirstRdfId = 0, starterAboveTargetRdfId = 0, starterGoneRdfId = 0, starterLastStartupRdfId = 0;
+    int strikerFirstRdfId = 0, strikerHitRdfId = 0, hopperFirstRdfId = 0, hopperTargetAcquiredRdfId = 0;
+    int strikerFirstVanishingFrame = -1;
+    bool starterCreateChecked = false, starterFallbackStable = true, strikerCreateChecked = false, hopperCreateChecked = false;
+    float lastStrikerX = 0, lastStrikerY = 0, lastStarterStartupX = 0, lastStarterStartupY = 0;
+    float previousPlayerX = 0, previousPlayerY = 0;
+    uint64_t hopperTargetSeen = 0;
+    int lastTarget0Hp = targetCc.hp();
+    int firstObservedTarget0Hp = -1;
+    bool leftFacingAtCast = false;
+
+    for (int rdfId = startingRdfId; rdfId < loopEndRdfId; ++rdfId) {
+        const RenderFrame* previousRdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        previousPlayerX = previousRdf->players(0).chd().x();
+        previousPlayerY = previousRdf->players(0).chd().y();
+
+        uint64_t input = 0;
+        if (castRdfId == rdfId) {
+            input = btnBCmd;
+        } else if (turnAroundToLeft && startingRdfId <= rdfId && rdfId < startingRdfId + 4) {
+            // Four rdfs of opposite direction input rotate the Acrobat by PI, i.e. it turns around to face left.
+            input = leftMoveCmd;
+        }
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, input, &newChaserRdfId)) {
+            std::cerr << "TestCase" << testCaseNo << "/ThunderBolt/" << label << ": failed to inject cmd at rdf=" << rdfId << std::endl << std::endl;
+            exit(1);
+        }
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+
+        const RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        const CharacterDownsync& p1Chd = rdf->players(0).chd();
+        if (castRdfId == rdfId) {
+            const Quat p1Q(p1Chd.q_x(), p1Chd.q_y(), p1Chd.q_z(), p1Chd.q_w());
+            leftFacingAtCast = (0.0f > (p1Q * Vec3(1.0f, 0.0f, 0.0f)).GetX());
+        }
+        const Bullet* bl1 = nullptr;
+        const Bullet* bl2 = nullptr;
+        const Bullet* bl3 = nullptr;
+        for (int bi = 0; bi < rdf->bullet_count(); ++bi) {
+            const Bullet& cand = rdf->bullets(bi);
+            if (globalPrimitiveConsts->terminating_bullet_id() == cand.id()) break;
+            if (thunderSkillId != cand.skill_id()) continue;
+            if (BulletState::Hit == cand.bl_state()) continue; // the Hit-state entry is the VFX copy, not the live bullet
+            if (1 == cand.active_skill_hit()) bl1 = &cand;
+            else if (2 == cand.active_skill_hit()) bl2 = &cand;
+            else if (3 == cand.active_skill_hit()) bl3 = &cand;
+        }
+        const float target0X = rdf->npcs(0).chd().x();
+        const float target0Y = rdf->npcs(0).chd().y();
+        const int target0Hp = rdf->npcs(0).chd().hp();
+        lastTarget0Hp = target0Hp;
+        if (0 > firstObservedTarget0Hp) firstObservedTarget0Hp = target0Hp;
+
+        if (nullptr != bl1) {
+            if (0 == starterFirstRdfId) {
+                starterFirstRdfId = rdfId;
+                const float expectedX = previousPlayerX + facingSign * starterBc.hitbox_offset_x();
+                const float expectedY = previousPlayerY + 2.0f * acrobatHalfHeight + starterBc.hitbox_offset_y();
+                starterCreateChecked = (std::abs(bl1->x() - expectedX) < eps && std::abs(bl1->y() - expectedY) < eps);
+                JPH_ASSERT(BulletState::StartUp == bl1->bl_state());
+                JPH_ASSERT(0 == bl1->frames_in_bl_state());
+            }
+            if (BulletState::StartUp == bl1->bl_state()) {
+                starterLastStartupRdfId = rdfId;
+                lastStarterStartupX = bl1->x();
+                lastStarterStartupY = bl1->y();
+                if (targetInVision) {
+                    const float expectedX = target0X;
+                    const float expectedY = target0Y + 2.0f * targetHalfHeight + starterBc.hitbox_offset_y();
+                    if (std::abs(bl1->x() - expectedX) < eps && std::abs(bl1->y() - expectedY) < eps) {
+                        if (0 == starterAboveTargetRdfId) starterAboveTargetRdfId = rdfId;
+                    }
+                } else {
+                    const float expectedX = p1Chd.x() + facingSign * starterBc.hitbox_offset_x();
+                    const float expectedY = p1Chd.y() + 2.0f * acrobatHalfHeight + starterBc.hitbox_offset_y();
+                    if (std::abs(bl1->x() - expectedX) >= eps || std::abs(bl1->y() - expectedY) >= eps) {
+                        starterFallbackStable = false;
+                    }
+                }
+            }
+        } else if (0 != starterFirstRdfId && 0 == starterGoneRdfId) {
+            starterGoneRdfId = rdfId;
+        }
+
+        if (nullptr != bl2) {
+            if (0 == strikerFirstRdfId) {
+                strikerFirstRdfId = rdfId;
+                const float expectedX = (targetInVision ? target0X : lastStarterStartupX) + facingSign * strikerBc.hitbox_offset_x();
+                const float expectedY = (targetInVision ? (target0Y + targetHalfHeight) : lastStarterStartupY) + strikerBc.hitbox_offset_y();
+                strikerCreateChecked = (std::abs(bl2->x() - expectedX) < eps && std::abs(bl2->y() - expectedY) < eps);
+                JPH_ASSERT(BulletState::StartUp == bl2->bl_state());
+                JPH_ASSERT(0 == bl2->frames_in_bl_state());
+                JPH_ASSERT(nullptr == bl1);
+            }
+            if (BulletState::StartUp == bl2->bl_state() || BulletState::Active == bl2->bl_state()) {
+                // The Vanishing entry sits at the contact point; the chained Hopper spawns from the live bullet.
+                lastStrikerX = bl2->x();
+                lastStrikerY = bl2->y();
+            }
+            if (BulletState::Vanishing == bl2->bl_state() && 0 > strikerFirstVanishingFrame) {
+                strikerFirstVanishingFrame = bl2->frames_in_bl_state();
+            }
+            if (targetInVision && target0Hp < targetCc.hp() && 0 == strikerHitRdfId) {
+                strikerHitRdfId = rdfId;
+            }
+        }
+
+        if (nullptr != bl3) {
+            if (0 == hopperFirstRdfId) {
+                hopperFirstRdfId = rdfId;
+                const bool movedClearOfStrikerVictim = std::abs(bl3->x() - lastStrikerX) >= eps || std::abs(bl3->y() - lastStrikerY) >= eps;
+                hopperCreateChecked = targetInVision && movedClearOfStrikerVictim && (target1Ud == bl3->target_ud());
+                JPH_ASSERT(BulletState::StartUp == bl3->bl_state());
+                JPH_ASSERT(0 == bl3->frames_in_bl_state());
+            }
+            hopperTargetSeen = bl3->target_ud();
+            if (targetInVision && 0 == hopperTargetAcquiredRdfId && target1Ud == hopperTargetSeen) {
+                hopperTargetAcquiredRdfId = rdfId;
+            }
+        }
+    }
+
+    std::cout << "TestCase" << testCaseNo << "/ThunderBolt/" << label
+              << ": starterFirstRdf=" << starterFirstRdfId << ", starterCreateOk=" << starterCreateChecked
+              << ", starterAboveTargetRdf=" << starterAboveTargetRdfId
+              << ", starterLastStartupRdf=" << starterLastStartupRdfId
+              << ", starterGoneRdf=" << starterGoneRdfId
+              << ", strikerFirstRdf=" << strikerFirstRdfId << ", strikerCreateOk=" << strikerCreateChecked
+              << ", strikerHitRdf=" << strikerHitRdfId
+              << ", strikerFirstVanishingFrame=" << strikerFirstVanishingFrame
+              << ", target0Hp=" << lastTarget0Hp << ", hopperFirstRdf=" << hopperFirstRdfId
+              << ", hopperCreateOk=" << hopperCreateChecked
+              << ", hopperTargetUd=" << hopperTargetSeen
+              << ", hopperTargetAcquiredRdf=" << hopperTargetAcquiredRdfId
+              << ", fallbackStable=" << starterFallbackStable
+              << ", leftFacingAtCast=" << leftFacingAtCast
+              << ", targetHpFirst=" << firstObservedTarget0Hp << ", targetHpLast=" << lastTarget0Hp << std::endl << std::endl;
+
+    const bool ok = (0 != starterFirstRdfId) && starterCreateChecked && (0 != strikerFirstRdfId) && strikerCreateChecked
+        && (starterGoneRdfId == strikerFirstRdfId);
+    if (!ok) {
+        std::cerr << "Failed TestCase" << testCaseNo << ": ThunderBolt/" << label << std::endl << std::endl;
+        exit(1);
+    }
+    if (targetInVision) {
+        if (0 == starterAboveTargetRdfId || 0 == strikerHitRdfId || 0 >= strikerFirstVanishingFrame || 0 == hopperFirstRdfId || !hopperCreateChecked || 0 == hopperTargetAcquiredRdfId) {
+            std::cerr << "Failed TestCase" << testCaseNo << ": ThunderBolt/" << label << ": 3-hit target chain incomplete" << std::endl << std::endl;
+            exit(1);
+        }
+    } else {
+        if (!starterFallbackStable || 0 != hopperFirstRdfId || (turnAroundToLeft && !leftFacingAtCast) || lastTarget0Hp != firstObservedTarget0Hp) {
+            std::cerr << "Failed TestCase" << testCaseNo << ": ThunderBolt/" << label << ": fallback placement or unexpected Hopper" << std::endl << std::endl;
+            exit(1);
+        }
+    }
+    std::cout << "Passed TestCase" << testCaseNo << ": ThunderBolt/" << label << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase90(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = runThunderBoltCase(reusedBattle, hulls, inSingleJoinIndex, theAllocator, 90, true, false, "targetInVision");
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return ok;
+}
+
+bool runTestCase91(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = runThunderBoltCase(reusedBattle, hulls, inSingleJoinIndex, theAllocator, 91, false, false, "fallback");
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return ok;
+}
+
+static uint32_t findThunderBoltSkillIdForTest(const Skill** outSkill = nullptr) {
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        const Skill& cand = kv.second;
+        if (3 != cand.hits_size()) continue;
+        if (MultiHitType::FromVisionSeekOrDefault != cand.hits(0).mh_type()) continue;
+        if (MultiHitType::FromPrevHitActual != cand.hits(1).mh_type()) continue;
+        if (!cand.hits(2).hopper_missile()) continue;
+        if (nullptr != outSkill) *outSkill = &cand;
+        return kv.first;
+    }
+    return 0;
+}
+
+static void overrideCharacterConfigForThunderBoltTest(const uint32_t speciesId, const float speed, const int hp, const int mp, const int mpRegen) {
+    auto& characterConfigs = *const_cast<ConfigConsts*>(globalConfigConsts)->mutable_character_configs();
+    for (auto& kv : characterConfigs) {
+        if (kv.first != speciesId) continue;
+        if (0.0f < speed) kv.second.set_speed(speed);
+        if (0 <= hp) kv.second.set_hp(hp);
+        if (0 <= mp) kv.second.set_mp(mp);
+        if (0 <= mpRegen) kv.second.set_mp_regen_per_interval(mpRegen);
+        return;
+    }
+}
+
+static void initThunderBoltChd(CharacterDownsync* chd, const uint32_t speciesId, const float x, const float y, const int hp, const int mp, const int teamId, const bool faceLeft) {
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const CharacterConfig& cc = characterConfigs[speciesId];
+    chd->set_x(x);
+    chd->set_y(y);
+    chd->set_speed(cc.speed());
+    chd->set_ch_state(CharacterState::InAirIdle1NoJump);
+    chd->set_frames_in_ch_state(0);
+    chd->set_frames_to_recover(0);
+    chd->set_frames_invincible(0);
+    chd->set_q_x(0.0f);
+    chd->set_q_y(faceLeft ? 1.0f : 0.0f);
+    chd->set_q_z(0.0f);
+    chd->set_q_w(faceLeft ? 0.0f : 1.0f);
+    chd->set_aiming_q_x(0.0f);
+    chd->set_aiming_q_y(0.0f);
+    chd->set_aiming_q_z(0.0f);
+    chd->set_aiming_q_w(1.0f);
+    chd->set_vel_x(0.0f);
+    chd->set_vel_y(0.0f);
+    chd->set_hp(hp);
+    chd->set_mp(mp);
+    chd->set_species_id(speciesId);
+    chd->set_bullet_team_id(teamId);
+}
+
+static RenderFrame* mockThunderBoltDodgeStartRdf(google::protobuf::Arena* arena) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, arena);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+
+    auto* player1 = startRdf->mutable_players(0);
+    initThunderBoltChd(player1->mutable_chd(), chSpecies.acrobat1(), -20.0f, 100.0f, 200, 300, 1, false);
+    player1->set_join_index(1);
+    player1->set_revival_x(-20.0f);
+    player1->set_revival_y(100.0f);
+    player1->set_revival_q_w(1.0f);
+
+    auto* npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(1);
+    npc1->set_goal_as_npc(NpcGoal::NPatrol);
+    initThunderBoltChd(npc1->mutable_chd(), chSpecies.blackshooter1(), 50.0f, 100.0f, 100, 0, 2, true);
+    npc1->mutable_chd()->set_ch_state(CharacterState::InAirIdle1NoJump);
+
+    startRdf->set_npc_id_counter(2);
+    startRdf->set_npc_count(1);
+    startRdf->set_bullet_id_counter(1);
+    startRdf->set_pickable_id_counter(1);
+    return startRdf;
+}
+
+static RenderFrame* mockThunderBoltParalyzerStartRdf(google::protobuf::Arena* arena, const int extraPlayers) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1 + extraPlayers, 8, 8, arena);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+
+    for (int i = 0; i <= extraPlayers; ++i) {
+        auto* player = startRdf->mutable_players(i);
+        const float x = 60.0f + 40.0f * static_cast<float>(i);
+        const int hp = (0 == i ? 200 : 150);
+        initThunderBoltChd(player->mutable_chd(), chSpecies.bountyhunter(), x, 100.0f, hp, 0, 1, false);
+        player->set_join_index(i + 1);
+        player->set_revival_x(x);
+        player->set_revival_y(100.0f);
+        player->set_revival_q_w(1.0f);
+    }
+
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const CharacterConfig& acrobatCc = characterConfigs[chSpecies.acrobat1()];
+    auto* npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(1);
+    npc1->set_goal_as_npc(NpcGoal::NPatrol);
+    initThunderBoltChd(npc1->mutable_chd(), chSpecies.acrobat1(), 0.0f, 100.0f, acrobatCc.hp(), acrobatCc.mp(), 2, false);
+
+    startRdf->set_npc_id_counter(2);
+    startRdf->set_npc_count(1);
+    startRdf->set_bullet_id_counter(1);
+    startRdf->set_pickable_id_counter(1);
+    return startRdf;
+}
+
+bool runTestCase92(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    reloadNativeConfigBaseline();
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    // The target flees to the right once it sees the player; a faster walk makes it clear that the 120-rdf Striker startup misses.
+    overrideCharacterConfigForThunderBoltTest(chSpecies.blackshooter1(), 0.9f * globalPrimitiveConsts->battle_dynamics_fps(), -1, 0, 0);
+
+    const Skill* thunderSkill = nullptr;
+    const uint32_t thunderSkillId = findThunderBoltSkillIdForTest(&thunderSkill);
+    if (0 == thunderSkillId || nullptr == thunderSkill) {
+        std::cerr << "TestCase92: ThunderBolt skill config not found" << std::endl;
+        exit(1);
+    }
+    const BulletConfig& starterBc = thunderSkill->hits(0);
+    const BulletConfig& strikerBc = thunderSkill->hits(1);
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const CharacterConfig& targetCc = characterConfigs[chSpecies.blackshooter1()];
+    const CharacterConfig& acrobatCc = characterConfigs[chSpecies.acrobat1()];
+    const float targetHalfHeight = targetCc.capsule_half_height();
+    const float acrobatHalfHeight = acrobatCc.capsule_half_height();
+    const float eps = 1e-3f;
+
+    auto* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockThunderBoltDodgeStartRdf(theAllocator);
+    std::vector<std::vector<float>> wideFloor = {
+        { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+    };
+    TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const uint64_t btnBCmd = APP_EncodeInput(0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int castRdfId = startRdfId + 10;
+    const int loopEndRdfId = castRdfId + 300;
+    int newChaserRdfId = 0;
+    int starterFirstRdfId = 0, starterAboveMovingTargetRdfId = 0, strikerFirstRdfId = 0;
+    int strikerActiveRdfId = 0;
+    float targetXAtStrikerSpawn = 0.0f, targetXAtStrikerActive = 0.0f;
+    const int targetHpAtStart = 100;
+    bool targetHpUnchanged = true, hopperSeen = false, starterPositionLocked = true, strikerSpawnedAtLockedX = true;
+    float starterLockedX = 0.0f, starterLockedY = 0.0f;
+
+    for (int rdfId = startRdfId; rdfId < loopEndRdfId; ++rdfId) {
+        const uint64_t input = (castRdfId == rdfId ? btnBCmd : 0);
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, input, &newChaserRdfId)) {
+            std::cerr << "TestCase92: failed to inject cmd at rdf=" << rdfId << std::endl;
+            exit(1);
+        }
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+
+        const RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        const Bullet* bl1 = nullptr;
+        const Bullet* bl2 = nullptr;
+        const Bullet* bl3 = nullptr;
+        for (int bi = 0; bi < rdf->bullet_count(); ++bi) {
+            const Bullet& cand = rdf->bullets(bi);
+            if (globalPrimitiveConsts->terminating_bullet_id() == cand.id()) break;
+            if (thunderSkillId != cand.skill_id()) continue;
+            if (1 == cand.active_skill_hit()) bl1 = &cand;
+            else if (2 == cand.active_skill_hit()) bl2 = &cand;
+            else if (3 == cand.active_skill_hit()) bl3 = &cand;
+        }
+        if (nullptr != bl3) hopperSeen = true;
+        const float targetX = rdf->npcs(0).chd().x();
+        const float targetY = rdf->npcs(0).chd().y();
+        if (targetHpAtStart != rdf->npcs(0).chd().hp()) targetHpUnchanged = false;
+
+        if (nullptr != bl1) {
+            if (0 == starterFirstRdfId) starterFirstRdfId = rdfId;
+            if (BulletState::StartUp == bl1->bl_state()) {
+                if (0 == starterAboveMovingTargetRdfId) {
+                    if (std::abs(bl1->x() - targetX) < eps
+                        && std::abs(bl1->y() - (targetY + 2.0f * targetHalfHeight + starterBc.hitbox_offset_y())) < eps) {
+                        starterAboveMovingTargetRdfId = rdfId;
+                        starterLockedX = bl1->x();
+                        starterLockedY = bl1->y();
+                    }
+                } else if (std::abs(bl1->x() - starterLockedX) >= eps || std::abs(bl1->y() - starterLockedY) >= eps) {
+                    starterPositionLocked = false;
+                }
+            }
+        }
+        if (nullptr != bl2) {
+            if (0 == strikerFirstRdfId) {
+                strikerFirstRdfId = rdfId;
+                targetXAtStrikerSpawn = targetX;
+                strikerSpawnedAtLockedX = (std::abs(bl2->x() - starterLockedX) < eps);
+            }
+            if (0 == strikerActiveRdfId && BulletState::Active == bl2->bl_state()) {
+                strikerActiveRdfId = rdfId;
+                targetXAtStrikerActive = targetX;
+            }
+        }
+    }
+
+    const bool targetFledDuringStrikerStartup = (0 != strikerActiveRdfId && std::abs(targetXAtStrikerActive - targetXAtStrikerSpawn) > 20.0f);
+    std::cout << "TestCase92/seekerFound=" << (0 != starterAboveMovingTargetRdfId)
+              << ", starterAboveTargetRdf=" << starterAboveMovingTargetRdfId
+              << ", strikerSpawnRdf=" << strikerFirstRdfId
+              << ", strikerActiveRdf=" << strikerActiveRdfId
+              << ", targetXDxDuringStrikerStartup=" << (targetXAtStrikerActive - targetXAtStrikerSpawn)
+              << ", starterPositionLocked=" << starterPositionLocked << ", strikerSpawnedAtLockedX=" << strikerSpawnedAtLockedX
+              << ", targetHpUnchanged=" << targetHpUnchanged << ", hopperSeen=" << hopperSeen << std::endl;
+    const bool ok = (0 != starterFirstRdfId) && (0 != starterAboveMovingTargetRdfId) && (0 != strikerFirstRdfId)
+        && (0 != strikerActiveRdfId) && targetFledDuringStrikerStartup && starterPositionLocked && strikerSpawnedAtLockedX && targetHpUnchanged && !hopperSeen;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    reloadNativeConfigBaseline();
+    if (!ok) {
+        std::cerr << "Failed TestCase92: seeker found a fleeing target and the Striker missed" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase92: seeker finds a target that dodges the 120-rdf Striker startup; no Hopper spawns" << std::endl << std::endl;
+    return true;
+}
+
+bool runThunderBoltParalyzerCase(FrontendBattle* reusedBattle, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const int testCaseNo, const int extraPlayers, const char* label) {
+    reloadNativeConfigBaseline();
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    // Exactly one cast: the Acrobat NPC starts with 260 MP and never regenerates.
+    overrideCharacterConfigForThunderBoltTest(chSpecies.acrobat1(), -1.0f, -1, 260, 0);
+    const uint32_t thunderSkillId = findThunderBoltSkillIdForTest();
+    const uint32_t longParalyzed = globalPrimitiveConsts->debuff_species().long_paralyzed();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const CharacterConfig& victimCc = characterConfigs[chSpecies.bountyhunter()];
+    JPH_ASSERT(0 < victimCc.capsule_half_height());
+    const int victimInitialHp = 200;
+    const int extraInitialHp = 150;
+    const uint64_t victimUd = APP_CalcPlayerUserData(1);
+    const uint64_t extra1Ud = APP_CalcPlayerUserData(2);
+    const uint64_t extra2Ud = APP_CalcPlayerUserData(3);
+
+    auto* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockThunderBoltParalyzerStartRdf(theAllocator, extraPlayers);
+    std::vector<std::vector<float>> wideFloor = {
+        { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+    };
+    TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    int newChaserRdfId = 0;
+    int simStep = 0;
+    int phase = 0;
+    int phaseStartStep = 0;
+    int strikerHitStep = -1;
+    int hopperFirstStep = -1;
+    int hopperLastSeenStep = -1;
+    int debuffExpiryStep = -1;
+    int debuffMaxStock = 0;
+    int strikerStunFrames = -1;
+    float rootedX = 0.0f, rootedY = 0.0f, qBeforeX = 0.0f, qBeforeY = 0.0f, qBeforeZ = 0.0f, qBeforeW = 0.0f;
+    uint64_t turnInput = 0;
+    bool qChanged = false, xStableWhileTurning = true, cannotJump = true, movedAfterExpiry = false;
+    std::vector<uint64_t> hopperTargetOrder;
+    uint64_t lastObservedHopperTarget = 0;
+    bool sawHopperTargetZero = false;
+    int hopperHitStep = -1;
+
+    for (; simStep < 650; ) {
+        uint64_t selfInput = 0;
+        if (1 == phase) selfInput = turnInput;
+        else if (2 == phase) selfInput = turnInput | (1u << 4); // movement + jump
+        else if (4 == phase) selfInput = 4; // left, after the debuff expired
+
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, selfInput, &newChaserRdfId)) {
+            std::cerr << "TestCase" << testCaseNo << "/ThunderBolt/" << label << ": failed to inject cmd at step=" << simStep << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+        ++simStep;
+        const RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep);
+        const CharacterDownsync& victimChd = rdf->players(0).chd();
+        const Bullet* hopperBl = nullptr;
+        for (int bi = 0; bi < rdf->bullet_count(); ++bi) {
+            const Bullet& cand = rdf->bullets(bi);
+            if (globalPrimitiveConsts->terminating_bullet_id() == cand.id()) break;
+            if (thunderSkillId == cand.skill_id() && 3 == cand.active_skill_hit() && BulletState::Hit != cand.bl_state()) {
+                hopperBl = &cand;
+            }
+        }
+
+        bool hasLongParalyzed = false;
+        int longParalyzedStock = 0;
+        for (int di = 0; di < victimChd.debuff_count(); ++di) {
+            if (victimChd.debuff_list(di).species_id() == longParalyzed) {
+                hasLongParalyzed = true;
+                longParalyzedStock = victimChd.debuff_list(di).stock();
+                break;
+            }
+        }
+        if (hasLongParalyzed) debuffMaxStock = std::max(debuffMaxStock, longParalyzedStock);
+        if (0 > strikerHitStep && victimChd.hp() < victimInitialHp) {
+            strikerHitStep = simStep;
+            strikerStunFrames = victimChd.frames_to_recover();
+        }
+
+        if (nullptr != hopperBl) {
+            if (0 > hopperFirstStep) hopperFirstStep = simStep;
+            hopperLastSeenStep = simStep;
+            const uint64_t targetUd = hopperBl->target_ud();
+            if (0 == targetUd) {
+                sawHopperTargetZero = true;
+            } else if (BulletState::Active == hopperBl->bl_state() && targetUd != lastObservedHopperTarget) {
+                hopperTargetOrder.push_back(targetUd);
+                lastObservedHopperTarget = targetUd;
+            }
+        } else if (0 <= hopperFirstStep) {
+            // Even without a bullet in this rdf the next target cannot be observed anymore; keep the recorded order.
+        }
+
+        // A Hopper hit is the victim's HP drop after the Striker's 40 damage (or before, depending on order).
+        if (0 <= strikerHitStep && 0 > hopperHitStep && victimChd.hp() < victimInitialHp - 40) {
+            hopperHitStep = simStep;
+        }
+
+        if (0 == phase) {
+            const bool hopperDone = (nullptr == hopperBl && simStep > strikerHitStep + 60);
+            if (0 <= strikerHitStep && 0 == victimChd.frames_to_recover() && hasLongParalyzed && hopperDone) {
+                rootedX = victimChd.x();
+                rootedY = victimChd.y();
+                qBeforeX = victimChd.q_x();
+                qBeforeY = victimChd.q_y();
+                qBeforeZ = victimChd.q_z();
+                qBeforeW = victimChd.q_w();
+                const Quat q0(qBeforeX, qBeforeY, qBeforeZ, qBeforeW);
+                turnInput = (0.0f < (q0 * Vec3(1.0f, 0.0f, 0.0f)).GetX() ? 4u : 3u);
+                phase = 1;
+                phaseStartStep = simStep;
+            }
+        } else if (1 == phase) {
+            if (std::fabs(victimChd.x() - rootedX) > 0.05f || std::fabs(victimChd.y() - rootedY) > 0.05f) xStableWhileTurning = false;
+            if (std::fabs(victimChd.q_x() - qBeforeX) > 1e-3f || std::fabs(victimChd.q_y() - qBeforeY) > 1e-3f
+                || std::fabs(victimChd.q_z() - qBeforeZ) > 1e-3f || std::fabs(victimChd.q_w() - qBeforeW) > 1e-3f) {
+                qChanged = true;
+            }
+            if (simStep - phaseStartStep >= 10) {
+                phase = 2;
+                phaseStartStep = simStep;
+            }
+        } else if (2 == phase) {
+            if (std::fabs(victimChd.x() - rootedX) > 0.05f || std::fabs(victimChd.y() - rootedY) > 0.05f
+                || victimChd.ch_state() == CharacterState::InAirIdle1ByJump || victimChd.ch_state() == CharacterState::InAirIdle1NoJump
+                || 0.01f < victimChd.vel_y()) {
+                cannotJump = false;
+            }
+            if (simStep - phaseStartStep >= 10) {
+                phase = 3;
+                phaseStartStep = simStep;
+            }
+        } else if (3 == phase) {
+            if (0 == victimChd.debuff_count() || !hasLongParalyzed) {
+                debuffExpiryStep = simStep;
+                phase = 4;
+                phaseStartStep = simStep;
+            }
+        } else if (4 == phase) {
+            if (simStep - phaseStartStep >= 20) {
+                movedAfterExpiry = (victimChd.x() < rootedX - 0.5f);
+                break;
+            }
+        }
+    }
+
+    const CharacterDownsync& finalVictim = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->players(0).chd();
+    const int finalVictimHp = finalVictim.hp();
+    int finalExtra1Hp = extraInitialHp, finalExtra2Hp = extraInitialHp;
+    if (1 <= extraPlayers) finalExtra1Hp = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->players(1).chd().hp();
+    if (2 <= extraPlayers) finalExtra2Hp = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->players(2).chd().hp();
+    bool hopperStillPresent = false;
+    for (int bi = 0; bi < reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->bullet_count(); ++bi) {
+        const Bullet& cand = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + simStep)->bullets(bi);
+        if (globalPrimitiveConsts->terminating_bullet_id() == cand.id()) break;
+        if (thunderSkillId == cand.skill_id() && 3 == cand.active_skill_hit() && BulletState::Hit != cand.bl_state()
+            && BulletState::Vanishing != cand.bl_state()) hopperStillPresent = true;
+    }
+
+    std::cout << "TestCase" << testCaseNo << "/ThunderBolt/" << label << ": strikerHitStep=" << strikerHitStep
+              << ", strikerStunFrames=" << strikerStunFrames
+              << ", hopperFirstStep=" << hopperFirstStep << ", hopperHitStep=" << hopperHitStep
+              << ", hopperLastSeenStep=" << hopperLastSeenStep
+              << ", debuffMaxStock=" << debuffMaxStock << ", debuffExpiryStep=" << debuffExpiryStep
+              << ", qChanged=" << qChanged << ", xStableWhileTurning=" << xStableWhileTurning
+              << ", cannotJump=" << cannotJump << ", movedAfterExpiry=" << movedAfterExpiry
+              << ", victimHp=" << finalVictimHp << ", extra1Hp=" << finalExtra1Hp << ", extra2Hp=" << finalExtra2Hp
+              << ", hopperStillPresent=" << hopperStillPresent << ", hopperTargets=[";
+    for (int k = 0; k < (int)hopperTargetOrder.size(); ++k) {
+        std::cout << (0 == k ? "" : ",") << hopperTargetOrder[k];
+    }
+    std::cout << "]" << std::endl;
+
+    bool ok = (0 <= strikerHitStep) && (0 < debuffMaxStock)
+        && qChanged && xStableWhileTurning && cannotJump && movedAfterExpiry && (0 <= debuffExpiryStep)
+        && !hopperStillPresent;
+    if (0 == extraPlayers) {
+        // With no opponent different from the Striker victim, no Hopper is created at all (no 12 damage and no
+        // startup/vanishing arc).
+        ok = ok && (victimInitialHp - 40 == finalVictimHp) && hopperTargetOrder.empty() && (0 > hopperFirstStep) && (0 > hopperHitStep);
+    } else {
+        // Each search only excludes the immediately previous victim: first hop skips the Striker victim, then the
+        // Hopper may bounce back to it after hitting another target.
+        ok = ok && (0 <= hopperFirstStep) && (victimInitialHp - 40 - 12 == finalVictimHp) && (3 == (int)hopperTargetOrder.size())
+            && (extra1Ud == hopperTargetOrder[0]) && (victimUd == hopperTargetOrder[1]) && (extra2Ud == hopperTargetOrder[2])
+            && (extraInitialHp - 12 == finalExtra1Hp) && (extraInitialHp - 12 == finalExtra2Hp);
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    reloadNativeConfigBaseline();
+    if (!ok) {
+        std::cerr << "Failed TestCase" << testCaseNo << ": ThunderBolt/" << label << ": paralyzer and Hopper hop assertions" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase" << testCaseNo << ": ThunderBolt/" << label << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase93(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    return runThunderBoltParalyzerCase(reusedBattle, inSingleJoinIndex, theAllocator, 93, 0, "paralyzerNoHopTarget");
+}
+
+bool runTestCase94(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    return runThunderBoltParalyzerCase(reusedBattle, inSingleJoinIndex, theAllocator, 94, 2, "paralyzerCrowdedHop");
+}
+
+bool runTestCase95(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = runThunderBoltCase(reusedBattle, hulls, inSingleJoinIndex, theAllocator, 95, false, true, "leftFacingFallback");
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return ok;
+}
+
+bool runTestCase96(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    /*
+    [TESTCASE] Dying/revival must not carry any Buff or Debuff into the next life. The player starts dead with a buff,
+    a paralyze debuff and a frozen debuff all at huge stock, so they cannot expire naturally during the 100-rdf death
+    timer; at the revival frame all logical lists must be empty.
+    */
+    reloadNativeConfigBaseline();
+    const uint32_t terminatingBuffSpeciesId = globalPrimitiveConsts->terminating_buff_species_id();
+    const uint32_t terminatingDebuffSpeciesId = globalPrimitiveConsts->terminating_debuff_species_id();
+    uint32_t buffSpeciesId = terminatingBuffSpeciesId;
+    uint32_t paralyzedDebuffSpeciesId = terminatingDebuffSpeciesId;
+    uint32_t frozenDebuffSpeciesId = terminatingDebuffSpeciesId;
+    for (const auto& kv : globalConfigConsts->buff_configs()) {
+        if (terminatingBuffSpeciesId != kv.first) {
+            buffSpeciesId = kv.first;
+            break;
+        }
+    }
+    for (const auto& kv : globalConfigConsts->debuff_configs()) {
+        if (terminatingDebuffSpeciesId == kv.first) continue;
+        if (DebuffType::PositionLockedOnly == kv.second.type()) paralyzedDebuffSpeciesId = kv.first;
+        if (DebuffType::FrozenPositionLocked == kv.second.type()) frozenDebuffSpeciesId = kv.first;
+    }
+    if (terminatingBuffSpeciesId == buffSpeciesId || terminatingDebuffSpeciesId == paralyzedDebuffSpeciesId || terminatingDebuffSpeciesId == frozenDebuffSpeciesId) {
+        std::cerr << "TestCase96/Required Buff/Debuff configs not found" << std::endl;
+        exit(1);
+    }
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockThunderBoltStartRdf(theAllocator, false);
+    std::vector<std::vector<float>> wideFloor = {
+        { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+    };
+    TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    RenderFrame* startInBattle = reusedBattle->rdfBuffer.GetByFrameId(startRdfId);
+    if (nullptr == startInBattle || 0 >= startInBattle->players_size()) {
+        std::cerr << "TestCase96/Starting RDF or player not found" << std::endl;
+        exit(1);
+    }
+    CharacterDownsync* chd = startInBattle->mutable_players(0)->mutable_chd();
+    chd->set_hp(0);
+    chd->set_ch_state(CharacterState::Idle1);
+    chd->set_frames_in_ch_state(0);
+    chd->set_frames_to_recover(0);
+    chd->set_frames_invincible(0);
+    chd->set_vel_x(0);
+    chd->set_vel_y(0);
+    while (chd->buff_list_size() < 1) chd->add_buff_list();
+    chd->set_buff_count(1);
+    chd->mutable_buff_list(0)->set_species_id(buffSpeciesId);
+    chd->mutable_buff_list(0)->set_stock(100000);
+    while (chd->debuff_list_size() < 2) chd->add_debuff_list();
+    chd->set_debuff_count(2);
+    chd->mutable_debuff_list(0)->set_species_id(paralyzedDebuffSpeciesId);
+    chd->mutable_debuff_list(0)->set_stock(100000);
+    chd->mutable_debuff_list(1)->set_species_id(frozenDebuffSpeciesId);
+    chd->mutable_debuff_list(1)->set_stock(100000);
+
+    int newChaserRdfId = 0;
+    bool sawDyingWithStatus = false;
+    bool sawRevivedWithCleanStatus = false;
+    int dyingRdfId = 0, revivedRdfId = 0;
+    int revivedBuffCount = -1, revivedDebuffCount = -1;
+    for (int rdfId = startRdfId; rdfId < startRdfId + 220; rdfId++) {
+        uint64_t inSingleInput = 0;
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId)) {
+            std::cerr << "TestCase96/Failed to inject cmd for rdfId=" << rdfId << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+        RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        if (nullptr == rdf || 0 >= rdf->players_size()) continue;
+        const CharacterDownsync& outChd = rdf->players(0).chd();
+        if (CharacterState::Dying == outChd.ch_state()) {
+            if (!sawDyingWithStatus && 1 == outChd.buff_count() && 2 == outChd.debuff_count() && 1000 < outChd.buff_list(0).stock() && 1000 < outChd.debuff_list(0).stock() && 1000 < outChd.debuff_list(1).stock()) {
+                sawDyingWithStatus = true;
+                dyingRdfId = rdfId;
+            }
+        } else if (0 < outChd.hp() && CharacterState::Idle1 == outChd.ch_state()) {
+            revivedRdfId = rdfId;
+            revivedBuffCount = outChd.buff_count();
+            revivedDebuffCount = outChd.debuff_count();
+            sawRevivedWithCleanStatus = (0 == revivedBuffCount && 0 == revivedDebuffCount);
+            break;
+        }
+    }
+    if (!sawDyingWithStatus || 0 == revivedRdfId || !sawRevivedWithCleanStatus) {
+        std::cerr << "Failed TestCase96: dyingWithStatus=" << sawDyingWithStatus << " dyingRdfId=" << dyingRdfId
+                  << " revivedRdfId=" << revivedRdfId << " buffCount=" << revivedBuffCount << " debuffCount=" << revivedDebuffCount << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase96: revival clears all buffs and debuffs (dyingRdf=" << dyingRdfId << ", revivedRdf=" << revivedRdfId << ", buffCount=" << revivedBuffCount << ", debuffCount=" << revivedDebuffCount << ")" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+bool runTestCase97(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    /*
+    [TESTCASE] An out-of-MP Acrobat1 NPC flees away and must not let its idle prance/hop overlay reverse that retreat
+    while the generic "default_fleeing_grace_period_rdf_cnt" (120 rdf) is active. The opponent stands in front once;
+    the NPC's first movement turns it away, then its cached cue must never point back toward the opponent.
+    */
+    reloadNativeConfigBaseline();
+    const auto& chSpecies = globalPrimitiveConsts->ch_species();
+    overrideCharacterConfigForThunderBoltTest(chSpecies.acrobat1(), -1.0f, -1, 0, 0);
+
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+    startRdf->set_id(startRdfId);
+    auto* player1 = startRdf->mutable_players(0);
+    initThunderBoltChd(player1->mutable_chd(), chSpecies.bountyhunter(), 40.0f, 100.0f, 200, 300, 1, true);
+    player1->set_join_index(1);
+    player1->set_revival_x(40.0f);
+    player1->set_revival_y(100.0f);
+    player1->set_revival_q_x(0.0f);
+    player1->set_revival_q_y(1.0f);
+    player1->set_revival_q_z(0.0f);
+    player1->set_revival_q_w(0.0f);
+    auto* npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(1);
+    npc1->set_goal_as_npc(NpcGoal::NIdle);
+    initThunderBoltChd(npc1->mutable_chd(), chSpecies.acrobat1(), 0.0f, 100.0f, 40, 0, 2, false);
+    startRdf->set_npc_id_counter(2);
+    startRdf->set_npc_count(1);
+    startRdf->set_bullet_id_counter(1);
+    startRdf->set_pickable_id_counter(1);
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    std::vector<std::vector<float>> wideFloor = {
+        { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+    };
+    TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int loopEndRdfId = startRdfId + 120;
+    int newChaserRdfId = 0;
+    int firstLeftCueRdfId = 0, rightwardCueAfterFleeCnt = 0, fleeCueCnt = 0;
+    float lastQy = 0.0f, lastQw = 1.0f, minNpcX = 0.0f;
+    for (int rdfId = startRdfId; rdfId < loopEndRdfId; rdfId++) {
+        uint64_t inSingleInput = 0;
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId)) {
+            std::cerr << "TestCase97/Failed to inject cmd for rdfId=" << rdfId << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+        RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        if (nullptr == rdf || 0 >= rdf->npc_count()) continue;
+        const NpcCharacterDownsync& npc = rdf->npcs(0);
+        InputFrameDecoded decoded;
+        BaseBattleCollisionFilter::decodeInput(npc.cached_cue_cmd(), &decoded);
+        const int dx = decoded.dx();
+        if (0 == firstLeftCueRdfId && dx < 0) firstLeftCueRdfId = rdfId;
+        if (0 != firstLeftCueRdfId) {
+            if (dx < 0) ++fleeCueCnt;
+            if (rdfId > firstLeftCueRdfId && dx > 0) ++rightwardCueAfterFleeCnt;
+            lastQy = npc.chd().q_y();
+            lastQw = npc.chd().q_w();
+            minNpcX = std::min(minNpcX, npc.chd().x());
+        }
+    }
+    const bool facesAway = (0.9f < lastQy && 0.1f > lastQw);
+    if (0 == firstLeftCueRdfId || 0 == fleeCueCnt || 0 != rightwardCueAfterFleeCnt || !facesAway) {
+        std::cerr << "Failed TestCase97: firstLeftCueRdfId=" << firstLeftCueRdfId << " fleeCueCnt=" << fleeCueCnt
+                  << " rightwardCueAfterFleeCnt=" << rightwardCueAfterFleeCnt << " facesAway=" << facesAway
+                  << " lastQy=" << lastQy << " lastQw=" << lastQw << " minNpcX=" << minNpcX << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase97: Acrobat1 holds its retreat through the fleeing grace period (firstLeftCueRdf=" << firstLeftCueRdfId << ", fleeCueCnt=" << fleeCueCnt << ", rightwardCueAfterFleeCnt=" << rightwardCueAfterFleeCnt << ", minNpcX=" << minNpcX << ")" << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    return true;
+}
+
+bool runTestCase98(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    /*
+    [TESTCASE] A per-trap "bullet_team_id" must resolve into TrapConfigFromTiled and Trap.team_id, stamp the
+    trap's TerrainMelee spikes, survive per-rdf copies, suppress damage to a same-team character, and fall back
+    to the global default when unset.
+    */
+    reloadNativeConfigBaseline();
+    const auto& chSpecies = globalPrimitiveConsts->ch_species();
+    const uint32_t trapId = 42;
+    const uint64_t trapUd = BaseBattleCollisionFilter::calcTrapUserData(trapId);
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+
+    struct PhaseResult {
+        int minHp = 1000;
+        int spikeBulletCnt = 0;
+        bool allTrapTeamMatched = true;
+        bool allSpikesTeamMatched = true;
+        bool sawTrap = false;
+    };
+
+    auto runPhase = [&](const int trapTeamOverride, const int expectedTeam) -> PhaseResult {
+        PhaseResult res;
+        WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+        startRdf->set_id(startRdfId);
+
+        auto* player1 = startRdf->mutable_players(0);
+        initThunderBoltChd(player1->mutable_chd(), chSpecies.bountyhunter(), 25.0f, 100.0f, 150, 0, 1, false);
+        player1->set_join_index(1);
+        player1->set_revival_x(25.0f);
+        player1->set_revival_y(100.0f);
+        player1->set_revival_q_x(0.0f);
+        player1->set_revival_q_y(0.0f);
+        player1->set_revival_q_z(0.0f);
+        player1->set_revival_q_w(1.0f);
+
+        auto* trap = startRdf->mutable_dynamic_traps(0);
+        trap->set_id(trapId);
+        trap->set_tpt(globalPrimitiveConsts->tpts().rigid_toy());
+        trap->set_x(0.0f);
+        trap->set_y(108.0f);
+        startRdf->set_dynamic_trap_count(1);
+        startRdf->set_npc_id_counter(1);
+        startRdf->set_npc_count(0);
+        startRdf->set_bullet_id_counter(1);
+        startRdf->set_pickable_id_counter(1);
+
+        std::vector<std::vector<float>> wideFloor = {
+            { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+        };
+        TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+        initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+
+        auto* trapConfig = initializerMapData->add_trap_config_from_tile_list();
+        trapConfig->set_id(trapId);
+        trapConfig->set_tpt(trap->tpt());
+        trapConfig->set_box_half_size_x(8.0f);
+        trapConfig->set_box_half_size_y(4.0f);
+        trapConfig->set_init_x(0.0f);
+        trapConfig->set_init_y(108.0f);
+        trapConfig->set_init_z(0.0f);
+        trapConfig->set_init_q_w(1.0f);
+        trapConfig->set_init_not_moving(true);
+        trapConfig->set_init_not_spin(true);
+        trapConfig->set_init_not_com_move(true);
+        if (0 < trapTeamOverride) {
+            trapConfig->set_bullet_team_id(trapTeamOverride);
+        }
+        trapConfig->mutable_barrier_attr()->set_provides_damage(1.0f);
+        auto* damageSection = trapConfig->add_damage_providing_sections();
+        damageSection->set_is_box(true);
+        damageSection->set_box_q_w(1.0f);
+        // World-space x 0..40, y 108..140 when the trap sits at (0,108): overlaps the standing player's capsule.
+        auto addPoint = [&](float x, float y) {
+            auto* point = damageSection->add_points();
+            point->set_x(x);
+            point->set_y(y);
+        };
+        addPoint(40.0f, 0.0f);
+        addPoint(40.0f, 32.0f);
+        addPoint(0.0f, 32.0f);
+        addPoint(0.0f, 0.0f);
+
+        reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+        int newChaserRdfId = 0;
+        for (int step = 0; step < 60; ++step) {
+            const int rdfId = startRdfId + step;
+            if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) {
+                std::cerr << "TestCase98/Failed to inject cmd for rdfId=" << rdfId << std::endl;
+                exit(1);
+            }
+            FRONTEND_Step(reusedBattle);
+            RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+            if (nullptr == rdf || 0 >= rdf->dynamic_trap_count() || trapId != rdf->dynamic_traps(0).id()) {
+                std::cerr << "TestCase98/missing trap at rdfId=" << rdfId << std::endl;
+                exit(1);
+            }
+            const Trap& outTrap = rdf->dynamic_traps(0);
+            res.sawTrap = true;
+            if (outTrap.team_id() != expectedTeam) res.allTrapTeamMatched = false;
+            for (int i = 0; i < rdf->bullet_count(); ++i) {
+                const Bullet& bl = rdf->bullets(i);
+                if (trapUd != bl.offender_ud() || globalPrimitiveConsts->terrain_spike_skill_id() != bl.skill_id()) continue;
+                ++res.spikeBulletCnt;
+                if (bl.team_id() != expectedTeam) res.allSpikesTeamMatched = false;
+            }
+            res.minHp = std::min(res.minHp, rdf->players(0).chd().hp());
+        }
+        return res;
+    };
+
+    // Same team as the player: spikes still spawn with the trap's team, but deal no damage.
+    const PhaseResult phase1 = runPhase(1, 1);
+    bool ok = phase1.sawTrap && phase1.allTrapTeamMatched && phase1.allSpikesTeamMatched && 0 < phase1.spikeBulletCnt && 150 == phase1.minHp;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    // Different team from the player: the same override must produce damage.
+    const PhaseResult phase2 = runPhase(2, 2);
+    ok = ok && phase2.sawTrap && phase2.allTrapTeamMatched && phase2.allSpikesTeamMatched && 0 < phase2.spikeBulletCnt && 142 == phase2.minHp;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    // Unset override falls back to the global default team.
+    const int defaultTeam = globalPrimitiveConsts->default_trap_bullet_team_id();
+    const PhaseResult phase3 = runPhase(0, defaultTeam);
+    ok = ok && phase3.sawTrap && phase3.allTrapTeamMatched && phase3.allSpikesTeamMatched && 0 < phase3.spikeBulletCnt && 142 == phase3.minHp;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    if (!ok) {
+        std::cerr << "Failed TestCase98: per-trap bullet_team_id"
+                  << " phase1(hp=" << phase1.minHp << ", spikes=" << phase1.spikeBulletCnt << ", trapTeamOk=" << phase1.allTrapTeamMatched << ", spikeTeamOk=" << phase1.allSpikesTeamMatched << ")"
+                  << " phase2(hp=" << phase2.minHp << ", spikes=" << phase2.spikeBulletCnt << ", trapTeamOk=" << phase2.allTrapTeamMatched << ", spikeTeamOk=" << phase2.allSpikesTeamMatched << ")"
+                  << " phase3(hp=" << phase3.minHp << ", spikes=" << phase3.spikeBulletCnt << ", trapTeamOk=" << phase3.allTrapTeamMatched << ", spikeTeamOk=" << phase3.allSpikesTeamMatched << ")"
+                  << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase98: per-trap bullet_team_id suppresses same-team trap damage, stamps the spikes and falls back to the global default" << std::endl;
+    return true;
+}
+
+static const uint32_t kDefenseTowerTestSkillId = 29999;
+
+static void defenseTowerTransitKeys(int outKeys[3]) {
+    const int patternB = globalPrimitiveConsts->pattern_b();
+    outKeys[0] = BaseBattleCollisionFilter::EncodePatternForInitSkill(patternB, false, false, false, false, false, false, false, false);
+    outKeys[1] = BaseBattleCollisionFilter::EncodePatternForInitSkill(patternB, false, false, false, false, true, false, false, false);
+    outKeys[2] = BaseBattleCollisionFilter::EncodePatternForInitSkill(patternB, true, false, false, false, false, false, false, false);
+}
+
+/*
+The shipped tower's beam lives in "PbSkillsOverride", which "PbConstsWriter" does not serialize, so the C++ table
+has no "DefenseTower1" skill binding. This case installs a minimal rising-edge Atk1 projectile on the tower and
+restores the baseline afterwards, which is enough to exercise the inherited post-step cue and the reaction's own
+attack path.
+*/
+static void installDefenseTowerTestBeam() {
+    std::ifstream configFin(executableFolder.string() + "/ConfigConsts.pb", std::ios::in | std::ios::binary);
+    if (!configFin.is_open()) {
+        std::cerr << "TestCase99: failed to open ConfigConsts.pb" << std::endl;
+        exit(1);
+    }
+    std::vector<char> configBytes((std::istreambuf_iterator<char>(configFin)), std::istreambuf_iterator<char>());
+    google::protobuf::Arena configArena;
+    ConfigConsts& configConsts = *google::protobuf::Arena::Create<ConfigConsts>(&configArena);
+    if (!configConsts.ParseFromArray(configBytes.data(), static_cast<int>(configBytes.size()))) {
+        std::cerr << "TestCase99: failed to parse ConfigConsts.pb" << std::endl;
+        exit(1);
+    }
+    auto& characterConfigs = *configConsts.mutable_character_configs();
+    const uint32_t towerSpecies = globalPrimitiveConsts->ch_species().defense_tower_1();
+    bool foundTowerCc = false;
+    for (auto& kv : characterConfigs) {
+        if (towerSpecies == kv.first) { foundTowerCc = true; break; }
+    }
+    if (!foundTowerCc) {
+        std::cerr << "TestCase99: DefenseTower1 config not found, species=" << towerSpecies << std::endl;
+        exit(1);
+    }
+    const uint32_t baseSkillId = 1033; // "BlackShooter2Cannon" in the base table
+    const Skill* baseSkill = nullptr;
+    for (const auto& kv : configConsts.skill_configs()) {
+        if (baseSkillId == kv.first) { baseSkill = &kv.second; break; }
+    }
+    if (nullptr == baseSkill || 0 >= baseSkill->hits_size()) {
+        std::cerr << "TestCase99: base projectile skill " << baseSkillId << " not found" << std::endl;
+        exit(1);
+    }
+    Skill testSkill = *baseSkill;
+    testSkill.set_id(kDefenseTowerTestSkillId);
+    testSkill.set_recovery_frames(72);
+    testSkill.set_recovery_frames_on_block(72);
+    testSkill.set_recovery_frames_on_hit(72);
+    testSkill.set_invocation_type(SkillInvocation::RisingEdge);
+    testSkill.set_bound_ch_state(CharacterState::Atk1);
+    testSkill.set_atk1_magazine_delta(0);
+    BulletConfig* testHit = testSkill.mutable_hits(0);
+    testHit->set_startup_frames(10);
+    testHit->set_active_frames(30);
+    testHit->set_cooldown_frames(10);
+    // Match the shipped "DefenseTower1Beam1" emitter offset (0, 67 canvas px in "PbSkillsOverride").
+    testHit->set_hitbox_offset_x(0.0f);
+    testHit->set_hitbox_offset_y(67.0f);
+    (*configConsts.mutable_skill_configs())[kDefenseTowerTestSkillId] = testSkill;
+    CharacterConfig* towerCc = nullptr;
+    for (auto& kv : *configConsts.mutable_character_configs()) {
+        if (towerSpecies == kv.first) { towerCc = &kv.second; break; }
+    }
+    if (nullptr == towerCc) {
+        std::cerr << "TestCase99: DefenseTower1 config disappeared, species=" << towerSpecies << std::endl;
+        exit(1);
+    }
+    towerCc->set_aiming_ray_at_target(true);
+    int transitKeys[3];
+    defenseTowerTransitKeys(transitKeys);
+    for (int i = 0; i < 3; i++) {
+        (*towerCc->mutable_init_skill_transit())[transitKeys[i]] = kDefenseTowerTestSkillId;
+    }
+    std::string serialized = configConsts.SerializeAsString();
+    std::vector<char> outBytes(serialized.begin(), serialized.end());
+    if (!ConfigConsts_Init(outBytes.data(), static_cast<int>(outBytes.size()))) {
+        std::cerr << "TestCase99: failed to reload ConfigConsts" << std::endl;
+        exit(1);
+    }
+}
+
+static RenderFrame* mockDefenseTowerStationaryStartRdf(google::protobuf::Arena* theAllocator, const bool towerFacesTarget, const bool targetBehindViaRevenge, const bool adjacentBladeGirl = false) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    uint32_t pickableIdCounter = 1, npcIdCounter = 1, bulletIdCounter = 1;
+
+    auto player1 = startRdf->mutable_players(0);
+    auto playerChd = player1->mutable_chd();
+    const uint32_t playerSpecies = adjacentBladeGirl ? chSpecies.bladegirl() : chSpecies.bountyhunter();
+    const CharacterConfig& playerCc = characterConfigs[playerSpecies];
+    playerChd->set_x(adjacentBladeGirl ? 70.0f : -20.0f);
+    playerChd->set_y(100.0f);
+    playerChd->set_speed(playerCc.speed());
+    playerChd->set_ch_state(CharacterState::Idle1);
+    playerChd->set_frames_to_recover(0);
+    playerChd->set_q_w(1);
+    playerChd->set_aiming_q_w(1);
+    playerChd->set_hp(playerCc.hp());
+    playerChd->set_species_id(playerSpecies);
+    playerChd->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerChd->x());
+    player1->set_revival_y(playerChd->y());
+    player1->set_revival_q_w(1);
+
+    auto npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(npcIdCounter++);
+    npc1->set_goal_as_npc(NpcGoal::NHuntThenIdle);
+    if (targetBehindViaRevenge) {
+        npc1->set_to_revenge_ud(APP_CalcPlayerUserData(1));
+        npc1->set_revenge_rdf_countdown(100000);
+    }
+    auto npcChd = npc1->mutable_chd();
+    const uint32_t towerSpecies = chSpecies.defense_tower_1();
+    const CharacterConfig& towerCc = characterConfigs[towerSpecies];
+    npcChd->set_x(50.0f);
+    npcChd->set_y(100.0f);
+    npcChd->set_speed(towerCc.speed());
+    npcChd->set_ch_state(CharacterState::Idle1);
+    npcChd->set_frames_to_recover(0);
+    const Quat towerFacingQ = towerFacesTarget ? cTurnbackAroundYAxis : cIdentityQ;
+    npcChd->set_q_x(towerFacingQ.GetX());
+    npcChd->set_q_y(towerFacingQ.GetY());
+    npcChd->set_q_z(towerFacingQ.GetZ());
+    npcChd->set_q_w(towerFacingQ.GetW());
+    npcChd->set_aiming_q_w(1);
+    npcChd->set_hp(towerCc.hp());
+    npcChd->set_mp(towerCc.mp());
+    npcChd->set_species_id(towerSpecies);
+    npcChd->set_bullet_team_id(3);
+
+    startRdf->set_npc_id_counter(npcIdCounter);
+    startRdf->set_npc_count(npcIdCounter - 1);
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+    startRdf->set_pickable_id_counter(pickableIdCounter);
+    return startRdf;
+}
+
+/*
+DefenseTower1 is a stationary emitter. The inherited "BlackShooter2NpcReaction" caches a walk toward the target
+during attack recovery and can turn that cue into a movement-blocker jump; this case pins both symptoms:
+- Phase 0 (target in front): it acquires, fires, and the cached cue never carries a direction or jump bit.
+- Phase 1 (target behind, fed through "to_revenge_ud"): it turns in place to face the target and fires, with the
+  same zero movement/jump cue and without leaving the ground.
+- Phase 2 (BladeGirl standing beside it on the same floor): the emitter sits at the bound beam's fixed
+  "hitbox_offset_y" (67 canvas px), so both the aiming ray and the spawned round must aim down at her capsule
+  centre instead of leaving horizontally over her head.
+*/
+bool runTestCase99(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    installDefenseTowerTestBeam();
+    const char* phaseNames[3] = { "targetInFront", "targetBehindTurnsInPlace", "adjacentBladeGirlAimsDown" };
+    bool allPassed = true;
+    for (int phase = 0; phase < 3; phase++) {
+        WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        auto* startRdf = mockDefenseTowerStationaryStartRdf(theAllocator, /*towerFacesTarget=*/(0 == phase), /*targetBehindViaRevenge=*/(1 == phase), /*adjacentBladeGirl=*/(2 == phase));
+        TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+        initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+        reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+        const uint64_t towerUd = APP_CalcNpcUserData(1);
+        const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+        const int maxStep = 200;
+        int newChaserRdfId = 0;
+        float firstTowerX = 0.0f, minTowerX = 1e9f, maxTowerX = -1e9f;
+        bool sawLock = false, sawAttackState = false, sawTowerBullet = false, sawWalking = false, sawAirborne = false;
+        bool sawMoveOrJumpCue = false, turnedToFaceTarget = (0 == phase || 2 == phase);
+        float firstRayStX = 0.0f, firstRayStY = 0.0f, firstRayEdX = 0.0f, firstRayEdY = 0.0f;
+        float firstBulletVelX = 0.0f, firstBulletVelY = 0.0f;
+        bool sawTowerRay = false;
+        int firstAttackStep = -1;
+
+        for (int step = 0; step <= maxStep; step++) {
+            if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) {
+                std::cerr << "TestCase99/failed to inject cmd at phase=" << phase << ", step=" << step << std::endl;
+                exit(1);
+            }
+            FRONTEND_Step(reusedBattle);
+            RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + step);
+            if (nullptr == rdf) {
+                std::cerr << "TestCase99/missing rdf at phase=" << phase << ", step=" << step << std::endl;
+                exit(1);
+            }
+            StepResult* stepResult = reusedBattle->stepResultBuffer.GetByFrameId(startRdfId + step);
+            if (nullptr == stepResult) {
+                std::cerr << "TestCase99/missing stepResult at phase=" << phase << ", step=" << step << std::endl;
+                exit(1);
+            }
+            const NpcCharacterDownsync& npc = rdf->npcs(0);
+            const CharacterDownsync& chd = npc.chd();
+            if (0 == step) firstTowerX = chd.x();
+            minTowerX = std::min(minTowerX, chd.x());
+            maxTowerX = std::max(maxTowerX, chd.x());
+
+            const CharacterState st = chd.ch_state();
+            if (CharacterState::Walking == st) sawWalking = true;
+            if (InAirIdle1ByJump == st || InAirIdle2ByJump == st || InAirIdle1NoJump == st || InAirIdle1ByWallJump == st || InAirIdle1BySlipJump == st || InAirAtked1 == st) sawAirborne = true;
+            if (CharacterState::Atk1 == st) {
+                sawAttackState = true;
+                if (0 > firstAttackStep) firstAttackStep = step;
+            }
+            if (0 != chd.locking_on_ud()) sawLock = true;
+            if (1 == phase && 1 <= step && 0.5f < chd.q_y()) turnedToFaceTarget = true;
+
+            InputFrameDecoded decoded;
+            BaseBattleCollisionFilter::decodeInput(npc.cached_cue_cmd(), &decoded);
+            if (0 != decoded.dx() || 0 != decoded.dy() || 0 < decoded.btn_a_level()) sawMoveOrJumpCue = true;
+
+            if (!sawTowerRay) {
+                for (uint32_t ri = 0; ri < stepResult->aiming_ray_count(); ri++) {
+                    const AimingRay& ray = stepResult->aiming_rays(ri);
+                    if (towerUd != ray.offender_ud()) continue;
+                    sawTowerRay = true;
+                    firstRayStX = ray.st_x();
+                    firstRayStY = ray.st_y();
+                    firstRayEdX = ray.ed_x();
+                    firstRayEdY = ray.ed_y();
+                    break;
+                }
+            }
+            for (int blI = 0; blI < rdf->bullet_count(); blI++) {
+                const Bullet& bl = rdf->bullets(blI);
+                if (globalPrimitiveConsts->terminating_bullet_id() == bl.id()) break;
+                if (towerUd == bl.offender_ud()) {
+                    if (!sawTowerBullet) {
+                        firstBulletVelX = bl.vel_x();
+                        firstBulletVelY = bl.vel_y();
+                    }
+                    sawTowerBullet = true;
+                }
+            }
+        }
+
+        const float driftX = std::max(std::fabs(minTowerX - firstTowerX), std::fabs(maxTowerX - firstTowerX));
+        /*
+        Phase 2 geometry: the tower's emitter is 67 canvas px above its base (test config sets its bound hit to
+        the shipped "DefenseTower1Beam1" offset); the BladeGirl capsule centre is 8 + 16 px above the same floor and
+        she stands 20 px to the right, so the aim slope must be (24 - 67) / 20 == -2.15.
+        */
+        const float rayDx = firstRayEdX - firstRayStX;
+        const float raySlope = (0 != rayDx ? (firstRayEdY - firstRayStY) / rayDx : 0.0f);
+        const float bulletSlope = (0 != firstBulletVelX ? firstBulletVelY / firstBulletVelX : 0.0f);
+        const float expectedSlope = (100.0f + 8.0f + 16.0f - (100.0f + 67.0f)) / (70.0f - 50.0f);
+        bool aimOk = true;
+        if (2 == phase) {
+            aimOk = sawTowerRay
+                && (std::fabs(firstRayStY - (100.0f + 67.0f)) < 1.0f)
+                && (firstRayEdY < firstRayStY) && (0.0f < rayDx)
+                && (std::fabs(raySlope - expectedSlope) < 0.2f)
+                && (firstBulletVelY < -0.5f) && (0.1f < firstBulletVelX)
+                && (std::fabs(bulletSlope - expectedSlope) < 0.2f);
+        }
+        const bool phasePassed = sawLock && sawAttackState && sawTowerBullet && turnedToFaceTarget
+            && !sawWalking && !sawAirborne && !sawMoveOrJumpCue && (0.25f > driftX) && aimOk;
+        std::cout << "TestCase99/" << phaseNames[phase]
+                  << ": lock=" << sawLock << ", atk=" << sawAttackState << "(step " << firstAttackStep << ")"
+                  << ", towerBullet=" << sawTowerBullet << ", facingOk=" << turnedToFaceTarget
+                  << ", walking=" << sawWalking << ", airborne=" << sawAirborne
+                  << ", moveOrJumpCue=" << sawMoveOrJumpCue << ", driftX=" << driftX
+                  << ", ray=(" << firstRayStX << "," << firstRayStY << ")->(" << firstRayEdX << "," << firstRayEdY << ")"
+                  << ", raySlope=" << raySlope << ", bulletVel=(" << firstBulletVelX << "," << firstBulletVelY << ")"
+                  << ", bulletSlope=" << bulletSlope << ", aimOk=" << aimOk
+                  << ", RESULT=" << (phasePassed ? "PASS" : "FAIL") << std::endl;
+        allPassed = allPassed && phasePassed;
+        theAllocator->Reset();
+        reusedBattle->Clear();
+    }
+    reloadNativeConfigBaseline();
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!allPassed) {
+        std::cerr << "Failed TestCase99: DefenseTower1 walked, jumped, or failed to attack in place" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase99: DefenseTower1 faces its target in place, keeps firing, and never walks or jumps" << std::endl;
+    return true;
+}
+
+/*
+[DemonFireSlime] LeapSlam's bullet-vision reactions. The shipped 1052/1053/1055 skills live in
+"PbSkillsOverride", which "PbConstsWriter" does not serialize, so this case installs the minimal 1053/1055 pair
+and test projectile types into the in-memory config, then drives the real "DemonFireSlimeNpcReaction".
+- The original approaching-bullet path still needs a live target locked in front.
+- The new in-vision anti-bullet path also reacts to a qualifying hostile bullet in vision when no front target is
+  locked, or when the bullet is not heading toward the boss.
+- Melee, TerrainMelee and Summon bullets never qualify.
+*/
+static const uint32_t kDemonTestProjectileSkillId = 29801;
+static const uint32_t kDemonTestMeleeSkillId = 29802;
+static const uint32_t kDemonTestTerrainSkillId = 29803;
+static const uint32_t kDemonTestSummonSkillId = 29804;
+static const uint32_t kDemonTestLeapSlamSkillId = 1053;
+static const uint32_t kDemonTestLeapSlamDescendingSkillId = 1055;
+
+static void installDemonFireSlimeTestConfig() {
+    std::ifstream configFin(executableFolder.string() + "/ConfigConsts.pb", std::ios::in | std::ios::binary);
+    if (!configFin.is_open()) {
+        std::cerr << "TestCase100: failed to open ConfigConsts.pb" << std::endl;
+        exit(1);
+    }
+    std::vector<char> configBytes((std::istreambuf_iterator<char>(configFin)), std::istreambuf_iterator<char>());
+    google::protobuf::Arena configArena;
+    ConfigConsts& configConsts = *google::protobuf::Arena::Create<ConfigConsts>(&configArena);
+    if (!configConsts.ParseFromArray(configBytes.data(), static_cast<int>(configBytes.size()))) {
+        std::cerr << "TestCase100: failed to parse ConfigConsts.pb" << std::endl;
+        exit(1);
+    }
+    auto& skillConfigs = *configConsts.mutable_skill_configs();
+    auto& characterConfigs = *configConsts.mutable_character_configs();
+    const auto& chSpecies = globalPrimitiveConsts->ch_species();
+
+    const uint32_t basePistolSkillId = 129u; // "HunterPistol" in the base table
+    Skill basePistolSkill;
+    bool foundBasePistolSkill = false;
+    for (const auto& kv : configConsts.skill_configs()) {
+        if (basePistolSkillId == kv.first) { basePistolSkill = kv.second; foundBasePistolSkill = true; break; }
+    }
+    if (!foundBasePistolSkill || 0 >= basePistolSkill.hits_size()) {
+        std::cerr << "TestCase100: base projectile skill " << basePistolSkillId << " not found" << std::endl;
+        exit(1);
+    }
+
+    auto addTypedBulletSkill = [&](const uint32_t skillId, const BulletType bType) {
+        Skill typed = basePistolSkill;
+        typed.set_id(skillId);
+        typed.set_mp_delta(0);
+        typed.set_recovery_frames(0);
+        typed.set_recovery_frames_on_block(0);
+        typed.set_recovery_frames_on_hit(0);
+        for (int i = 0; i < typed.hits_size(); i++) {
+            typed.mutable_hits(i)->set_b_type(bType);
+        }
+        skillConfigs[skillId] = typed;
+    };
+    addTypedBulletSkill(kDemonTestProjectileSkillId, BulletType::MechanicalCartridge);
+    addTypedBulletSkill(kDemonTestMeleeSkillId, BulletType::Melee);
+    addTypedBulletSkill(kDemonTestTerrainSkillId, BulletType::TerrainMelee);
+    addTypedBulletSkill(kDemonTestSummonSkillId, BulletType::Summon);
+
+    const int battleFps = globalPrimitiveConsts->battle_dynamics_fps();
+    const int magicInfinite = globalPrimitiveConsts->magic_rdf_cnt_infinite();
+    const float noLockVel = globalPrimitiveConsts->no_lock_vel();
+
+    Skill ascending = basePistolSkill;
+    ascending.set_id(kDemonTestLeapSlamSkillId);
+    ascending.set_mp_delta(200);
+    ascending.set_recovery_frames(magicInfinite);
+    ascending.set_recovery_frames_on_block(magicInfinite);
+    ascending.set_recovery_frames_on_hit(magicInfinite);
+    ascending.set_invocation_type(SkillInvocation::RisingEdge);
+    ascending.set_bound_ch_state(CharacterState::Atk5);
+    ascending.clear_hits();
+    BulletConfig* ascHit = ascending.add_hits();
+    ascHit->set_startup_frames(36);
+    ascHit->set_startup_invincible_frames(36 + battleFps);
+    ascHit->set_active_frames(magicInfinite);
+    ascHit->set_cooldown_frames(0);
+    ascHit->set_hit_stun_frames(0);
+    ascHit->set_block_stun_frames(0);
+    ascHit->set_damage(0);
+    ascHit->set_pushback_vel_x(0.0f);
+    ascHit->set_pushback_vel_y(0.0f);
+    ascHit->set_self_lock_vel_x(3.2f * battleFps);
+    ascHit->set_self_lock_vel_y(5.4f * battleFps);
+    ascHit->set_self_lock_vel_y_when_flying(noLockVel);
+    ascHit->set_hitbox_offset_x(0.0f);
+    ascHit->set_hitbox_offset_y(63.0f);
+    ascHit->set_hitbox_half_size_x(0.5f);
+    ascHit->set_hitbox_half_size_y(0.5f);
+    ascHit->set_b_type(BulletType::Melee);
+    ascHit->set_mh_type(MultiHitType::None);
+    ascHit->set_remains_upon_hit(true);
+    ascHit->set_ground_impact_melee_collision(false);
+    ascHit->set_delay_self_vel_to_active(false);
+    ascHit->set_no_hit_anim(true);
+    ascHit->set_cancellable_st_frame(0);
+    ascHit->set_cancellable_ed_frame(magicInfinite);
+    (*ascHit->mutable_cancel_transit())[BaseBattleCollisionFilter::EncodePatternForCancelTransit(globalPrimitiveConsts->pattern_down_b(), false, false, false, false, false)] = kDemonTestLeapSlamDescendingSkillId;
+
+    Skill descending = basePistolSkill;
+    descending.set_id(kDemonTestLeapSlamDescendingSkillId);
+    descending.set_mp_delta(0);
+    descending.set_recovery_frames(magicInfinite + 40);
+    descending.set_recovery_frames_on_block(magicInfinite + 40);
+    descending.set_recovery_frames_on_hit(magicInfinite + 40);
+    descending.set_invocation_type(SkillInvocation::RisingEdge);
+    descending.set_bound_ch_state(CharacterState::Atk7);
+    descending.clear_hits();
+    BulletConfig* descHit = descending.add_hits();
+    descHit->set_startup_frames(0);
+    descHit->set_startup_invincible_frames(0);
+    descHit->set_active_frames(magicInfinite);
+    descHit->set_cooldown_frames(40);
+    descHit->set_hit_stun_frames(42);
+    descHit->set_block_stun_frames(30);
+    descHit->set_damage(60);
+    descHit->set_pushback_vel_x(2.0f * battleFps);
+    descHit->set_pushback_vel_y(4.0f * battleFps);
+    descHit->set_self_lock_vel_x(0.0f);
+    descHit->set_self_lock_vel_y(-7.0f * battleFps);
+    descHit->set_self_lock_vel_y_when_flying(noLockVel);
+    descHit->set_hitbox_offset_x(0.0f);
+    descHit->set_hitbox_offset_y(22.0f);
+    descHit->set_hitbox_half_size_x(44.0f);
+    descHit->set_hitbox_half_size_y(42.0f);
+    descHit->set_b_type(BulletType::Melee);
+    descHit->set_mh_type(MultiHitType::None); // The test skips the GroundImpact -> LeapWave chain.
+    descHit->set_remains_upon_hit(true);
+    descHit->set_ground_impact_melee_collision(false);
+    descHit->set_delay_self_vel_to_active(true);
+    descHit->set_no_hit_anim(false);
+    descHit->set_hit_anim_rdf_cnt(45);
+    descHit->set_cancellable_st_frame(0);
+    descHit->set_cancellable_ed_frame(0);
+
+    skillConfigs[kDemonTestLeapSlamSkillId] = ascending;
+    skillConfigs[kDemonTestLeapSlamDescendingSkillId] = descending;
+
+    const uint32_t demonSpecies = chSpecies.demonfireslime();
+    CharacterConfig* demonCc = nullptr;
+    for (auto& kv : characterConfigs) {
+        if (demonSpecies == kv.first) { demonCc = &kv.second; break; }
+    }
+    if (nullptr == demonCc) {
+        std::cerr << "TestCase100: DemonFireSlime config not found, species=" << demonSpecies << std::endl;
+        exit(1);
+    }
+    demonCc->set_hp(360);
+    demonCc->set_mp(1000);
+    demonCc->set_mp_regen_per_interval(0);
+    demonCc->set_hp_ratio_threshold_to_go_wild(0.2f);
+    const int patternF = globalPrimitiveConsts->pattern_f();
+    (*demonCc->mutable_init_skill_transit())[BaseBattleCollisionFilter::EncodePatternForInitSkill(patternF, false, false, false, false, false, false, false, false)] = kDemonTestLeapSlamSkillId;
+    (*demonCc->mutable_init_skill_transit())[BaseBattleCollisionFilter::EncodePatternForInitSkill(patternF, false, false, false, false, true, false, false, false)] = kDemonTestLeapSlamSkillId;
+
+    std::string serialized = configConsts.SerializeAsString();
+    std::vector<char> outBytes(serialized.begin(), serialized.end());
+    if (!ConfigConsts_Init(outBytes.data(), static_cast<int>(outBytes.size()))) {
+        std::cerr << "TestCase100: failed to reload ConfigConsts" << std::endl;
+        exit(1);
+    }
+}
+
+static RenderFrame* mockDemonBulletVisionStartRdf(google::protobuf::Arena* theAllocator, const float playerX, const uint32_t bulletSkillId, const float bulletX, const float bulletVelX) {
+    auto chSpecies = globalPrimitiveConsts->ch_species();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    uint32_t pickableIdCounter = 1, npcIdCounter = 1, bulletIdCounter = 1;
+
+    auto* player1 = startRdf->mutable_players(0);
+    auto* playerChd = player1->mutable_chd();
+    const uint32_t playerSpecies = chSpecies.bountyhunter();
+    const CharacterConfig& playerCc = characterConfigs[playerSpecies];
+    playerChd->set_x(playerX);
+    playerChd->set_y(100.0f);
+    playerChd->set_speed(playerCc.speed());
+    playerChd->set_ch_state(CharacterState::Idle1);
+    playerChd->set_frames_to_recover(0);
+    playerChd->set_q_w(1.0f);
+    playerChd->set_aiming_q_w(1.0f);
+    playerChd->set_hp(playerCc.hp());
+    playerChd->set_species_id(playerSpecies);
+    playerChd->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerX);
+    player1->set_revival_y(100.0f);
+    player1->set_revival_q_w(1.0f);
+
+    auto* npc1 = startRdf->mutable_npcs(0);
+    npc1->set_id(npcIdCounter++);
+    npc1->set_goal_as_npc(NpcGoal::NHuntThenIdle);
+    auto* npcChd = npc1->mutable_chd();
+    const uint32_t npcSpecies = chSpecies.demonfireslime();
+    const CharacterConfig& npcCc = characterConfigs[npcSpecies];
+    npcChd->set_x(0.0f);
+    npcChd->set_y(100.0f);
+    npcChd->set_speed(npcCc.speed());
+    npcChd->set_ch_state(CharacterState::Idle1);
+    npcChd->set_frames_to_recover(0);
+    npcChd->set_q_w(1.0f); // face right
+    npcChd->set_aiming_q_w(1.0f);
+    npcChd->set_hp(npcCc.hp());
+    npcChd->set_mp(1000);
+    npcChd->set_species_id(npcSpecies);
+    npcChd->set_bullet_team_id(2);
+
+    auto* bl = startRdf->mutable_bullets(0);
+    bl->set_id(bulletIdCounter++);
+    bl->set_skill_id(bulletSkillId);
+    bl->set_active_skill_hit(1);
+    bl->set_bl_state(BulletState::Active);
+    bl->set_frames_in_bl_state(0);
+    bl->set_x(bulletX);
+    bl->set_y(130.0f);
+    bl->set_q_w(1.0f);
+    bl->set_vel_x(bulletVelX);
+    bl->set_team_id(1);
+    bl->set_offender_ud(APP_CalcPlayerUserData(1));
+    bl->set_originated_render_frame_id(startRdf->id());
+
+    startRdf->set_npc_id_counter(npcIdCounter);
+    startRdf->set_npc_count(npcIdCounter - 1);
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+    startRdf->set_bullet_count(bulletIdCounter - 1);
+    startRdf->set_pickable_id_counter(pickableIdCounter);
+    return startRdf;
+}
+
+struct DemonBulletVisionResult {
+    int firstLeapCueStep = -1;
+    int firstAtk5Step = -1;
+    int firstAtk7Step = -1;
+    float bulletVelXAtLeapCue = 0.0f;
+    float launchVelY = 0.0f;
+    bool sawLockOn = false;
+    bool sawTestBullet = false;
+    float bulletXAtFirstStep = 0.0f;
+    float bulletYAtFirstStep = 0.0f;
+};
+
+static DemonBulletVisionResult runDemonBulletVisionCase(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const float playerX, const uint32_t bulletSkillId, const float bulletX, const float bulletVelX) {
+    DemonBulletVisionResult res;
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockDemonBulletVisionStartRdf(theAllocator, playerX, bulletSkillId, bulletX, bulletVelX);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int maxStep = 120;
+    int newChaserRdfId = 0;
+    for (int step = 0; step <= maxStep; step++) {
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) {
+            std::cerr << "TestCase100/failed to inject cmd at step=" << step << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+        RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(startRdfId + step);
+        if (nullptr == rdf) {
+            std::cerr << "TestCase100/missing rdf at step=" << step << std::endl;
+            exit(1);
+        }
+        if (0 >= rdf->npc_count()) continue;
+        const NpcCharacterDownsync& npc = rdf->npcs(0);
+        const CharacterDownsync& chd = npc.chd();
+        if (0 != chd.locking_on_ud()) res.sawLockOn = true;
+        for (int blI = 0; blI < rdf->bullet_count(); blI++) {
+            const Bullet& bl = rdf->bullets(blI);
+            if (bl.team_id() == 1 && bl.skill_id() == bulletSkillId) {
+                res.sawTestBullet = true;
+                if (1 == step) {
+                    res.bulletXAtFirstStep = bl.x();
+                    res.bulletYAtFirstStep = bl.y();
+                }
+                break;
+            }
+        }
+        InputFrameDecoded decoded;
+        BaseBattleCollisionFilter::decodeInput(npc.cached_cue_cmd(), &decoded);
+        if (0 > res.firstLeapCueStep && 0 < decoded.btn_f_level()) {
+            res.firstLeapCueStep = step;
+            for (int blI = 0; blI < rdf->bullet_count(); blI++) {
+                const Bullet& bl = rdf->bullets(blI);
+                if (bl.team_id() == 1 && bl.skill_id() == bulletSkillId) {
+                    res.bulletVelXAtLeapCue = bl.vel_x();
+                    break;
+                }
+            }
+        }
+        if (0 > res.firstAtk5Step && CharacterState::Atk5 == chd.ch_state()) {
+            res.firstAtk5Step = step;
+            res.launchVelY = chd.vel_y();
+        }
+        if (CharacterState::Atk5 == chd.ch_state() && chd.vel_y() > res.launchVelY) {
+            res.launchVelY = chd.vel_y();
+        }
+        if (0 > res.firstAtk7Step && CharacterState::Atk7 == chd.ch_state()) {
+            res.firstAtk7Step = step;
+        }
+        if (0 <= res.firstAtk5Step && 0 <= res.firstAtk7Step) {
+            break;
+        }
+    }
+    return res;
+}
+
+bool runTestCase100(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    installDemonFireSlimeTestConfig();
+    bool allPassed = true;
+
+    struct Phase {
+        const char* name;
+        float playerX;
+        uint32_t bulletSkillId;
+        float bulletX;
+        float bulletVelX;
+        bool expectLeap;
+        bool expectDescend;
+        bool expectLockOn;
+    };
+    const Phase phases[] = {
+        // No target at all (player outside vision), receding projectile in vision: only the new path can trigger.
+        { "inVisionRecedingNoTarget", -400.0f, kDemonTestProjectileSkillId, 40.0f, +360.0f, true, true, false },
+        // Target behind the facing direction, approaching projectile in vision: the old path needs a front target.
+        { "inVisionApproachingTargetBehind", -100.0f, kDemonTestProjectileSkillId, 40.0f, -360.0f, true, true, true },
+        // Projectile out of the boss's forward vision cone (the cone reaches about x=-112 behind the boss).
+        { "outsideVisionNoTrigger", -100.0f, kDemonTestProjectileSkillId, -300.0f, -360.0f, false, false, true },
+        // TerrainMelee bullets are excluded even when they sit inside the vision cone.
+        { "terrainMeleeExcluded", 40.0f, kDemonTestTerrainSkillId, 40.0f, +360.0f, false, false, true },
+        // Melee swings are excluded; the player stands in front so the attached melee body stays in vision.
+        { "meleeExcluded", 40.0f, kDemonTestMeleeSkillId, 40.0f, +360.0f, false, false, true },
+        // Summon carriers never register a body or qualify as counterable bullets.
+        { "summonExcluded", -100.0f, kDemonTestSummonSkillId, 40.0f, +360.0f, false, false, true },
+        // Live target locked in front plus an approaching projectile: the original path plus apex cancel still work.
+        { "frontTargetApproaching", 40.0f, kDemonTestProjectileSkillId, 80.0f, -360.0f, true, true, true },
+    };
+    for (const Phase& phase : phases) {
+        DemonBulletVisionResult res = runDemonBulletVisionCase(reusedBattle, hulls, inSingleJoinIndex, theAllocator, phase.playerX, phase.bulletSkillId, phase.bulletX, phase.bulletVelX);
+        const bool leaped = (0 <= res.firstLeapCueStep) && (0 <= res.firstAtk5Step);
+        const bool descended = (0 <= res.firstAtk7Step);
+        const bool bulletHeadingMatched = (0 > res.bulletVelXAtLeapCue) == (0 > phase.bulletVelX);
+        const bool phasePassed = (phase.expectLeap == leaped) && (phase.expectDescend == descended)
+            && res.sawTestBullet
+            && (phase.expectLockOn == res.sawLockOn)
+            && (!phase.expectLeap || ((0.0f < res.launchVelY && res.launchVelY <= 5.4f * globalPrimitiveConsts->battle_dynamics_fps() + 1.0f) && bulletHeadingMatched));
+        std::cout << "TestCase100/" << phase.name
+                  << ": leapCueStep=" << res.firstLeapCueStep << ", atk5Step=" << res.firstAtk5Step
+                  << ", atk7Step=" << res.firstAtk7Step << ", launchVelY=" << res.launchVelY
+                  << ", bulletVelXAtLeapCue=" << res.bulletVelXAtLeapCue << ", sawLockOn=" << res.sawLockOn
+                  << ", sawTestBullet=" << res.sawTestBullet
+                  << ", bulletAtStep1=(" << res.bulletXAtFirstStep << "," << res.bulletYAtFirstStep << ")"
+                  << ", RESULT=" << (phasePassed ? "PASS" : "FAIL") << std::endl;
+        allPassed = allPassed && phasePassed;
+        theAllocator->Reset();
+        reusedBattle->Clear();
+    }
+
+    reloadNativeConfigBaseline();
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!allPassed) {
+        std::cerr << "Failed TestCase100: DemonFireSlime LeapSlam bullet-vision reactions" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase100: DemonFireSlime LeapSlam counters non-Melee/non-TerrainMelee/non-Summon bullets in vision (approaching with a front target or any qualifying in-vision bullet without one) and skips excluded types" << std::endl;
+    return true;
+}
+
+/*
+"PseudoKinematicFactor" makes a body unpushable when it is 1.0: Jolt's contact impulse honors it through
+"invMassScale = 1 - factor", while bullet pushback is an explicit velocity write from "PushbackVelX/Y".
+This case fires RedRidinghoodGroundPistol1's active hit into a BountyHunter (Hardness = 5, so the Hardness-4 hit
+deals damage without hitstun) and checks that damage lands in every case while the horizontal pushback scales by
+(1 - PseudoKinematicFactor):
+- factor 0.0: full pushback;
+- factor 0.8: 20% pushback;
+- factor 1.0: no pushback.
+*/
+static const uint32_t kPseudoKinematicTestPistolSkillId = 142;
+
+static void installPseudoKinematicTestConfig(const float inPseudoKinematicFactor, float* outPushbackVelX, int* outDamage) {
+    std::ifstream configFin(executableFolder.string() + "/ConfigConsts.pb", std::ios::in | std::ios::binary);
+    if (!configFin.is_open()) {
+        std::cerr << "TestCase101: failed to open ConfigConsts.pb" << std::endl;
+        exit(1);
+    }
+    std::vector<char> configBytes((std::istreambuf_iterator<char>(configFin)), std::istreambuf_iterator<char>());
+    google::protobuf::Arena configArena;
+    ConfigConsts& configConsts = *google::protobuf::Arena::Create<ConfigConsts>(&configArena);
+    if (!configConsts.ParseFromArray(configBytes.data(), static_cast<int>(configBytes.size()))) {
+        std::cerr << "TestCase101: failed to parse ConfigConsts.pb" << std::endl;
+        exit(1);
+    }
+    auto& characterConfigs = *configConsts.mutable_character_configs();
+    const uint32_t playerSpecies = globalPrimitiveConsts->ch_species().bountyhunter();
+    CharacterConfig* playerCc = nullptr;
+    for (auto& kv : characterConfigs) {
+        if (playerSpecies == kv.first) { playerCc = &kv.second; break; }
+    }
+    if (nullptr == playerCc) {
+        std::cerr << "TestCase101: BountyHunter config not found, species=" << playerSpecies << ", availableKeys=[";
+        for (const auto& kv : characterConfigs) std::cerr << kv.first << ",";
+        std::cerr << "]" << std::endl;
+        exit(1);
+    }
+    playerCc->set_pseudo_kinematic_factor(inPseudoKinematicFactor);
+    const Skill* pistolSkill = nullptr;
+    for (const auto& kv : configConsts.skill_configs()) {
+        if (kPseudoKinematicTestPistolSkillId == kv.first) { pistolSkill = &kv.second; break; }
+    }
+    if (nullptr == pistolSkill || 0 >= pistolSkill->hits_size()) {
+        std::cerr << "TestCase101: RedRidinghoodGroundPistol1 skill " << kPseudoKinematicTestPistolSkillId << " not found" << std::endl;
+        exit(1);
+    }
+    *outPushbackVelX = pistolSkill->hits(0).pushback_vel_x();
+    *outDamage = pistolSkill->hits(0).damage();
+    if (0.0f >= *outPushbackVelX || 0 >= *outDamage) {
+        std::cerr << "TestCase101: expected a damaging pistol shot with horizontal pushback, got pushbackVelX="
+                  << *outPushbackVelX << ", damage=" << *outDamage << std::endl;
+        exit(1);
+    }
+    std::string serialized = configConsts.SerializeAsString();
+    std::vector<char> outBytes(serialized.begin(), serialized.end());
+    if (!ConfigConsts_Init(outBytes.data(), static_cast<int>(outBytes.size()))) {
+        std::cerr << "TestCase101: failed to reload ConfigConsts" << std::endl;
+        exit(1);
+    }
+}
+
+static bool runPseudoKinematicPushbackScenario(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const float inPseudoKinematicFactor) {
+    float expectedPushbackVelX = 0.0f;
+    int expectedDamage = 0;
+    installPseudoKinematicTestConfig(inPseudoKinematicFactor, &expectedPushbackVelX, &expectedDamage);
+    const auto& chSpecies = globalPrimitiveConsts->ch_species();
+    const uint32_t playerSpecies = chSpecies.bountyhunter();
+    auto characterConfigs = globalConfigConsts->character_configs();
+    const CharacterConfig* playerCcPtr = nullptr;
+    for (const auto& kv : characterConfigs) {
+        if (playerSpecies == kv.first) { playerCcPtr = &kv.second; break; }
+    }
+    if (nullptr == playerCcPtr) {
+        std::cerr << "TestCase101: BountyHunter config missing from reloaded global config" << std::endl;
+        exit(1);
+    }
+    const CharacterConfig& playerCc = *playerCcPtr;
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = TestHelper::NewPreallocatedRdf(1, 8, 8, theAllocator);
+    startRdf->set_id(globalPrimitiveConsts->starting_render_frame_id());
+    uint32_t bulletIdCounter = 1;
+
+    auto player1 = startRdf->mutable_players(0);
+    auto playerCh1 = player1->mutable_chd();
+    playerCh1->set_x(0.0f);
+    playerCh1->set_y(100.0f);
+    playerCh1->set_speed(playerCc.speed());
+    playerCh1->set_ch_state(CharacterState::Idle1);
+    playerCh1->set_frames_to_recover(0);
+    playerCh1->set_q_w(1);
+    playerCh1->set_aiming_q_w(1);
+    playerCh1->set_hp(playerCc.hp());
+    playerCh1->set_species_id(playerSpecies);
+    playerCh1->set_bullet_team_id(1);
+    player1->set_join_index(1);
+    player1->set_revival_x(playerCh1->x());
+    player1->set_revival_y(playerCh1->y());
+    player1->set_revival_q_w(1);
+
+    // RedRidinghoodGroundPistol1 (PushbackVelX = 2 * FPS, Damage = 15, Hardness = 4). The bullet faces and travels
+    // +X, i.e. it hits the right-facing player in the back, which takes no Def1 guard.
+    auto bl1 = startRdf->mutable_bullets(0);
+    bl1->set_id(bulletIdCounter++);
+    bl1->set_skill_id(kPseudoKinematicTestPistolSkillId);
+    bl1->set_active_skill_hit(1);
+    bl1->set_bl_state(BulletState::Active);
+    bl1->set_frames_in_bl_state(0);
+    bl1->set_x(0.0f);
+    bl1->set_y(120.0f);
+    bl1->set_q_w(1);
+    bl1->set_team_id(2);
+    bl1->set_offender_ud(0);
+    bl1->set_originated_render_frame_id(startRdf->id());
+    startRdf->set_bullet_id_counter(bulletIdCounter);
+    startRdf->set_bullet_count(bulletIdCounter - 1);
+    startRdf->set_pickable_id_counter(1);
+
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    int outerTimerRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int loopRdfCnt = outerTimerRdfId + 12;
+    int newChaserRdfId = 0;
+    int minHp = playerCc.hp();
+    float maxAbsVelX = 0.0f;
+    int firstHitRdfId = -1;
+    while (outerTimerRdfId < loopRdfCnt) {
+        bool cmdInjected = FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId);
+        JPH_ASSERT(cmdInjected);
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+        auto outerTimerRdf = reusedBattle->rdfBuffer.GetByFrameId(outerTimerRdfId);
+        JPH_ASSERT(nullptr != outerTimerRdf);
+        auto& p1Chd = outerTimerRdf->players(0).chd();
+        if (0 > firstHitRdfId && playerCc.hp() > p1Chd.hp()) firstHitRdfId = outerTimerRdfId;
+        minHp = std::min<int>(minHp, p1Chd.hp());
+        maxAbsVelX = std::max(maxAbsVelX, std::fabs(p1Chd.vel_x()));
+        outerTimerRdfId++;
+    }
+    const float pushbackYield = std::max(0.0f, 1.0f - inPseudoKinematicFactor);
+    const float expectedVelX = expectedPushbackVelX * pushbackYield;
+    const bool damageLanded = (playerCc.hp() - minHp == expectedDamage);
+    std::cout << "PseudoKinematicPushback/factor=" << inPseudoKinematicFactor
+              << ", startHp=" << playerCc.hp() << ", minHp=" << minHp
+              << ", firstHitRdfId=" << firstHitRdfId << ", maxAbsVelX=" << maxAbsVelX
+              << ", expectedVelX=" << expectedVelX << ", expectedDamage=" << expectedDamage << std::endl;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    bool ok = damageLanded && (0 <= firstHitRdfId);
+    if (0.02f > pushbackYield) {
+        ok = ok && (1.0f > maxAbsVelX);
+    } else {
+        ok = ok && (0.85f * expectedVelX <= maxAbsVelX) && (maxAbsVelX <= 1.05f * expectedVelX);
+    }
+    return ok;
+}
+
+bool runTestCase101(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    const bool okFull = runPseudoKinematicPushbackScenario(reusedBattle, hulls, inSingleJoinIndex, theAllocator, 0.0f);
+    const bool okPartial = runPseudoKinematicPushbackScenario(reusedBattle, hulls, inSingleJoinIndex, theAllocator, 0.8f);
+    const bool okKinematic = runPseudoKinematicPushbackScenario(reusedBattle, hulls, inSingleJoinIndex, theAllocator, 1.0f);
+    reloadNativeConfigBaseline();
+    if (!okFull || !okPartial || !okKinematic) {
+        std::cerr << "Failed TestCase101: bullet pushback must scale by (1 - PseudoKinematicFactor): full=" << okFull
+                  << ", partial=" << okPartial << ", kinematic=" << okKinematic << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase101: bullet pushback honors PseudoKinematicFactor (0 -> full, 0.8 -> 20%, 1.0 -> none) while damage still lands" << std::endl << std::endl;
+    return true;
+}
+
+/*
+[OMIT_SOFT_PUSHBACK] An impact skill with infinite "ActiveFrames" and "OmitSoftPushback" arms
+"frames_to_omit_soft_pushback" from "Skill.recovery_frames" at cast. On GroundImpact the recovery is cut to
+"CooldownFrames", so the handover must re-anchor that countdown too; otherwise the caster stays immune to character
+soft pushback far beyond its recovery. BladeGirl DiverImpact already has GroundImpact + infinite ActiveFrames; the
+case enables "OmitSoftPushback" on its hit in the in-memory config and checks that landing sets
+"frames_to_omit_soft_pushback" to "CooldownFrames" and that it counts down in lockstep with "frames_to_recover".
+*/
+bool runTestCase102(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    const uint32_t diveSkillId = 6; // PbPrimitives.BladeGirlDiverImpactId
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    auto& skillMap = *mutableConfigs->mutable_skill_configs();
+    Skill* divePtr = nullptr;
+    for (auto& kv : skillMap) {
+        if (diveSkillId == kv.first) {
+            divePtr = &kv.second;
+            break;
+        }
+    }
+    if (nullptr == divePtr) {
+        std::cerr << "Failed TestCase102: missing BladeGirl DiverImpact skill " << diveSkillId << std::endl;
+        exit(1);
+    }
+    Skill& dive = *divePtr;
+    Skill savedDive = dive;
+    BulletConfig& hit1 = *dive.mutable_hits(0);
+    const int magicInfinite = globalPrimitiveConsts->magic_rdf_cnt_infinite();
+    const int cooldownFrames = hit1.cooldown_frames();
+    const int armedFosp = dive.recovery_frames();
+    if (0 >= dive.hits_size() || magicInfinite != hit1.active_frames() || !hit1.ground_impact_melee_collision() || 0 >= cooldownFrames || armedFosp <= cooldownFrames) {
+        std::cerr << "Failed TestCase102: DiverImpact hit is expected to be infinite-Active GroundImpact with a cooldown below recovery; "
+                  << "hits=" << dive.hits_size() << ", activeFrames=" << hit1.active_frames()
+                  << ", groundImpact=" << hit1.ground_impact_melee_collision()
+                  << ", cooldown=" << cooldownFrames << ", recovery=" << armedFosp << std::endl;
+        exit(1);
+    }
+    hit1.set_omit_soft_pushback(true);
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    auto* startRdf = mockBladeGirlSkillRdf2(theAllocator);
+    startRdf->set_npc_count(0);
+    startRdf->set_npc_id_counter(1);
+    TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    seedAirMobilityClaims(initializerMapData, true, false);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    int newChaserRdfId = 0;
+    int prevState = -1;
+    int prevFc = -1;
+    int castRdf = -1, fospAtCast = -1, recoveryAtCast = -1;
+    int landRdf = -1, fospAtLand = -1, recoveryAtLand = -1;
+    int lastPreLandFosp = -1;
+    int firstFospZeroRdf = -1, firstAfterCooldownRdf = -1;
+    bool fospCountdownMatched = true;
+
+    for (int rdfId = startRdfId; rdfId < startRdfId + 420; ++rdfId) {
+        const uint64_t input = getSelfCmdByRdfId(testCmds42, rdfId);
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, input, &newChaserRdfId)) {
+            std::cerr << "TestCase102: UpsertSelfCmd failed at rdf=" << rdfId << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+        RenderFrame* rf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        if (nullptr == rf) break;
+        const auto& chd = rf->players(0).chd();
+        const int state = (int)chd.ch_state();
+        const int fc = chd.frames_in_ch_state();
+        const int fosp = chd.frames_to_omit_soft_pushback();
+        const int recovery = chd.frames_to_recover();
+
+        if (castRdf < 0 && state == CharacterState::Atk7) {
+            castRdf = rdfId;
+            fospAtCast = fosp;
+            recoveryAtCast = recovery;
+        }
+        // The landing stamp is the same one GroundImpact uses: "frames_in_ch_state" is shifted past the sentinel.
+        const bool stampedNow = state == CharacterState::Atk7 && prevState == CharacterState::Atk7 && prevFc >= 0
+            && prevFc < magicInfinite && fc >= magicInfinite;
+        if (landRdf < 0 && stampedNow) {
+            landRdf = rdfId;
+            fospAtLand = fosp;
+            recoveryAtLand = recovery;
+        }
+        if (landRdf < 0 && state == CharacterState::Atk7) lastPreLandFosp = fosp;
+        if (landRdf >= 0) {
+            const int expectedFosp = std::max(0, cooldownFrames - (rdfId - landRdf));
+            if (fosp != expectedFosp) fospCountdownMatched = false;
+            if (firstFospZeroRdf < 0 && 0 == fosp) firstFospZeroRdf = rdfId;
+            if (firstAfterCooldownRdf < 0 && prevState == CharacterState::Atk7 && state != CharacterState::Atk7) firstAfterCooldownRdf = rdfId;
+        }
+        prevState = state;
+        prevFc = fc;
+        if (firstAfterCooldownRdf >= 0) break;
+    }
+
+    std::cout << "TestCase102: cast=" << castRdf << " fospAtCast=" << fospAtCast << " recoveryAtCast=" << recoveryAtCast
+              << " armedRecovery=" << armedFosp << " lastPreLandFosp=" << lastPreLandFosp
+              << " land=" << landRdf << " fospAtLand=" << fospAtLand << " recoveryAtLand=" << recoveryAtLand
+              << " firstFospZero=" << firstFospZeroRdf << " firstAfterCooldown=" << firstAfterCooldownRdf
+              << " cooldown=" << cooldownFrames << " fospCountdownMatched=" << fospCountdownMatched << std::endl;
+
+    bool ok = true;
+    if (castRdf < 0 || fospAtCast <= cooldownFrames || lastPreLandFosp <= cooldownFrames) ok = false;
+    if (landRdf < 0) ok = false;
+    if (fospAtLand != cooldownFrames || recoveryAtLand != cooldownFrames) ok = false;
+    if (firstFospZeroRdf - landRdf != cooldownFrames) ok = false;
+    if (firstAfterCooldownRdf - landRdf != cooldownFrames) ok = false;
+    if (!fospCountdownMatched) ok = false;
+
+    dive = savedDive;
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!ok) {
+        std::cerr << "Failed TestCase102: infinite-Active GroundImpact with OmitSoftPushback must re-anchor "
+                  << "frames_to_omit_soft_pushback to CooldownFrames at landing" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase102: infinite-Active GroundImpact with OmitSoftPushback hands frames_to_omit_soft_pushback over to CooldownFrames at landing" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase103(std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    FrontendBattle* offlineBattle = static_cast<FrontendBattle*>(FRONTEND_CreateBattle(512, false));
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    initTest35Data(initializerMapData, hulls, theAllocator);
+    offlineBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    RenderFrame* startRdf = offlineBattle->rdfBuffer.GetLast();
+    const int startRdfId = startRdf->id();
+    const int beforeTrapCount = startRdf->dynamic_trap_count();
+    JPH_ASSERT(!globalConfigConsts->trap_configs().empty());
+    const uint32_t spawnedTpt = globalConfigConsts->trap_configs().begin()->first;
+
+    const int newTrapId = offlineBattle->AddTrapToRdf(startRdfId, spawnedTpt, 1.25f, 100.0f, 0.0f, -1.0f, 0.0f, 0.5f, 0.75f, 7, 1);
+    JPH_ASSERT(0 < newTrapId);
+    JPH_ASSERT(1 + beforeTrapCount == startRdf->dynamic_trap_count());
+
+    const Trap* spawned = nullptr;
+    for (int i = 0; i < startRdf->dynamic_trap_count(); ++i) {
+        if (static_cast<uint32_t>(newTrapId) == startRdf->dynamic_traps(i).id()) {
+            spawned = &(startRdf->dynamic_traps(i));
+            break;
+        }
+    }
+    JPH_ASSERT(nullptr != spawned);
+    JPH_ASSERT(spawnedTpt == spawned->tpt());
+    JPH_ASSERT(7 == spawned->hp());
+    JPH_ASSERT(1 == spawned->team_id());
+    JPH_ASSERT(1.25f == spawned->x() && 100.0f == spawned->y());
+    JPH_ASSERT(-1.0f == spawned->vel_x());
+
+    char configBytes[2048];
+    long configByteCnt = sizeof(configBytes);
+    bool configFetched = offlineBattle->GetTrapConfigFromTiledBytes(static_cast<uint32_t>(newTrapId), configBytes, &configByteCnt);
+    JPH_ASSERT(configFetched);
+    TrapConfigFromTiled fetchedConfig;
+    bool configParsed = fetchedConfig.ParseFromArray(configBytes, static_cast<int>(configByteCnt));
+    JPH_ASSERT(configParsed);
+    JPH_ASSERT(static_cast<uint32_t>(newTrapId) == fetchedConfig.id());
+    JPH_ASSERT(spawnedTpt == fetchedConfig.tpt());
+    JPH_ASSERT(7 == fetchedConfig.hp());
+    JPH_ASSERT(0.5f == fetchedConfig.box_half_size_x() && 0.75f == fetchedConfig.box_half_size_y());
+
+    if (0 < startRdf->trigger_count()) {
+        const uint32_t triggerId = startRdf->triggers(0).id();
+        bool subCycleSet = offlineBattle->SetTriggerSubCycleIndex(startRdfId, triggerId, 7);
+        JPH_ASSERT(subCycleSet);
+        JPH_ASSERT(7 == startRdf->triggers(0).sub_cycle_index());
+    }
+
+    int newChaserRdfId = 0;
+    bool cmdUpserted = FRONTEND_UpsertSelfCmd(offlineBattle, 0, &newChaserRdfId);
+    JPH_ASSERT(cmdUpserted);
+    FRONTEND_Step(offlineBattle);
+    RenderFrame* steppedRdf = offlineBattle->rdfBuffer.GetLast();
+    JPH_ASSERT(nullptr != steppedRdf);
+    const Trap* steppedTrap = nullptr;
+    for (int i = 0; i < steppedRdf->dynamic_trap_count(); ++i) {
+        if (static_cast<uint32_t>(newTrapId) == steppedRdf->dynamic_traps(i).id()) {
+            steppedTrap = &(steppedRdf->dynamic_traps(i));
+            break;
+        }
+    }
+    JPH_ASSERT(nullptr != steppedTrap);
+    JPH_ASSERT(0 < steppedTrap->hp());
+    JPH_ASSERT(static_cast<uint32_t>(newTrapId + 1) == steppedRdf->trap_id_counter());
+
+    theAllocator->Reset();
+    APP_DestroyBattle(offlineBattle);
+    std::cout << "Passed TestCase103: AddTrapToRdf appends a live trap to the authoritative RDF and its config survives the next step" << std::endl << std::endl;
+    return true;
+}
+
+bool runPeerInactiveStateApiTestCase(void* battle) {
+    const uint64_t invalid = ~0ull;
+    const uint64_t inactiveBit = (1ull << 32);
+    auto require = [](bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase104/FAILED: " << what << std::endl;
+        }
+        return cond;
+    };
+
+    if (!require(0ull == APP_GetPeerInactiveMask(battle), "initial mask is not zero")) return false;
+    if (!require(0ull == APP_GetPeerInactiveState(battle, 1u), "initial joinIndex=1 state is not zero")) return false;
+
+    uint64_t old = APP_TrySetPeerInactive(battle, 1u, 1u);
+    if (!require(0ull == old, "first set did not report an active old state")) return false;
+    if (!require((inactiveBit | 1ull) == APP_GetPeerInactiveState(battle, 1u), "joinIndex=1 reason/bit not stored")) return false;
+    if (!require(1ull == APP_GetPeerInactiveMask(battle), "joinIndex=1 bit not derived into the mask")) return false;
+
+    old = APP_TrySetPeerInactive(battle, 2u, 2u);
+    if (!require(0ull == old, "joinIndex=2 first set did not report an active old state")) return false;
+    if (!require(3ull == APP_GetPeerInactiveMask(battle), "joinIndex=1+2 mask is not 3")) return false;
+
+    old = APP_TrySetPeerInactive(battle, 1u, 2u);
+    if (!require((inactiveBit | 1ull) == old, "replace did not return old inactive bit + old reason")) return false;
+    if (!require((inactiveBit | 2ull) == APP_GetPeerInactiveState(battle, 1u), "reason replacement not stored")) return false;
+
+    old = APP_TryClearPeerInactive(battle, 1u, 1u);
+    if (!require((inactiveBit | 2ull) == old, "mismatched clear did not return the unchanged old state")) return false;
+    if (!require((inactiveBit | 2ull) == APP_GetPeerInactiveState(battle, 1u), "mismatched clear changed the reason/bit")) return false;
+
+    old = APP_TryClearPeerInactive(battle, 1u, 2u);
+    if (!require((inactiveBit | 2ull) == old, "matching clear did not return old inactive bit + old reason")) return false;
+    if (!require(0ull == APP_GetPeerInactiveState(battle, 1u), "matching clear did not clear reason/bit")) return false;
+    if (!require(2ull == APP_GetPeerInactiveMask(battle), "mask after clearing joinIndex=1 is not 2")) return false;
+
+    old = APP_TryClearPeerInactive(battle, 1u, 0xFFFFFFFFu);
+    if (!require(0ull == old, "clear on an active peer did not return zero old state")) return false;
+    if (!require(2ull == APP_GetPeerInactiveMask(battle), "clear on active joinIndex=1 touched joinIndex=2")) return false;
+
+    if (!require(invalid == APP_TrySetPeerInactive(battle, 0u, 1u), "joinIndex=0 was not rejected")) return false;
+    if (!require(invalid == APP_TrySetPeerInactive(battle, 65u, 1u), "joinIndex=65 was not rejected")) return false;
+    if (!require(invalid == APP_TrySetPeerInactive(battle, 1u, 0u), "reason=0 was not rejected")) return false;
+    if (!require(invalid == APP_GetPeerInactiveState(battle, 65u), "invalid-index probe was not rejected")) return false;
+
+    APP_ClearAllPeerInactive(battle);
+    if (!require(0ull == APP_GetPeerInactiveMask(battle), "ClearAllPeerInactive left mask bits behind")) return false;
+    if (!require(0ull == APP_GetPeerInactiveState(battle, 2u), "ClearAllPeerInactive left a reason behind")) return false;
+
+    APP_TrySetPeerInactive(battle, 2u, 2u);
+    APP_ClearBattle(battle);
+    if (!require(0ull == APP_GetPeerInactiveMask(battle), "Clear() left inactive mask bits behind")) return false;
+    if (!require(0ull == APP_GetPeerInactiveState(battle, 2u), "Clear() left an inactive reason behind")) return false;
+
+    std::cout << "Passed TestCase104: peer inactive mask/reason transitions, invalid inputs, ClearAll and Clear() reset" << std::endl << std::endl;
+    return true;
 }
 
 int main(int argc, char** argv)
@@ -16536,6 +20745,7 @@ int main(int argc, char** argv)
     Hence I put "theAllocator->Reset()" BEFORE "reusedBattle->Clear()" in each "runTestCaseXxx(...)".
     */
 
+    runTestCaseObstaclePassThrough(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase1(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase2(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase3(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
@@ -16620,6 +20830,34 @@ int main(int argc, char** argv)
     runTestCase79(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase80(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase81(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase82(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase83(battle, terrainSpikeMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase84(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase85(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase86(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase87(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase88(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase89(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase90(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase91(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase92(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase93(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase94(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase95(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase96(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase97(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase98(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase99(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase100(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase101(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase102(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase103(hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    if (!runPeerInactiveStateApiTestCase(battle)) {
+        std::cerr << "Aborting: TestCase104 reported a failure" << std::endl;
+        APP_DestroyBattle(battle);
+        JPH_Shutdown();
+        return 1;
+    }
 
     // clean up
     // [REMINDER] "startRdf" and "startRdf" will be automatically deallocated by the destructor of "wsReq"
@@ -16789,7 +21027,17 @@ bool runTestCase60(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     return true;
 }
 
-RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::protobuf::Arena* theAllocator) {
+uint32_t findMovementSkillIdBoundTo(const CharacterState inChState) {
+    for (auto& [candSkillId, candSkill] : globalConfigConsts->skill_configs()) {
+        if (inChState == candSkill.bound_ch_state() && 0 < candSkill.hits_size()) {
+            return candSkillId;
+        }
+    }
+    std::cerr << "DodgeAnnihilate/Couldn't find a skill bound to state " << (int)inChState << " with a hit" << std::endl;
+    exit(1);
+}
+
+RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::protobuf::Arena* theAllocator, const bool inAirDashing, const int inFramesInChState) {
     auto chSpecies = globalPrimitiveConsts->ch_species();
     const int roomCapacity = 1;
     auto* startRdf = TestHelper::NewPreallocatedRdf(roomCapacity, 8, 8, theAllocator);
@@ -16804,20 +21052,29 @@ RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::prot
     auto playerCh1 = player1->mutable_chd();
     auto playerCh1Species = chSpecies.bountyhunter();
     auto cc1 = characterConfigs[playerCh1Species];
+    const float playerY = (inAirDashing ? 250.0f : 100.0f);
     playerCh1->set_x(+0);
-    playerCh1->set_y(100);
+    playerCh1->set_y(playerY);
     playerCh1->set_speed(cc1.speed());
-    playerCh1->set_ch_state(inDodgingState ? CharacterState::Sliding : CharacterState::Idle1);
-    playerCh1->set_frames_in_ch_state(7); // ">= startup_frames(6)" as required by "shouldGrantDodgeByBulletHit" (startup must have ELAPSED)
-    playerCh1->set_frames_to_recover(0);
-    playerCh1->set_ground_ud(1); // dodge requires "0 != ground_ud"; recomputed from the floor contact on the next step anyway
+    const CharacterState dodgeState = (inAirDashing ? CharacterState::InAirDashing : CharacterState::Sliding);
+    playerCh1->set_ch_state(inDodgingState ? dodgeState : CharacterState::Idle1);
+    playerCh1->set_frames_in_ch_state(inFramesInChState); // "shouldGrantDodgeByBulletHit" allows only "startup_frames <= frames_in_ch_state < startup_frames + active_frames/2" of the active skill's hit
+    playerCh1->set_frames_to_recover(inAirDashing ? 21 : 0); // keeps the airborne state through the scenario's 12 observed rdfs
+    if (inAirDashing) {
+        // No foothold: the air dash floats with its own gravity override, and the active skill supplies the dodge's velocity boost.
+        playerCh1->set_ground_ud(0);
+        playerCh1->set_active_skill_id(findMovementSkillIdBoundTo(CharacterState::InAirDashing));
+        playerCh1->set_active_skill_hit(1);
+    } else {
+        playerCh1->set_ground_ud(1); // dodge requires "0 != ground_ud"; recomputed from the floor contact on the next step anyway
+        playerCh1->set_active_skill_id(findMovementSkillIdBoundTo(CharacterState::Sliding));
+        playerCh1->set_active_skill_hit(1);
+    }
     playerCh1->set_q_w(1);
     playerCh1->set_aiming_q_w(1);
     playerCh1->set_hp(cc1.hp());
     playerCh1->set_species_id(playerCh1Species);
     playerCh1->set_bullet_team_id(1);
-    playerCh1->set_active_skill_id(findHopperMissileDemoSkillId());
-    playerCh1->set_active_skill_hit(2);
     player1->set_join_index(1);
     player1->set_revival_x(playerCh1->x());
     player1->set_revival_y(playerCh1->y());
@@ -16831,7 +21088,7 @@ RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::prot
     bl1->set_bl_state(BulletState::Active);
     bl1->set_frames_in_bl_state(0);
     bl1->set_x(+0);
-    bl1->set_y(120);
+    bl1->set_y(playerY + 20);
     bl1->set_q_w(1);
     bl1->set_team_id(2);
     bl1->set_offender_ud(0);
@@ -16844,7 +21101,7 @@ RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::prot
     bl2->set_bl_state(BulletState::Active);
     bl2->set_frames_in_bl_state(0);
     bl2->set_x(+1);
-    bl2->set_y(121);
+    bl2->set_y(playerY + 21);
     bl2->set_q_w(1);
     bl2->set_team_id(2);
     bl2->set_offender_ud(0);
@@ -16856,9 +21113,9 @@ RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::prot
     return startRdf;
 }
 
-bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const bool inDodgingState, const char* label, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const bool inDodgingState, const char* label, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const bool inAirDashing = false, const int inFramesInChState = 7, const bool inDodgeWindow = true) {
     WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
-    auto* startRdf = mockDodgeAnnihilateStartRdf(inDodgingState, theAllocator);
+    auto* startRdf = mockDodgeAnnihilateStartRdf(inDodgingState, theAllocator, inAirDashing, inFramesInChState);
     TestHelper::AddHullsToWsReq(initializerMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
     initializerMapData->set_allocated_self_parsed_rdf(startRdf);
     reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
@@ -16888,7 +21145,7 @@ bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::v
                 maxDodgeGaugeCharged = p1Chd.super_atk_gauge().gauge_charged();
             }
         }
-        if (inDodgingState) {
+        if (inDodgingState && inDodgeWindow) {
             if (cc1.hp() != p1Chd.hp()) {
                 std::cerr << "DodgeAnnihilate(" << label << ")/dodge must annihilate ALL bullet damage, but hp=" << p1Chd.hp() << " at rdf=" << outerTimerRdfId << std::endl;
                 scenarioOk = false;
@@ -16901,19 +21158,27 @@ bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::v
         minP1Hp = std::min<int>(minP1Hp, p1Chd.hp());
         outerTimerRdfId++;
     }
-    if (inDodgingState && !sawDodgeFrames) {
+    if (inDodgingState && inDodgeWindow && !sawDodgeFrames) {
         std::cerr << "DodgeAnnihilate(" << label << ")/dodge frames were never granted" << std::endl;
         scenarioOk = false;
     }
-    if (inDodgingState && maxDodgeGaugeCharged != cc1.dodge_reward_gauge_inc()) {
+    if (inDodgingState && inDodgeWindow && maxDodgeGaugeCharged != cc1.dodge_reward_gauge_inc()) {
         std::cerr << "DodgeAnnihilate(" << label << ")/perfect dodge paid " << maxDodgeGaugeCharged << " gauge, expected CharacterConfig.DodgeRewardGaugeInc=" << cc1.dodge_reward_gauge_inc() << std::endl;
         scenarioOk = false;
     }
-    if (!inDodgingState && minP1Hp >= cc1.hp()) {
+    if (!inDodgeWindow && sawDodgeFrames) {
+        std::cerr << "DodgeAnnihilate(" << label << ")/dodge frames were granted outside the first half of the active frames (frames_in_ch_state=" << inFramesInChState << ")" << std::endl;
+        scenarioOk = false;
+    }
+    if (!inDodgeWindow && 0 != maxDodgeGaugeCharged) {
+        std::cerr << "DodgeAnnihilate(" << label << ")/perfect dodge paid " << maxDodgeGaugeCharged << " gauge outside the first half of the active frames" << std::endl;
+        scenarioOk = false;
+    }
+    if ((!inDodgingState || !inDodgeWindow) && minP1Hp >= cc1.hp()) {
         std::cerr << "DodgeAnnihilate(" << label << ")/contrast case: bullets never dealt damage, so the dodge case proves nothing" << std::endl;
         scenarioOk = false;
     }
-    std::cout << "DodgeAnnihilate(" << label << ")/hpAtStart=" << cc1.hp() << ", hpAtEnd=" << minP1Hp << ", sawDodgeFrames=" << sawDodgeFrames << ", maxDodgeGaugeCharged=" << maxDodgeGaugeCharged << std::endl;
+    std::cout << "DodgeAnnihilate(" << label << ")/framesInChState=" << inFramesInChState << ", hpAtStart=" << cc1.hp() << ", hpAtEnd=" << minP1Hp << ", sawDodgeFrames=" << sawDodgeFrames << ", maxDodgeGaugeCharged=" << maxDodgeGaugeCharged << std::endl;
     theAllocator->Reset();
     reusedBattle->Clear();
     return scenarioOk;
@@ -16921,12 +21186,17 @@ bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::v
 
 bool runTestCase61(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     bool ok = runDodgeAnnihilateScenario(reusedBattle, hulls, true, "dodging", inSingleJoinIndex, theAllocator);
+    ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "airDodging", inSingleJoinIndex, theAllocator, true);
+    // The dodge window is the first half of the active frames ("startup_frames <= frames_in_ch_state < startup_frames + active_frames/2", i.e. [4, 9] for the 4/12 dash and slide hits): frame 9 still dodges, frame 10 must take the hit.
+    ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "lastFirstHalfGround", inSingleJoinIndex, theAllocator, false, 9);
+    ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "firstSecondHalfGround", inSingleJoinIndex, theAllocator, false, 10, false);
+    ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "firstSecondHalfAir", inSingleJoinIndex, theAllocator, true, 10, false);
     ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, false, "contrastNoDodge", inSingleJoinIndex, theAllocator);
     if (!ok) {
         std::cerr << "Failed TestCase61: dodge annihilate-all" << std::endl;
         exit(1);
     }
-    std::cout << "Passed TestCase61: dodge annihilates ALL bullet damage/stun/pushback; contrast bullets deal damage without dodge" << std::endl << std::endl;
+    std::cout << "Passed TestCase61: dodge (ground slide and air dash) annihilates ALL bullet damage/stun/pushback within the first half of the active frames; hits in the second half still land" << std::endl << std::endl;
     return true;
 }
 

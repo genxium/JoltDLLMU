@@ -42,6 +42,10 @@ public abstract class AbstractCacheableAnimNode<T, S, C, G> : MonoBehaviour wher
     protected Quaternion facingQ = new Quaternion();
 
     protected abstract bool lazyInit();
+    // [M2-1] Animator.speed = 0 alone does not hold the pose: JoltCharacterAnimController re-seeks the clip with
+    // animator.Play(name, layer, normalizedTime) on every rendered rdf, which overrides speed 0. Hitstop/pause
+    // must skip that seek as well, otherwise the victim and attacker keep animating through the freeze.
+    private bool animationPaused = false;
 
     protected virtual void Start() {
         lazyInit();
@@ -50,6 +54,10 @@ public abstract class AbstractCacheableAnimNode<T, S, C, G> : MonoBehaviour wher
     public bool updateAnim(in int currRdfId, in ulong newUd, in T ins, in S newState, in C insConfig, in int framesInNewState) {
         this.ud = newUd;
         if (!lazyInit()) return false;
+        if (animationPaused) {
+            lastActiveRdfId = currRdfId;
+            return true;
+        }
         if (updateAnimUnderlying(currRdfId, ins, newState, insConfig, framesInNewState)) {
             lastActiveRdfId = currRdfId;
             return true;
@@ -76,6 +84,7 @@ public abstract class AbstractCacheableAnimNode<T, S, C, G> : MonoBehaviour wher
     }
 
     public void pause(bool toPause) {
+        animationPaused = toPause;
         var mainAnimator = getMainAnimator();
         if (toPause) {
             mainAnimator.speed = 0f;

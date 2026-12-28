@@ -645,6 +645,9 @@ namespace JoltCSharp {
                               HitOnRockSfxName = "Vanishing7",
                               RenderRotationAlongVelocity = false,
                               SimultaneousMultiHitCnt = 3,
+                              // Carry the muzzle pose from the shooter at Startup -> Active, so a moving shooter
+                              // leaves its current muzzle instead of the emission-frame position.
+                              StartupCarriesHitboxOffset = true,
             };
 
              BulletConfig BasicRapidFireHit2 = new BulletConfig(BasicRapidFireHit1)
@@ -754,15 +757,20 @@ namespace JoltCSharp {
             .AddHit(BasicTimedBombHit1) 
             .AddHit(BasicTimedBombHit2);
 
+             // The projectile's startup/cooldown follow the authored throw animation: the bomb leaves the hand
+             // at 30 rdf (0.5s) and the caster recovers at 60 rdf (1.0s), so the full "AdhocBomb" clip fits the state.
              BulletConfig AdhocBombProjectile = new BulletConfig(BasicTimedBombHit1)
-                .SetStartupFrames(12)
+                .SetStartupFrames(30)
                 .SetActiveFrames(90)
-                .SetCooldownFrames(24)
+                .SetCooldownFrames(30)
+                .SetSelfLockVel(0, 0, 0)
                 .SetHitboxOffsets(16f, 20f)
                 .SetHitboxHalfSizes(5f, 5f);
 
-             BulletConfig AdhocBombExplosion = new BulletConfig(BasicTimedBombHit2)
-                .SetDamage(30);
+             // The regular Bomb keeps the original explosive blast.
+             BulletConfig AdhocBombExplosion = new BulletConfig(BasicTimedBombHit2) {
+                 BlowUp = true,
+             }.SetDamage(30);
 
              Skill AdhocBomb = new Skill{
                 Id = AdhocBombId,
@@ -775,6 +783,49 @@ namespace JoltCSharp {
             }
             .AddHit(AdhocBombProjectile)
             .AddHit(AdhocBombExplosion);
+
+             // FreezerBomb is the freezing variant, cloned from the regular Bomb above.
+             BulletConfig AdhocFreezerBombProjectile = new BulletConfig(AdhocBombProjectile);
+
+             // Mirrors "PbBuffs.ShortFreezer". The blast freezes instead of launching: a hit carrying both
+             // "BlowUp" and an associated Freeze lets "BlownUp1" win (see "TestCase89"), so "BlowUp" is
+             // cleared here.
+             BuffConfig AdhocFreezerBombShortFreezer = new BuffConfig {
+                 SpeciesId = 1,
+                 StockType = BuffStockType.Timed,
+                 Stock = 480,
+                 XformChSpeciesId = primitiveConsts.ChSpecies.None,
+             }.AddAssociatedDebuff(primitiveConsts.DebuffSpecies.ShortFrozen);
+
+             // The blast is a wide static shockwave: "RemainsUponHit" keeps it from vanishing on the first victim, so
+             // every character inside the 128 x 96 px box is frozen once during the Active window (per-victim immune
+             // records stop a lingering explosion from hitting the same target twice).
+             BulletConfig AdhocFreezerBombExplosion = new BulletConfig(BasicTimedBombHit2) {
+                 BuffConfig = AdhocFreezerBombShortFreezer,
+                 BlowUp = false,
+                 PushbackVelX = 0f,
+                 PushbackVelY = primitiveConsts.NoLockVel,
+                 RemainsUponHit = true,
+                 HitboxOffsetX = 0f,
+                 HitboxOffsetY = 0f,
+                 HitboxHalfSizeX = 64f,
+                 HitboxHalfSizeY = 48f,
+                 HitVfxAnimName = "FreezerBombHit",
+                 // "FreezerBombHit" is 5 x 40 ms (0.16 s) -> ceil(0.16 * 60) + margin = 16 rdf.
+                 HitAnimRdfCnt = 16,
+             }.SetDamage(1);
+
+             Skill AdhocFreezerBomb = new Skill{
+                Id = AdhocFreezerBombId,
+                   RecoveryFrames = AdhocFreezerBombProjectile.StartupFrames+AdhocFreezerBombProjectile.CooldownFrames,
+                   RecoveryFramesOnBlock = AdhocFreezerBombProjectile.StartupFrames+AdhocFreezerBombProjectile.CooldownFrames,
+                   RecoveryFramesOnHit = AdhocFreezerBombProjectile.StartupFrames+AdhocFreezerBombProjectile.CooldownFrames,
+                   MpDelta = 0,
+                   InvocationType = SkillInvocation.RisingEdge,
+                   BoundChState = CharacterState.AdhocBomb,
+            }
+            .AddHit(AdhocFreezerBombProjectile)
+            .AddHit(AdhocFreezerBombExplosion);
 
              BulletConfig SlowBladeHit2 = new BulletConfig(BasicBladeHit1)
                 .SetDamage(18)
@@ -826,6 +877,11 @@ namespace JoltCSharp {
                    BoundChState = CharacterState.Atk1
             }.AddHit(new BulletConfig(FireBat1BiteHit1).SetDamage(6));
 
+             BulletConfig BlackShooter2CannonHit1 = new BulletConfig(BasicChargedPistolBulletGround) {
+                // MechanicalCartridge with BountyHunter's pistol hardness ("BasicPistolBulletAir" = 4).
+                BType = BulletType.MechanicalCartridge,
+                Hardness = 4,
+            };
              Skill BlackShooter2Cannon = new Skill {
                 Id = BlackShooter2CannonId,
                    RecoveryFrames = BasicChargedPistolBulletAir.StartupFrames+BasicChargedPistolBulletAir.CooldownFrames,
@@ -835,8 +891,9 @@ namespace JoltCSharp {
                    BoundChState = CharacterState.Atk1,
                    Atk1MagazineDelta = 1,
             }
-            .AddHit(new BulletConfig(BasicChargedPistolBulletGround)
+            .AddHit(BlackShooter2CannonHit1
                     .SetHitboxOffsets(BasicChargedPistolBulletGround.HitboxOffsetX, BlackShooter2CannonOffsetY)
+                    .SetIgnoreSlipJumpablePlatforms(true)
             );
 
              Skill BlackShooter2Pistol = new Skill {
@@ -856,9 +913,10 @@ namespace JoltCSharp {
                     .SetAnimName("PistolBullet3")
                     .SetSelfLockVel(0f, primitiveConsts.NoLockVel, 0)
                     .SetPushbacks(2.0f * BATTLE_DYNAMICS_FPS, primitiveConsts.NoLockVel)
-                    .SetAllowsWalking(false)
-                    .SetAirLinearDamping(0.2f)
-                    .SetStartupCarriesHitboxOffset(true)
+                     .SetAllowsWalking(false)
+                     .SetAirLinearDamping(0.2f)
+                     .SetStartupCarriesHitboxOffset(true)
+                     .SetIgnoreSlipJumpablePlatforms(true)
             );
              BlackShooter2Pistol.Hits[0].FireballEmitSfxName = "gen_00_compensated";
 
@@ -1056,6 +1114,9 @@ namespace JoltCSharp {
              */
              BulletConfig WolverineSummonWindup = new BulletConfig {
                 StartupFrames = 10,
+                // Infinite startup invincibility covers the variable-length wall retreat; wall impact lowers it
+                // to CooldownFrames.
+                StartupInvincibleFrames = primitiveConsts.MagicRdfCntInfinite,
                               ActiveFrames = primitiveConsts.MagicRdfCntInfinite,
                               CooldownFrames = 10,
                               Damage = 0,
@@ -1223,9 +1284,11 @@ namespace JoltCSharp {
                     .SetPushbacks(3f * BATTLE_DYNAMICS_FPS, 8f * BATTLE_DYNAMICS_FPS)
             );
 
-             // [Policeman1] Atk1 cloned from RedRidinghoodGroundPistol1 (same wind-up, bullet, damage and
-             // recovery), but deliberately without "UpsertCancelTransit": pressing Atk1 again cannot chain
-             // into Atk2/Atk3, so the ally's pistol is a single committed shot.
+             // [Policeman1] Atk1 cloned from RedRidinghoodGroundPistol1 (same wind-up and recovery), but with
+             // 2x bullet speed, no air damping (0 => isAirLinearDampingApplicable is false, so the round keeps
+             // its speed until it hits/vanishes), and damage tuned down to 1 for the ally. Deliberately
+             // without "UpsertCancelTransit": pressing Atk1 again cannot chain into Atk2/Atk3, so the ally's
+             // pistol is a single committed shot.
              Skill Policeman1Pistol1 = new Skill {
                 Id = Policeman1Pistol1Id,
                    RecoveryFrames = 60,
@@ -1235,17 +1298,19 @@ namespace JoltCSharp {
                    BoundChState = CharacterState.Atk1,
                    Atk1MagazineDelta = 1,
             }.AddHit(
-                    new BulletConfig(BasicPistolBulletAir)
+                    new BulletConfig(BasicPistolBulletAir) {
+                        Speed = BasicPistolBulletAir.Speed * 2f
+                    }
                     .SetHitboxOffsets(16f, RedRidinghoodPistolOffsetY)
                     .SetStartupFrames(25)
                     .SetCooldownFrames(35)
                     .SetHitboxHalfSizes(8f, 8f)
-                    .SetDamage(15)
+                    .SetDamage(1)
                     .SetAnimName("PistolBullet3")
                     .SetSelfLockVel(0f, primitiveConsts.NoLockVel, 0)
                     .SetPushbacks(2.0f * BATTLE_DYNAMICS_FPS, primitiveConsts.NoLockVel)
                     .SetCancellableFrames(40, 60)
-                    .SetAirLinearDamping(6.0f)
+                    .SetAirLinearDamping(0.0f)
             );
 
             BulletConfig TerrainSpikeHit = new BulletConfig {
@@ -1343,9 +1408,153 @@ namespace JoltCSharp {
             .AddHit(HopperMissileDemoHit2);
 
             /*
-            [DEMONFIRESLIME] Four ground attacks, chained by "BulletConfig.cancel_transit" so the NPC reaction
-            (which only ever starts the bound "Atk1" skill) can walk the whole string while the player is close.
-            Atk1 = arm cleave, Atk2 = ground smash, Atk3 = fire breath projectile, Atk4 = lobbed fire bomb.
+            [ThunderBolt] Acrobat1's Atk1 (PatternB) three-hit thunder super, ported from the BrightWitch pickable
+            super "ThunderBolt" in DelayNoMoreUnity:
+            - hits[0] is a non-colliding, invisible Melee seeker whose bullet vision ("FromVisionSeekOrDefault") picks
+              the opponent closest to its vision rectangle once and locks that point (or a point above the caster when
+              none is in vision). The client renders no seeker bullet or startup orb. On its first Active frame it
+              silently retires and emits hits[1] from that locked point.
+            - hits[1] is a stationary MagicalFireball whose hitbox grows from zero height; it emits hits[2]
+              ("FromPrevHitActual") only when it actually hits a character or a harder bullet.
+            - hits[2] is a straight-line hopping missile: on every Hit (the main ThunderBolt hit and each of its own
+              hits) it selects the closest different eligible opponent in its 300x300 bullet-vision rectangle
+              ("HopperMissile" + rectangular bullet vision), always excluding the victim just struck, and flies
+              straight at it. No different victim means no Hopper is created on the initial Hit; after a later Hit it
+              vanishes instead of re-hitting that victim. It has no in-flight steering or periodic re-search. The
+              client keeps the Hopper invisible during Startup/Vanishing and only shows it once it is Active or
+              resolving a Hit.
+            All lengths are canvas pixels before "PbSkillsOverride.rectifyByPPU"; "MissileAngularSpeed" is rad/s.
+            */
+            BuffConfig ThunderBoltLongParalyzer = new BuffConfig {
+                SpeciesId = 7,
+                StockType = BuffStockType.Timed,
+                Stock = 480,
+                XformChSpeciesId = primitiveConsts.ChSpecies.None,
+            }.AddAssociatedDebuff(primitiveConsts.DebuffSpecies.LongParalyzed);
+
+            BulletConfig ThunderBoltStarterHit = new BulletConfig {
+                StartupFrames = 30,
+                StartupInvincibleFrames = 40,
+                ActiveFrames = 30,
+                CooldownFrames = 27,
+                PushbackVelX = primitiveConsts.NoLockVel,
+                PushbackVelY = primitiveConsts.NoLockVel,
+                SelfLockVelX = primitiveConsts.NoLockVel,
+                SelfLockVelY = primitiveConsts.NoLockVel,
+                SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                Speed = 0f,
+                HitboxOffsetX = 60f,
+                HitboxOffsetY = 8f,
+                HitboxHalfSizeX = 1f,
+                HitboxHalfSizeY = 1f,
+                BType = BulletType.Melee,
+                VisionOffsetX = 0f,
+                VisionOffsetY = 0f,
+                VisionSizeX = 120f,
+                VisionSizeY = 32f,
+                MhType = MultiHitType.FromVisionSeekOrDefault,
+                MhNotTriggerOnHarderBulletHit = true,
+                // Kept as the client's startup-anchor lookup key; the seeker itself is never rendered.
+                AnimName = "ThunderBoltStriker",
+                CharacterEmitSfxName = "SlashEmitSpd1",
+                HitSfxName = "Melee_Explosion1",
+                HitAnimRdfCnt = 45,
+                VanishingAnimRdfCnt = 25,
+            };
+
+            BulletConfig ThunderBoltStrikerHit = new BulletConfig {
+                StartupFrames = 120,
+                StartupInvincibleFrames = 40,
+                ActiveFrames = 30,
+                CooldownFrames = 27,
+                HitStunFrames = 60,
+                HitInvincibleFrames = 6,
+                BlockStunFrames = 2,
+                Damage = 40,
+                PushbackVelX = 0f,
+                PushbackVelY = 0f,
+                SelfLockVelX = primitiveConsts.NoLockVel,
+                SelfLockVelY = primitiveConsts.NoLockVel,
+                SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                HitboxOffsetX = 0f,
+                HitboxOffsetY = 8f,
+                HitboxHalfSizeX = 18f,
+                HitboxHalfSizeY = 0f,
+                HitboxSizeIncY = 0.1f,
+                Speed = 0f,
+                Hardness = 10,
+                DelaySelfVelToActive = true,
+                BType = BulletType.MagicalFireball,
+                MhType = MultiHitType.FromPrevHitActual,
+                ElementalAttrs = 4,
+                BuffConfig = ThunderBoltLongParalyzer,
+                // Tags in "ThunderBoltStriker": StartUp is the looping 0.249 s seek orb, Active the Fireball27 pillar,
+                // Hit the Explosion26 burst (0.348 s -> 25 rdf cap). The 120-rdf startup repeats the StartUp clip.
+                AnimName = "ThunderBoltStriker",
+                HitAnimRdfCnt = 25,
+                // The Vanishing tag mirrors Active; inheriting the Active frame index lets the full pillar finish.
+                VanishingInheritsFramesInBlState = true,
+                VanishingAnimRdfCnt = 56,
+            };
+
+            BulletConfig ThunderBoltHopperHit = new BulletConfig {
+                StartupFrames = 12,
+                ActiveFrames = 120,
+                CooldownFrames = 27,
+                HitStunFrames = 45,
+                HitInvincibleFrames = 6,
+                BlockStunFrames = 2,
+                Damage = 12,
+                PushbackVelX = primitiveConsts.NoLockVel,
+                PushbackVelY = primitiveConsts.NoLockVel,
+                SelfLockVelX = primitiveConsts.NoLockVel,
+                SelfLockVelY = primitiveConsts.NoLockVel,
+                SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                HitboxOffsetX = 0f,
+                HitboxOffsetY = 0f,
+                HitboxHalfSizeX = 8f,
+                HitboxHalfSizeY = 8f,
+                Speed = 5f * BATTLE_DYNAMICS_FPS,
+                Hardness = 5,
+                BType = BulletType.MagicalFireball,
+                MhType = MultiHitType.None,
+                HopperMissile = true,
+                RemainsUponHit = true,
+                RepeatQuota = 9,
+                // No MissileAngularSpeed: ThunderBolt's Hopper flies straight between hits (the tower/cannon tracking
+                // missile is the variant with a positive value). It also has no periodic in-flight vision search.
+                RenderRotationAlongVelocity = true,
+                BeamRendering = true,
+                BeamVisualSizeY = 11f,
+                VisionOffsetX = 0f,
+                VisionOffsetY = 0f,
+                VisionSizeX = 300f,
+                VisionSizeY = 300f,
+                ElementalAttrs = 4,
+                BuffConfig = ThunderBoltLongParalyzer,
+                MhNotTriggerOnHardPushbackHit = true,
+                // Reference: Fireball26 with the HoppingBolt active overlay; Explosion26 provides the hit-feedback burst (0.348 s -> 25 rdf cap).
+                AnimName = "ThunderBoltHopper",
+                HitAnimRdfCnt = 25,
+                VanishingAnimRdfCnt = 25,
+            };
+
+            Skill ThunderBolt = new Skill {
+                Id = ThunderBoltId,
+                MpDelta = 260,
+                RecoveryFrames = 75,
+                RecoveryFramesOnBlock = 75,
+                RecoveryFramesOnHit = 75,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }
+            .AddHit(ThunderBoltStarterHit)
+            .AddHit(ThunderBoltStrikerHit)
+            .AddHit(ThunderBoltHopperHit);
+
+            /*
+            [DEMONFIRESLIME] Ground attacks; the old Smash1/Atk2 entry was removed.
+            Atk1 = arm cleave, Atk3 = fire breath projectile, Atk4 = lobbed fire bomb.
             The final numbers are tuned in "PbSkillsOverride" on both client and server.
             */
             BulletConfig DemonFireSlimeCleaveHit1 = new BulletConfig(SlowButPowerfulBladeHit2) {
@@ -1386,51 +1595,6 @@ namespace JoltCSharp {
                 BoundChState = CharacterState.Atk1,
             }.AddHit(DemonFireSlimeCleaveHit1
                 .SetCancellableFrames(34, 91)
-                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, false), DemonFireSlimeSmash1Id)
-                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, true), DemonFireSlimeSmash1Id)
-                .SetDelaySelfVelToActive(true));
-
-            BulletConfig DemonFireSlimeSmashHit1 = new BulletConfig(SlowButPowerfulBladeHit3) {
-                StartupFrames = 34,
-                StartupInvincibleFrames = 0,
-                ActiveFrames = 12,
-                HitStunFrames = 36,
-                BlockStunFrames = 28,
-                CooldownFrames = 18,
-                Damage = 26,
-                PushbackVelX = 1.2f * BATTLE_DYNAMICS_FPS,
-                PushbackVelY = 3.0f * BATTLE_DYNAMICS_FPS,
-                SelfLockVelX = 0.8f * BATTLE_DYNAMICS_FPS,
-                SelfLockVelY = primitiveConsts.NoLockVel,
-                SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
-                HitboxOffsetX = 28f,
-                HitboxOffsetY = 26f,
-                HitboxHalfSizeX = 48f,
-                HitboxHalfSizeY = 32f,
-                AnimName = "MeleeSlash3",
-                CharacterEmitSfxName = "SlashEmitSpd1",
-                HitSfxName = "Melee_Hit2",
-                HitAnimRdfCnt = 45,
-                VanishingAnimRdfCnt = 25,
-                BType = BulletType.Melee,
-                Hardness = 10,
-                GuardBreakerExtraHitCnt = 20,
-                ReflectFireballXIfNotHarder = true,
-                RemainsUponHit = true,
-                BlowUp = false,
-            };
-
-            Skill DemonFireSlimeSmash1 = new Skill {
-                Id = DemonFireSlimeSmash1Id,
-                RecoveryFrames = 108,
-                RecoveryFramesOnBlock = 108,
-                RecoveryFramesOnHit = 108,
-                InvocationType = SkillInvocation.RisingEdge,
-                BoundChState = CharacterState.Atk2,
-            }.AddHit(DemonFireSlimeSmashHit1
-                .SetCancellableFrames(48, 109)
-                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, false), DemonFireSlimeFireBreath1Id)
-                .UpsertCancelTransit(EncodePatternForCancelTransit(primitiveConsts.PatternB, false, false, false, false, true), DemonFireSlimeFireBreath1Id)
                 .SetDelaySelfVelToActive(true));
 
             BulletConfig DemonFireSlimeFireBreathHit1 = new BulletConfig(BasicChargedPistolBulletAir) {
@@ -1562,9 +1726,10 @@ namespace JoltCSharp {
                 { TerrainSpikeId, TerrainSpike },
                 { DefaultAirJumpSkillId, DefaultAirJump },
                 { HopperMissileDemoId, HopperMissileDemo },
+                { ThunderBoltId, ThunderBolt },
                 { AdhocBombId, AdhocBomb },
+                { AdhocFreezerBombId, AdhocFreezerBomb },
                 { DemonFireSlimeCleave1Id, DemonFireSlimeCleave1 },
-                { DemonFireSlimeSmash1Id, DemonFireSlimeSmash1 },
                 { DemonFireSlimeFireBreath1Id, DemonFireSlimeFireBreath1 },
                 { DemonFireSlimeCastSpell1Id, DemonFireSlimeCastSpell1 },
             };

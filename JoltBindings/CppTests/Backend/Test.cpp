@@ -1,4 +1,4 @@
-﻿#include "TestHelper.h"
+#include "TestHelper.h"
 #include "DebugLog.h"
 
 #include "BackendBattle.h"
@@ -11,7 +11,7 @@ google::protobuf::Arena pbTestCaseDataAllocator;
 using namespace jtshared;
 using namespace std::filesystem;
 
-const int pbBufferSizeLimit = (1 << 14);
+const int pbBufferSizeLimit = (1 << 16);
 char pbByteBuffer[pbBufferSizeLimit];
 char downsyncSnapshotByteBuffer[pbBufferSizeLimit];
 

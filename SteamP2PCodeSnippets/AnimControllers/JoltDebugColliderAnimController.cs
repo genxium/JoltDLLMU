@@ -26,6 +26,8 @@ public class JoltDebugColliderAnimController : AbstractCacheableAnimNode<IMessag
     }
 
     private readonly List<GameObject> partNodes = new List<GameObject>();
+    private readonly List<GameObject> trapSectionNodes = new List<GameObject>();
+    private readonly List<GameObject> trapExtraColliderNodes = new List<GameObject>();
     private static readonly Vector3 facingHolder = new Vector3(1, 0, 0);
     private static readonly Quaternion facingQHolder = new Quaternion();
 
@@ -66,7 +68,15 @@ public class JoltDebugColliderAnimController : AbstractCacheableAnimNode<IMessag
 
     protected override bool updateAnimUnderlying(in int rdfId, in IMessage target, in Enum newTargetState, in IMessage newTargetConfig, in int framesInNewState) {
         MeshType cacheGroupId = GetCacheGroupId();
+        if (!(target is Trap)) {
+            cleanupTrapSectionRenderers();
+        }
         if (newTargetConfig is BulletConfig bulletConfig) {
+            if (target is Bullet bullet) {
+                // Match JoltBulletAnimController: bullet.Q is the world rotation of the hit shape.
+                // The position already comes from bullet.X/Y (the rotated box center for spin Melee).
+                transform.localRotation = new Quaternion(bullet.QX, bullet.QY, bullet.QZ, bullet.QW);
+            }
             switch (cacheGroupId) {
                 case MeshType.Circle:
                     if (null == circle2DRenderer) {
@@ -104,6 +114,122 @@ public class JoltDebugColliderAnimController : AbstractCacheableAnimNode<IMessag
                 calcChdShape(chd, newChState, chConfig, out capsuleRadius, out capsuleHalfHeight);
                 capsule2DRenderer.SetRadiusAndHalfHeight(capsuleRadius, capsuleHalfHeight);
                 meshRenderer.sharedMaterial = hurtboxMateria;
+            }
+        } else if (target is Trap trap && newTargetConfig is TrapConfigFromTiled trapConfig) {
+            cleanupPartRenderers();
+            if (null == box2DRenderer) {
+                box2DRenderer = gameObject.AddComponent<BoxMeshRenderer>();
+            } else {
+                box2DRenderer = gameObject.GetComponent<BoxMeshRenderer>();
+            }
+
+            float halfW = trapConfig.BoxHalfSizeX;
+            float halfH = trapConfig.BoxHalfSizeY;
+            Vector3 localCenter = Vector3.zero;
+            Quaternion localRot = Quaternion.identity;
+            var collidingOverride = trapConfig.CollidingSectionOverride;
+            if (null != collidingOverride && collidingOverride.IsBox && 0 < collidingOverride.Points.Count) {
+                float minX = float.MaxValue, maxX = float.MinValue;
+                float minY = float.MaxValue, maxY = float.MinValue;
+                foreach (var point in collidingOverride.Points) {
+                    if (point.X < minX) minX = point.X;
+                    if (point.X > maxX) maxX = point.X;
+                    if (point.Y < minY) minY = point.Y;
+                    if (point.Y > maxY) maxY = point.Y;
+                }
+                localCenter = new Vector3(0.5f * (minX + maxX), 0.5f * (minY + maxY), 0f);
+                halfW = 0.5f * (maxX - minX);
+                halfH = 0.5f * (maxY - minY);
+                localRot = new Quaternion(collidingOverride.BoxQX, collidingOverride.BoxQY, collidingOverride.BoxQZ, collidingOverride.BoxQW);
+            }
+            box2DRenderer.SetHalfExtent(halfW, halfH);
+            Quaternion trapQ = new Quaternion(trap.QX, trap.QY, trap.QZ, trap.QW);
+            transform.localRotation = trapQ * localRot;
+            transform.position += trapQ * localCenter;
+            meshRenderer.sharedMaterial = hurtboxMateria;
+
+            var sections = trapConfig.DamageProvidingSections;
+            while (trapSectionNodes.Count < sections.Count) {
+                var sectionNode = new GameObject("TrapDamageSection_" + trapSectionNodes.Count);
+                sectionNode.transform.SetParent(transform, false);
+                trapSectionNodes.Add(sectionNode);
+            }
+            while (trapSectionNodes.Count > sections.Count) {
+                var obsolete = trapSectionNodes[trapSectionNodes.Count - 1];
+                trapSectionNodes.RemoveAt(trapSectionNodes.Count - 1);
+                Destroy(obsolete);
+            }
+            Quaternion invMainRot = Quaternion.Inverse(localRot);
+            for (int i = 0; i < sections.Count; i++) {
+                var section = sections[i];
+                var node = trapSectionNodes[i];
+                var sectionBox = node.GetComponent<BoxMeshRenderer>();
+                if (null == sectionBox) sectionBox = node.AddComponent<BoxMeshRenderer>();
+                if (null == section || !section.IsBox || 0 >= section.Points.Count) {
+                    node.SetActive(false);
+                    continue;
+                }
+                float minX = float.MaxValue, maxX = float.MinValue;
+                float minY = float.MaxValue, maxY = float.MinValue;
+                foreach (var point in section.Points) {
+                    if (point.X < minX) minX = point.X;
+                    if (point.X > maxX) maxX = point.X;
+                    if (point.Y < minY) minY = point.Y;
+                    if (point.Y > maxY) maxY = point.Y;
+                }
+                Vector3 sectionCenter = new Vector3(0.5f * (minX + maxX), 0.5f * (minY + maxY), 0f);
+                sectionBox.SetHalfExtent(0.5f * (maxX - minX), 0.5f * (maxY - minY));
+                node.transform.localPosition = invMainRot * (sectionCenter - localCenter);
+                node.transform.localRotation = invMainRot * new Quaternion(section.BoxQX, section.BoxQY, section.BoxQZ, section.BoxQW);
+                node.SetActive(true);
+                var sectionRenderer = node.GetComponent<MeshRenderer>();
+                if (null != sectionRenderer) {
+                    sectionRenderer.sortingLayerName = "EmittingBullet";
+                    sectionRenderer.sortingOrder = 0;
+                    sectionRenderer.sharedMaterial = hitboxMaterial;
+                }
+            }
+
+            // Standable pieces attached to the dynamic trap body (e.g. the carousel base/dome).
+            var extraSections = trapConfig.ExtraCollidingSections;
+            while (trapExtraColliderNodes.Count < extraSections.Count) {
+                var extraNode = new GameObject("TrapExtraCollider_" + trapExtraColliderNodes.Count);
+                extraNode.transform.SetParent(transform, false);
+                trapExtraColliderNodes.Add(extraNode);
+            }
+            while (trapExtraColliderNodes.Count > extraSections.Count) {
+                var obsolete = trapExtraColliderNodes[trapExtraColliderNodes.Count - 1];
+                trapExtraColliderNodes.RemoveAt(trapExtraColliderNodes.Count - 1);
+                Destroy(obsolete);
+            }
+            for (int i = 0; i < extraSections.Count; i++) {
+                var extra = extraSections[i];
+                var node = trapExtraColliderNodes[i];
+                var extraBox = node.GetComponent<BoxMeshRenderer>();
+                if (null == extraBox) extraBox = node.AddComponent<BoxMeshRenderer>();
+                if (null == extra || 0 >= extra.Points.Count) {
+                    node.SetActive(false);
+                    continue;
+                }
+                float minX = float.MaxValue, maxX = float.MinValue;
+                float minY = float.MaxValue, maxY = float.MinValue;
+                foreach (var point in extra.Points) {
+                    if (point.X < minX) minX = point.X;
+                    if (point.X > maxX) maxX = point.X;
+                    if (point.Y < minY) minY = point.Y;
+                    if (point.Y > maxY) maxY = point.Y;
+                }
+                Vector3 extraCenter = new Vector3(0.5f * (minX + maxX), 0.5f * (minY + maxY), 0f);
+                extraBox.SetHalfExtent(0.5f * (maxX - minX), 0.5f * (maxY - minY));
+                node.transform.localPosition = invMainRot * (extraCenter - localCenter);
+                node.transform.localRotation = invMainRot * (extra.IsBox ? new Quaternion(extra.BoxQX, extra.BoxQY, extra.BoxQZ, extra.BoxQW) : Quaternion.identity);
+                node.SetActive(true);
+                var extraRenderer = node.GetComponent<MeshRenderer>();
+                if (null != extraRenderer) {
+                    extraRenderer.sortingLayerName = "EmittingBullet";
+                    extraRenderer.sortingOrder = 0;
+                    extraRenderer.sharedMaterial = hurtboxMateria;
+                }
             }
         }
 
@@ -168,6 +294,17 @@ public class JoltDebugColliderAnimController : AbstractCacheableAnimNode<IMessag
             Destroy(partNodes[i]);
         }
         partNodes.Clear();
+    }
+
+    private void cleanupTrapSectionRenderers() {
+        for (int i = 0; i < trapSectionNodes.Count; i++) {
+            Destroy(trapSectionNodes[i]);
+        }
+        trapSectionNodes.Clear();
+        for (int i = 0; i < trapExtraColliderNodes.Count; i++) {
+            Destroy(trapExtraColliderNodes[i]);
+        }
+        trapExtraColliderNodes.Clear();
     }
 
     /*

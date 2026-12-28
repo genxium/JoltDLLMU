@@ -230,8 +230,24 @@ set(JOLTC_SRC_FILES
     ${JOLTC_ROOT}/DebugLog.cpp
 )
 
-file(GLOB NPC_REACTION_SRC_FILES 
+file(GLOB NPC_REACTION_SRC_FILES CONFIGURE_DEPENDS
     "${JOLTC_ROOT}/*NpcReaction.h"
     "${JOLTC_ROOT}/*NpcReaction.cpp"
 )
+
+# Gameplay sources are the files edited most often, and a unity batch makes a one-line edit there
+# recompile every other file of the same batch (the first batch held BaseBattle.cpp,
+# BackendBattle.cpp, FrontendBattle.cpp, joltc_api.cpp, DebugLog.cpp and 3 NpcReaction files).
+# Compile them as individual translation units instead; Jolt's own sources stay batched.
+set_property(SOURCE
+    ${JOLTC_ROOT}/BaseBattle.cpp
+    ${JOLTC_ROOT}/BackendBattle.cpp
+    ${JOLTC_ROOT}/FrontendBattle.cpp
+    ${JOLTC_ROOT}/joltc_api.cpp
+    ${JOLTC_ROOT}/DebugLog.cpp
+    PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)
+
+set(NPC_REACTION_CPP_SRC_FILES ${NPC_REACTION_SRC_FILES})
+list(FILTER NPC_REACTION_CPP_SRC_FILES INCLUDE REGEX "\\.cpp$")
+set_property(SOURCE ${NPC_REACTION_CPP_SRC_FILES} PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)
 

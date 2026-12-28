@@ -61,12 +61,21 @@ namespace JoltCSharp {
                  HurtboxHalfSizeY = 8.25f / 32f
              };
 
+             // Pickup type 8 is the regular Bomb; FreezerBomb is the freezing variant on type 9.
              PickableConfig Bomb = new PickableConfig {
                  PickupType = primitiveConsts.Pkts.Bomb,
                  TakesGravity = true,
                  ActiveAnimName = "Bomb",
                  Amount1 = 1,
                  GrantsAdhocSkillId = PbPrimitives.AdhocBombId,
+             };
+
+             PickableConfig FreezerBomb = new PickableConfig {
+                 PickupType = primitiveConsts.Pkts.FreezerBomb,
+                 TakesGravity = true,
+                 ActiveAnimName = "FreezerBomb",
+                 Amount1 = 1,
+                 GrantsAdhocSkillId = PbPrimitives.AdhocFreezerBombId,
              };
 
             underlying = new MapField<uint, PickableConfig> {
@@ -77,6 +86,7 @@ namespace JoltCSharp {
                 { Coin.PickupType, Coin },
                 { DragonCrystal.PickupType, DragonCrystal },
                 { Bomb.PickupType, Bomb },
+                { FreezerBomb.PickupType, FreezerBomb },
             };
 
             return true;
@@ -90,4 +100,3 @@ namespace JoltCSharp {
         }
     }
 }
-
