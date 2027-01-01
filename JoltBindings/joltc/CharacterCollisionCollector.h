@@ -140,6 +140,89 @@ public:
 };
 
 /*
+The three "BlackShooter2Vision..." filters deepen their base filter in exactly one way: when
+"mIgnoreSlipJumpablePlatforms" is set, a slip-jumpable platform is transparent to vision. BlackShooter2 and Acrobat1
+set the flag true; the other species that reuse these helpers (DefenseTower1) pass false, so their vision is unchanged.
+Everything else is still decided by the base filter.
+
+"BlackShooter2VisionBodyFilter" is used for the vision shape query, "BlackShooter2VisionRayCastBodyFilter" for the
+per-candidate line-of-sight raycast, and "BlackShooter2VisionBlockerRayCastBodyFilter" for the movement-blocker
+raycast, whose base rule (with a null "BaseBattleCollisionFilter") lets every body except self occlude.
+*/
+class BlackShooter2VisionBodyFilter : public VisionBodyFilter {
+public:
+    bool mIgnoreSlipJumpablePlatforms;
+
+    BlackShooter2VisionBodyFilter(const int currRdfId, const AABox* inSelfAABB, const CharacterDownsync* inSelfChd, const CharacterDownsync* inSelfNextChd, const BodyID& inSelfBodyID, const uint64_t inSelfUd, const uint64_t inSelfUdt, const BaseBattleCollisionFilter* baseBattleFilter, const bool inIgnoreSlipJumpablePlatforms)
+        : VisionBodyFilter(currRdfId, inSelfAABB, inSelfChd, inSelfNextChd, inSelfBodyID, inSelfUd, inSelfUdt, baseBattleFilter), mIgnoreSlipJumpablePlatforms(inIgnoreSlipJumpablePlatforms) {
+    }
+
+    virtual bool			ShouldCollideLocked([[maybe_unused]] const Body &inBody) const override {
+        if (mIgnoreSlipJumpablePlatforms && nullptr != mBaseBattleFilter && mBaseBattleFilter->isSlipJumpablePlatform(inBody.GetUserData())) {
+            return false;
+        }
+        return VisionBodyFilter::ShouldCollideLocked(inBody);
+    }
+};
+
+class BlackShooter2VisionRayCastBodyFilter : public VisionRayCastBodyFilter {
+public:
+    bool mIgnoreSlipJumpablePlatforms;
+
+    BlackShooter2VisionRayCastBodyFilter(const int currRdfId, const AABox* inSelfAABB, const CharacterDownsync* inSelfChd, const CharacterDownsync* inSelfNextChd, const BodyID& inSelfBodyID, const uint64_t inSelfUd, const uint64_t inSelfUdt, const BaseBattleCollisionFilter* baseBattleFilter, const bool inIgnoreSlipJumpablePlatforms)
+        : VisionRayCastBodyFilter(currRdfId, inSelfAABB, inSelfChd, inSelfNextChd, inSelfBodyID, inSelfUd, inSelfUdt, baseBattleFilter), mIgnoreSlipJumpablePlatforms(inIgnoreSlipJumpablePlatforms) {
+    }
+
+    virtual bool			ShouldCollideLocked([[maybe_unused]] const Body &inBody) const override {
+        if (mIgnoreSlipJumpablePlatforms && nullptr != mBaseBattleFilter && mBaseBattleFilter->isSlipJumpablePlatform(inBody.GetUserData())) {
+            return false;
+        }
+        return VisionRayCastBodyFilter::ShouldCollideLocked(inBody);
+    }
+};
+
+class BlackShooter2VisionBlockerRayCastBodyFilter : public BodyFilter {
+public:
+    BodyID mSelfBodyID;
+    const BaseBattleCollisionFilter* mBaseBattleFilter;
+    bool mIgnoreSlipJumpablePlatforms;
+
+    BlackShooter2VisionBlockerRayCastBodyFilter(const BodyID& inSelfBodyID, const BaseBattleCollisionFilter* baseBattleFilter, const bool inIgnoreSlipJumpablePlatforms)
+        : mSelfBodyID(inSelfBodyID), mBaseBattleFilter(baseBattleFilter), mIgnoreSlipJumpablePlatforms(inIgnoreSlipJumpablePlatforms) {
+    }
+
+    virtual bool			ShouldCollide([[maybe_unused]] const BodyID &inBodyID) const override {
+        return inBodyID != mSelfBodyID;
+    }
+
+    virtual bool			ShouldCollideLocked([[maybe_unused]] const Body &inBody) const override {
+        if (mIgnoreSlipJumpablePlatforms && nullptr != mBaseBattleFilter && mBaseBattleFilter->isSlipJumpablePlatform(inBody.GetUserData())) {
+            return false;
+        }
+        return true;
+    }
+};
+
+/*
+Ground support probe for a targeted tornado wind-up. Unlike "VisionBodyFilter", characters never count
+as floor: a player or NPC under the cast point must not intercept the downward ray. Solid static collision
+geometry (including stairs and slip-jumpable platforms) and non-sensor traps are ground candidates; triggers,
+pickables, bullets and sensors are not.
+*/
+class GroundSupportRayCastBodyFilter : public BodyFilter {
+public:
+    virtual bool ShouldCollide([[maybe_unused]] const BodyID& inBodyID) const override {
+        return true;
+    }
+
+    virtual bool ShouldCollideLocked([[maybe_unused]] const Body& inBody) const override {
+        const uint64_t udRhs = inBody.GetUserData();
+        const uint64_t udtRhs = BaseBattleCollisionFilter::getUDT(udRhs);
+        return UDT_OBSTACLE == udtRhs || (UDT_TRAP == udtRhs && !inBody.IsSensor());
+    }
+};
+
+/*
 [REMINDER] "BulletVisionBodyFilter" serves the same purpose for a "hopper_missile" bullet's line-of-sight "CastRay" as "VisionBodyFilter" does for an NPC's, but a bullet has neither a "CharacterDownsync" nor a tracked ground body, thus there's nothing to validate contact-wise here -- it only has to decide WHICH bodies may occlude the bullet's vision: characters, dynamic traps and terrain obstacles, but NOT sensors (triggers & pickables), other bullets or hurtbox/shieldbox overrides.
 */
 class BulletVisionBodyFilter : public BodyFilter {
@@ -212,6 +295,7 @@ private:
     std::vector<Vec3> worldSpaceNorms;
     std::vector<BodyID> bodyIDs;
     std::vector<SubShapeID> subShapeIDs;
+    std::vector<float> penetrationDepths;
     atomic<int> cnt;
     int size;
 
@@ -229,13 +313,14 @@ public:
             worldSpaceNorms.push_back(Vec3::sZero());
             bodyIDs.push_back(BodyID());
             subShapeIDs.push_back(SubShapeID());
+            penetrationDepths.push_back(0.0f);
         }
         cnt = 0;
     }
 
     // [WARNING] All fields, including "contactPointsPerUd", will be destructed implicitly when "delete holder" is called in "~CollisionUdHolderStockCache_ThreadSafe". See https://github.com/jrouwe/JoltPhysics/blob/v5.3.0/Jolt/Core/StaticArray.h#L44 for more information.
 
-    bool Add_ThreadSafe(const uint64_t inUd, const ContactPoints& inContactPoints, const Vec3& inWorldSpaceNorm, const BodyID& inBodyID, const SubShapeID& inSubShapeID, const SubShapeID& inSelfSubShapeID) {
+    bool Add_ThreadSafe(const uint64_t inUd, const ContactPoints& inContactPoints, const Vec3& inWorldSpaceNorm, const BodyID& inBodyID, const SubShapeID& inSubShapeID, const SubShapeID& inSelfSubShapeID, const float inPenetrationDepth) {
         int idx = cnt.fetch_add(1);
         if (idx >= size) {
             --cnt;
@@ -247,6 +332,7 @@ public:
         worldSpaceNorms[idx] = inWorldSpaceNorm;
         bodyIDs[idx] = inBodyID;
         subShapeIDs[idx] = inSubShapeID;
+        penetrationDepths[idx] = inPenetrationDepth;
         return true;
     }
 
@@ -265,6 +351,11 @@ public:
         outSubShapeID = subShapeIDs[idx];
         outSelfSubShapeID = selfSubShapeIDs[idx];
         return true;
+    }
+
+    float GetPenetrationDepth_NotThreadSafe(const int idx) const {
+        if (0 > idx || idx >= size) return 0.0f;
+        return penetrationDepths[idx];
     }
 
     void Clear_ThreadSafe() {

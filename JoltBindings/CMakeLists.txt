@@ -207,11 +207,17 @@ else()
 endif()
 
 # Regular headers below
+# All header rules share the "JoltcHeaders" component so that build_and_install_joltc.sh can
+# re-install only the binary on the common path: "cmake --install" re-checks every header on
+# every run, and there are several hundred of them (slow when the package lives on a mounted
+# filesystem, e.g. the Linux Docker build).
 install(DIRECTORY 
     ${JOLTC_ROOT}/
 
     #DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     DESTINATION ${OVERRIDE_INSTALL_DESTINATION}/include # For convenience
+
+    COMPONENT JoltcHeaders
 
     FILES_MATCHING 
     PATTERN "*.h"
@@ -222,6 +228,8 @@ install(DIRECTORY
     ${PHYSICS_REPO_ROOT}/ 
     
     DESTINATION ${OVERRIDE_INSTALL_DESTINATION}/include 
+
+    COMPONENT JoltcHeaders
     
     FILES_MATCHING 
     PATTERN "*.h"
@@ -234,6 +242,8 @@ install(FILES
     $<BUILD_INTERFACE:${PB_GEN_ROOT}>/joltc_export.h
     
     DESTINATION ${OVERRIDE_INSTALL_DESTINATION}/include # For convenience
+
+    COMPONENT JoltcHeaders
 )
 
 if (MSVC)

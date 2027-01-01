@@ -46,13 +46,18 @@ namespace JoltCSharp {
         public static uint HopperMissileDemoId = 1041;
 
         public static uint AdhocBombId = 1042;
+        // The freezing variant is a separate ad-hoc skill so the regular Bomb keeps its BlowUp blast.
+        // "PbSkillsOverride" ids run through 1060, hence 1061.
+        public static uint AdhocFreezerBombId = 1061;
 
-        // DemonFireSlime's four attacks. The combo is chained through "BulletConfig.cancel_transit"
-        // from Atk1 -> Atk2 -> Atk3 -> Atk4, mirroring "Wolverine1GroundSlash1..3".
-        public static uint DemonFireSlimeCleave1Id = 1045, DemonFireSlimeSmash1Id = 1046, DemonFireSlimeFireBreath1Id = 1047, DemonFireSlimeCastSpell1Id = 1048;
+        // DemonFireSlime's remaining ground-attack skills (the old Smash1/Atk2 entry was removed).
+        public static uint DemonFireSlimeCleave1Id = 1045, DemonFireSlimeFireBreath1Id = 1047, DemonFireSlimeCastSpell1Id = 1048;
 
         // Policeman1's single pistol shot, cloned from RedRidinghoodGroundPistol1 without its combo transit.
         public static uint Policeman1Pistol1Id = 1054;
+
+        // Acrobat1's PatternB (Atk1) three-hit thunder super, ported from BrightWitch's pickable super "ThunderBolt".
+        public static uint ThunderBoltId = 1057;
 
         /*
         [WARNING] A "summonee_species_id" NPC is spawned at its carrier bullet's "HitboxOffsetX", thus these are ABSOLUTE world units (not capsule-radius multiples) and their x-components are mirrored by the summoner's facing direction.
@@ -119,6 +124,8 @@ namespace JoltCSharp {
         public const uint TRT_SAVE_POINT_ONLY = 8;
         public const uint TRT_VICTORY = 11;
         public const uint TRT_FLIP_FLOP = 12;
+        // Reflecting Pool trading chest (Pattern-F interaction; matches "TRT_REFLECTING_POOL" in "PbConsts.h").
+        public const uint TRT_REFLECTING_POOL = 10;
 
         public const uint TPT_NONE = 0;
         public const uint TPT_CONVEYOR_BELT = 3;
@@ -126,6 +133,7 @@ namespace JoltCSharp {
         public const uint TPT_BOSS_DOOR = 6;
         public const uint TPT_SPRING = 8;
         public const uint TPT_RIGID = 10;
+        public const uint TPT_POWDER_BUCKET = 11;
 
         public const int   DEFAULT_MELEE_HIT_SELF_STUN_FRAMES = (BATTLE_DYNAMICS_FPS / 15);
         public const float DEFAULT_MIN_FALLING_VEL_Y = -4.5f;
@@ -477,6 +485,7 @@ namespace JoltCSharp {
                   Spring = TPT_SPRING,
 
                   RigidToy = TPT_RIGID,
+                  PowderBucket = TPT_POWDER_BUCKET,
               },
 
               Pkts = new PickableTypes {
@@ -489,6 +498,7 @@ namespace JoltCSharp {
                   Coin = 6,
                   DragonCrystal = 7,
                   Bomb = 8,
+                  FreezerBomb = 9,
               },
 
               ChSpecies = new ChSpeciesConsts {

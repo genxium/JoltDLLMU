@@ -293,9 +293,10 @@ namespace JoltCSharp {
                 SpeciesId = SPECIES_ACROBAT1,
                 SpeciesName = "Acrobat1",
                 Hp = 40,
-                Mp = 300,
-                MpRegenPerInterval = 60,
-                MpRegenInterval = 70,
+                // One full bar pays for one ThunderBolt (260 MP); 30 MP per 60 rdf cannot refill it before 8 s.
+                Mp = 260,
+                MpRegenPerInterval = 30,
+                MpRegenInterval = 60,
                 LayDownFramesToRecover = 12,
                 GetUpInvincibleFrames = 19,
                 GetUpFramesToRecover = 14,
@@ -312,14 +313,23 @@ namespace JoltCSharp {
                 HasVisionReaction = true,
                 VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
                 VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
-                CapsuleRadius = (6.0f),
-                CapsuleHalfHeight = (8.0f),
-                ShrinkedCapsuleRadius = (6.0f),
-                ShrinkedCapsuleHalfHeight = (8.0f),
-                LayDownCapsuleRadius = (6.0f),
-                LayDownCapsuleHalfHeight = (4.0f),
-                DyingCapsuleRadius = (6.0f),
-                DyingCapsuleHalfHeight = (4.0f),
+                // The 3D rigged jester is scaled to a BladeGirl-sized humanoid (see Acrobat1.prefab's visual children,
+                // scale 1.95 -> ~2.44 world units tall; the runtime root scale is forced to +-1 by the anim controller).
+                // Its capsule matches that silhouette instead of the 6/8 starter enemy box (which left it "too small").
+                CapsuleRadius = (8.0f),
+                CapsuleHalfHeight = (16.0f),
+                ShrinkedCapsuleRadius = (8.0f),
+                ShrinkedCapsuleHalfHeight = (16.0f),
+                LayDownCapsuleRadius = (8.0f),
+                LayDownCapsuleHalfHeight = (8.0f),
+                DyingCapsuleRadius = (8.0f),
+                DyingCapsuleHalfHeight = (8.0f),
+                // A Dimmed Acrobat is either not yet awakened by its trigger or an already-fallen body. The default
+                // fallback to the standing 8/16 capsule made the dormant Wave-2 Acrobat at x=71 in the Gate Hall an
+                // invisible wall that the enlarged player-sized jump could no longer clear. Keep the dimmed body tiny
+                // so it never blocks a live encounter; it becomes solid again the moment it awakes.
+                DimmedCapsuleRadius = (2.0f),
+                DimmedCapsuleHalfHeight = (4.0f),
                 Hardness = 6,
                 ColliderDensity = 10.0f,
                 MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
@@ -327,6 +337,11 @@ namespace JoltCSharp {
                 Ifc = IfaceCat.Metal,
                 TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
                 InplacePromptYOffset = (12.0f),
+                // First 12 rdf (0.2 s, clip frames 0..8) are the slow-walk intro, then the last 28 frames
+                // (0.7 s) loop as the regular walk cycle — same scheme as BladeGirl's Walking entry.
+                LoopingChStates = {
+                    {(int)CharacterState.Walking, 12},
+                },
             };
 
             CharacterConfig BLACKTHROWER1 = new CharacterConfig {
@@ -919,13 +934,15 @@ namespace JoltCSharp {
             };
 
             /*
-            [DefenseTower1] A stationary emitter, cloned field-for-field from "BLACKSHOOTER2" so the vision pass,
-            the +/-45-degree aim clamp and the homing beam start from proven numbers.
+            [DefenseTower1] A stationary emitter, cloned field-for-field from "BLACKSHOOTER2" so the vision pass
+            and the homing beam start from proven numbers. Its post-step aim is its own: from the raised emitter to
+            the target's capsule centre, without BlackShooter2's +/-45-degree clamp.
 
-            "AimingRayAtTarget" is deliberately left at its default "false": the tower's attack covers a cone
-            (a damaging centre line plus weaker side lobes), so a single aiming ray would misrepresent its reach.
-            The aim is shown by the tilted emitter sprite instead, which is driven by "aiming_q" alone --
-            see "BlackShooter2NpcReaction" and "JoltCharacterAnimController.syncAimingArm".
+            "AimingRayAtTarget" stays at its default "false" in this base table; "PbCharactersOverride" enables
+            the shipped tower's vision-guided ray alongside its skill binding. Its start uses the missile's
+            configured hitbox offset and its direction follows the "aiming_q" clamp from "BlackShooter2NpcReaction".
+            "JumpAccMagY" is zeroed: the tower holds its ground, so no jump cue (its own or an inherited one) may
+            lift it, and "chCanJumpWithInertia" also turns off the inherited movement-blocker jump.
             */
             CharacterConfig DEFENSE_TOWER1 = new CharacterConfig {
                 SpeciesId = SPECIES_DEFENSE_TOWER_1,
@@ -938,7 +955,7 @@ namespace JoltCSharp {
                 GetUpInvincibleFrames = 19,
                 GetUpFramesToRecover = 14,
                 Speed = 0.6f * BATTLE_DYNAMICS_FPS,
-                JumpAccMagY = 4.6f * GRAVITY_Y_MAGNITUDE,
+                JumpAccMagY = 0,
                 JumpStartupFrames = 2,
                 AccMagX = 0.05f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
                 AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
@@ -1528,9 +1545,9 @@ namespace JoltCSharp {
             underlying.Add(BLACKSHOOTER1.SpeciesId, BLACKSHOOTER1);
 
             // ACROBAT1
-            ACROBAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), BlackShooter1RapidFireId);
-            ACROBAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), BlackShooter1RapidFireId);
-            ACROBAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), BlackShooter1RapidFireId);
+            ACROBAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), ThunderBoltId);
+            ACROBAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), ThunderBoltId);
+            ACROBAT1.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), ThunderBoltId);
             underlying.Add(ACROBAT1.SpeciesId, ACROBAT1);
 
             // BLACKSHOOTER2
@@ -1616,6 +1633,16 @@ namespace JoltCSharp {
             WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), Wolverine1GroundSlash1NoComboId);
             WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, true, false, false, false), Wolverine1GroundSlash1NoComboId);
             WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), Wolverine1AirSlash1Id);
+            /*
+            Bind the slot-C super on the test mirror too, mirroring "WOLVERINE1": TestCase47 (the summon-AI
+            decision path) runs on this mirror and arms its "SuperAtkGauge" quota in the fixture, so the AI's
+            "TARGET_CH_REACTION_USE_SLOT_C" must resolve to "Wolverine1Summon1Id". TestCase41 uses the same mirror
+            without arming the gauge, so its quota stays 0 and the summon cannot fire there.
+            */
+            WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternInventorySlotC, false, false, false, false, false, false, false, false), Wolverine1Summon1Id);
+            WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternInventorySlotC, false, false, false, false, true, false, false, false), Wolverine1Summon1Id);
+            WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternInventorySlotC, true, false, false, false, false, false, false, false), Wolverine1Summon1Id);
+            WOLVERINE1_TEST_WITH_VISION.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternInventorySlotC, true, false, false, false, true, false, false, false), Wolverine1Summon1Id);
             underlying.Add(WOLVERINE1_TEST_WITH_VISION.SpeciesId, WOLVERINE1_TEST_WITH_VISION);
 
             // RED_RIDINGHOOD

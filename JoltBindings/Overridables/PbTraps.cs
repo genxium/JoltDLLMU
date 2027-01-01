@@ -54,7 +54,7 @@ namespace JoltCSharp {
 
             TrapConfig BrickTrap = new TrapConfig {
                 Tpt = primitiveConsts.Tpts.Brick,
-                Name = "Brick",
+                Name = "Brick1",
                 NoXFlipRendering = true,
                 UseKinematic = false,
                 BlPushbackAttenuation = 1.0f,
@@ -65,6 +65,25 @@ namespace JoltCSharp {
                 AllowsRotationFromPhySys = true,
                 Destructible = true,
                 GravityFactor = 1.0f,
+            };
+
+            // Reuse BlackThrower1's actual timed-bomb explosion hit so its damage and blow-up tuning stay shared.
+            TrapConfig PowderBucketTrap = new TrapConfig {
+                Tpt = primitiveConsts.Tpts.PowderBucket,
+                Name = "PowderBucket",
+                NoXFlipRendering = true,
+                UseKinematic = false,
+                BlPushbackAttenuation = 1.0f,
+                DefaultBoxHalfSizeX = 16.0f,
+                DefaultBoxHalfSizeY = 16.0f,
+                DefaultLinearSpeed = 0,
+                Hp = 200,
+                AllowsRotationFromPhySys = true,
+                Destructible = true,
+                GravityFactor = 1.0f,
+                BlowUp = true,
+                DeathExplosionSkillId = BlackThrower1TimedBombId,
+                DeathExplosionSkillHit = 2,
             };
 
             TrapConfig RigidTrap = new TrapConfig {
@@ -85,6 +104,7 @@ namespace JoltCSharp {
                 { BossDoorTrap.Tpt, BossDoorTrap },
                 { SpringTrap.Tpt, SpringTrap },
                 { BrickTrap.Tpt, BrickTrap },
+                { PowderBucketTrap.Tpt, PowderBucketTrap },
                 { RigidTrap.Tpt, RigidTrap },
             };
 

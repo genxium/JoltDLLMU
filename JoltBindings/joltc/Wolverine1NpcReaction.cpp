@@ -124,7 +124,41 @@ int Wolverine1NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, con
         return TARGET_CH_REACTION_USE_SLOT_C;
     }
 
-    bool meleeCheckValve1 = (!outOpponentBehindMe && !outOpponentAboveMe);
+    /*
+    [Wolverine1] Anti-air leap. "Wolverine1AirSlash1Id" is bound to "CharacterState.InAirAtk1" and is only
+    reachable through the "PatternB + in-air" init-skill key, so on flat arenas -- where the boss never leaves
+    the ground -- "InAirAtk1" never plays. Emit an explicit jump toward an opponent that is airborne or standing
+    above me: "TARGET_CH_REACTION_JUMP_TOWARDS_CH" is encoded by "BaseNpcReaction::postStepDeriveNpcVisionReaction"
+    as btn_a (jump) plus forward dx, and once the leap puts Wolverine1 airborne inside melee reach the ordinary
+    PatternB(air) path below turns into "InAirAtk1". "cvSupported" keeps this from re-triggering mid-air, and
+    "canJumpWithinInertia" already covers "frames_to_recover" and jump acceleration.
+
+    Only the real boss leaps: the "wolverine1_test_with_vision" mirror ("IsTestCh") reuses this reaction for the
+    boss-door/summon tests and must keep its old behaviour, and the leap is skipped unless the in-air PatternB key
+    actually resolves to a skill (otherwise the jump would not be followed up by "InAirAtk1").
+    */
+    const CharacterDownsync* rhsCurrChd = baseBattleFilter->immutableCurrChdPtrFromUd(toHandleOppoChUd);
+    const bool opponentAirborne = (nullptr != rhsCurrChd && inAirSet.count(rhsCurrChd->ch_state()));
+    const int inAirMeleePattern = BaseBattleCollisionFilter::EncodePatternForInitSkill(globalPrimitiveConsts->pattern_b(), true, false, false, false, false, false, false, false);
+    const bool hasInAirMelee = (!cc->is_test_ch() && cc->init_skill_transit().end() != cc->init_skill_transit().find(inAirMeleePattern));
+    if (!outOpponentBehindMe
+        && (outOpponentAboveMe || opponentAirborne)
+        && cvSupported
+        && canJumpWithinInertia
+        && hasInAirMelee) {
+        return TARGET_CH_REACTION_JUMP_TOWARDS_CH;
+    }
+
+    /*
+    [Wolverine1] "useSkill" refuses every new skill while the jump startup is still running or on the single frame
+    it ends ("inJumpStartupOrJustEnded"). A BtnB press on any of those frames is swallowed into
+    "btn_b_holding_rdf_cnt", which turns every later frame's pattern into "pattern_hold_b" -- unmapped for the air
+    slash -- so the boss holds the attack button through the whole jump and never swings. Keep the button released
+    during the startup and press it on the first frame that can actually start the skill (the old trace showed
+    "bhld" climbing 1,2,3... while the state stayed "InAirIdle1ByJump").
+    */
+    const bool jumpStartupBlocksMelee = inJumpStartupOrJustEnded;
+    bool meleeCheckValve1 = (!jumpStartupBlocksMelee && !outOpponentBehindMe && !outOpponentAboveMe);
 
     if (!meleeCheckValve1) {
         return newVisionReaction;
@@ -187,7 +221,6 @@ int Wolverine1NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, con
     }
 
     // Check melee reachable or not.
-    const CharacterDownsync* rhsCurrChd = baseBattleFilter->immutableCurrChdPtrFromUd(toHandleOppoChUd);
     if (nullptr == rhsCurrChd) {
         return newVisionReaction;
     }
@@ -198,7 +231,22 @@ int Wolverine1NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, con
 
     auto refAbsDx = (cc->capsule_radius()+rhsCc.capsule_radius()); 
     auto refAbsDy = (cc->capsule_half_height()+rhsCc.capsule_half_height()); 
-    if (candAbsX <= (cc->capsule_radius()+refAbsDx) && -(refAbsDy+cc->capsule_half_height()) <= selfNpcPositionDiffForOppoChUd.GetY() && selfNpcPositionDiffForOppoChUd.GetY() <= (refAbsDy+cc->capsule_half_height())) {
+    float meleeReachX = (cc->capsule_radius()+refAbsDx);
+    float meleeReachY = (refAbsDy+cc->capsule_half_height());
+    if (currEffInAir && nullptr != toUseBlConfig) {
+        /*
+        [Wolverine1] The anti-air leap is committed while Wolverine1 is AIRBORNE and closing on a jumping opponent.
+        The generic capsule-contact reach above is much shorter than the air slash's real forward hitbox: with the
+        authored "SlowButPowerfulBladeAirHit1" (offset 18, half-size 32 pre-PPU) the claws reach
+        "offset + half-size + target radius" ahead, while capsule contact is only "attacker radius + both radii".
+        The leap typically lands short of capsule contact (target still ~1 world unit ahead), so without this the AI
+        never commits "InAirAtk1" in the air and just lands -- even though the swing would have hit. Only the in-air
+        reach is extended; ground melee keeps its capsule-contact decision.
+        */
+        const float airHitboxReachX = (toUseBlConfig->hitbox_offset_x() + toUseBlConfig->hitbox_half_size_x() + rhsCc.capsule_radius());
+        if (meleeReachX < airHitboxReachX) meleeReachX = airHitboxReachX;
+    }
+    if (candAbsX <= meleeReachX && -meleeReachY <= selfNpcPositionDiffForOppoChUd.GetY() && selfNpcPositionDiffForOppoChUd.GetY() <= meleeReachY) {
 #ifndef NDEBUG
     /*
         std::ostringstream oss;

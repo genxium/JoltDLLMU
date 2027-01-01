@@ -7,6 +7,7 @@ using jtshared;
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using TMPro;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using static JoltCSharp.Bindings;
@@ -72,8 +73,6 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected Dictionary<int, BattleResult> unconfirmedBattleResult;
     protected Dictionary<ulong, TriggerConfigFromTiled> triggerUdToConfigFromTiled;
     protected Dictionary<ulong, TrapConfigFromTiled> trapUdToConfigFromTiled;
-    protected Dictionary<ulong, int> characterUdToColorSwapRuleLock;
-    protected Dictionary<uint, int> playerSpeciesIdOccurrenceCnt;
 
     protected JoltCharacterAnimPool playerAnimPool = null;
     protected JoltCharacterAnimPool npcAnimPool = null;
@@ -87,6 +86,21 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected JoltPickableAnimPool pickableAnimPool = null;
     protected GameplayBtnsHintAnimPool gameplayBtnsHintAnimPool = null;
     protected SFXSourceAnimPool sfxSourceAnimPool = null;
+
+    private sealed class ParalyzeVfxEntry {
+        public GameObject gameObject;
+        public LineRenderer[] arcs;
+    }
+    private readonly Dictionary<ulong, ParalyzeVfxEntry> paralyzeVfxByLookupKey = new Dictionary<ulong, ParalyzeVfxEntry>();
+    private Material paralyzeVfxMaterial = null;
+    private const int PARALYZE_VFX_ARC_COUNT = 3;
+    private const int PARALYZE_VFX_POINT_COUNT = 6;
+    private const float PARALYZE_VFX_HEIGHT_SCALE = 1f / 3f;
+    private const float PARALYZE_VFX_WIDTH_SCALE = 2f / 3f;
+    private const string THUNDERBOLT_STRIKER_ANIM_NAME = "ThunderBoltStriker";
+    private const float THUNDERBOLT_STARTUP_ORB_HALF_HEIGHT = 18.5f / DEFAULT_PIXELS_PER_UNIT;
+    private const float THUNDERBOLT_STARTUP_ORB_HEAD_GAP = 6f / DEFAULT_PIXELS_PER_UNIT;
+    private readonly Dictionary<ulong, float> thunderBoltStartupAnchorYByOffenderUd = new Dictionary<ulong, float>();
 
     // Pickup feedback state: three pooled 2D one-shot voices, clips loaded per pickup type from
     // "SFX/Pickup*", plus the per-battle dedup set for consumed pickables (see the pickable render loop).
@@ -147,6 +161,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
     public static PrimitiveConsts primitives = PbPrimitivesOverride.Instance.getUnderlying();
     protected static MapField<uint, CharacterConfig> characters = PbCharactersOverride.Instance.getUnderlying();
+    protected static MapField<uint, DebuffConfig> debuffConfigs = PbDebuffsOverride.Instance.getUnderlying();
 
     protected const int pbBufferSizeLimit = (1 << 14);
     protected byte[] rdfFetchBuffer;
@@ -156,6 +171,25 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected RenderFrame rdfHolder = new RenderFrame();
     protected InputFrameDownsync ifdHolder = new InputFrameDownsync();
     protected StepResult stepResultHolder = new StepResult();
+
+    /// <summary>
+    /// Read-only presentation view of a dynamic trap's current state for map-side visual effects
+    /// (for example the HazyIdeal spring pads). Does not mutate battle state and is safe to call from LateUpdate.
+    /// </summary>
+    public bool tryGetCurrentTrapState(uint trapId, out TrapState state) {
+        state = default(TrapState);
+        var traps = rdfHolder.DynamicTraps;
+        uint terminatingId = PbPrimitivesOverride.Instance.getUnderlying().TerminatingTrapId;
+        for (int i = 0; i < traps.Count; i++) {
+            var tp = traps[i];
+            if (null == tp || terminatingId == tp.Id) break;
+            if (tp.Id == trapId) {
+                state = tp.TrapState;
+                return true;
+            }
+        }
+        return false;
+    }
 
     protected int roomCapacity = 0;
 
@@ -237,6 +271,8 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         var configConsts = new ConfigConsts { };
         configConsts.CharacterConfigs.Add(PbCharactersOverride.Instance.getUnderlying());
         configConsts.SkillConfigs.Add(PbSkillsOverride.Instance.getUnderlying());
+        configConsts.BuffConfigs.Add(PbBuffsOverride.Instance.getUnderlying());
+        configConsts.DebuffConfigs.Add(PbDebuffsOverride.Instance.getUnderlying());
         configConsts.TriggerConfigs.Add(PbTriggersOverride.Instance.getUnderlying());
         configConsts.TrapConfigs.Add(PbTrapsOverride.Instance.getUnderlying());
         configConsts.PickableConfigs.Add(PbPickablesOverride.Instance.getUnderlying());
@@ -290,12 +326,11 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         shouldShakeCamera = false;
         forceCameraTeleport = false;
         skipInterpolation = false;
+        clearParalyzeVfxCache();
 
         //---------------------------------------------FRONTEND USE ONLY SEPERARTION---------------------------------------------
         triggerUdToConfigFromTiled = new Dictionary<ulong, TriggerConfigFromTiled>();
         trapUdToConfigFromTiled = new Dictionary<ulong, TrapConfigFromTiled>();
-        characterUdToColorSwapRuleLock = new Dictionary<ulong, int>();
-        playerSpeciesIdOccurrenceCnt = new Dictionary<uint, int>();
 
         playerAnimPool = new JoltCharacterAnimPool(this, chMaterial);
         npcAnimPool = new JoltCharacterAnimPool(this, chMaterial);
@@ -481,6 +516,23 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         return inplaceHpBarPrefab;
     }
 
+    // Startup effects hover clear of the target's drawn sprite, which can extend well above the physics capsule.
+    private bool tryGetCharacterSpriteTopY(ulong characterUd, out float topY) {
+        topY = 0f;
+        JoltCharacterAnimController animCtrl = null;
+        if (null == playerAnimPool || !playerAnimPool.TryGetActiveAnimNode(characterUd, out animCtrl)) {
+            if (null == npcAnimPool || !npcAnimPool.TryGetActiveAnimNode(characterUd, out animCtrl)) {
+                return false;
+            }
+        }
+        var renderer = animCtrl.GetComponent<SpriteRenderer>();
+        if (null == renderer || !renderer.enabled || null == renderer.sprite) {
+            return false;
+        }
+        topY = renderer.bounds.max.y;
+        return true;
+    }
+
     // Colour source for an aiming ray: the offender's own team, straight off the synced downsync.
     protected uint resolveBulletTeamIdOfUd(ulong ud) {
         if (activeChdDictionary.ContainsKey(ud)) {
@@ -497,7 +549,10 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     }
 
     protected virtual void onBattleStopped() {
+        resetReflectingPoolTransientState();
+        clearParalyzeVfxCache();
         enableBattleInput(false);
+        thunderBoltStartupAnchorYByOffenderUd.Clear();
         if (null != triggerUdToConfigFromTiled) {
             triggerUdToConfigFromTiled.Clear();
         }
@@ -523,6 +578,201 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         }
     }
 
+    // --- Reflecting Pool wish (shared Story/Arena representation; see BaseBattle's TRT_REFLECTING_POOL) ---
+    protected virtual bool useArenaReflectingPoolRehearsal => false;
+    protected virtual bool useTeamCues => true;
+    protected ReflectingPoolPanel arenaReflectingPoolPanel = null;
+    // The trigger whose window this panel projects. The latch captures it when a choice/cancel is submitted so a
+    // retry can never target a later window opened on another shrine while the purchase tween was running.
+    protected int reflectingPoolOpenTriggerId = -1;
+    // Set when a cancel/confirm is queued: suppress the card while that command is encoded/applied and, if an owner
+    // snapshot dropped it, retry it against the same submitted trigger window. Not armed by zero/unsubmitted input;
+    // see "isReflectingPoolCloseAckPending" for why a different window must not receive the old choice.
+    protected bool reflectingPoolAwaitingCloseAck = false;
+    private const int REFLECTING_POOL_CLOSE_ACK_RETRIES = 3;
+    private int reflectingPoolCloseAckRetriesLeft = 0;
+    private int reflectingPoolCloseAckRetryChoiceIndex = -1;
+    private int reflectingPoolCloseAckTriggerId = -1;
+    protected int reflectingPoolLastPurchasedIndex = -1;
+
+    /// <summary>
+    /// Drops the card, close-ack latch and queued wish command at battle start/stop. After either boundary no applied
+    /// RenderFrame is guaranteed to arrive, so "onAppliedRdf" cannot be relied on to release them.
+    /// </summary>
+    protected void resetReflectingPoolTransientState() {
+        reflectingPoolOpenTriggerId = -1;
+        reflectingPoolAwaitingCloseAck = false;
+        reflectingPoolCloseAckRetriesLeft = 0;
+        reflectingPoolCloseAckRetryChoiceIndex = -1;
+        reflectingPoolCloseAckTriggerId = -1;
+        reflectingPoolLastPurchasedIndex = -1;
+        closeReflectingPoolPanelForLifecycleReset();
+        if (null != iptmgr) {
+            iptmgr.ClearReflectingPoolCommand();
+            iptmgr.SetCancelActionSuppressed(false);
+        }
+    }
+
+    /// <summary>Closes the active mode's card without re-enabling battle input; the lifecycle caller decides that.</summary>
+    protected virtual void closeReflectingPoolPanelForLifecycleReset() {
+        CloseArenaReflectingPoolPanel();
+    }
+
+    /// <summary>
+    /// True while a queued close command or its delayed-input window is still pending and the committed frame still
+    /// shows the same self-owned trigger window that was open when the command was submitted. The latch is armed when
+    /// the command is queued, not after the purchase tween, so its target RDF is never stale relative to submission.
+    /// Once the target RDF is reached, an open same window means the timeline discarded the command (rollback/rejoin
+    /// or forced confirm), so retry while retries remain. A different window (for example a second shrine opened
+    /// during the tween) is not a match; release the latch and let the card be re-derived instead of auto-submitting
+    /// the old choice into it.
+    /// Only a submitted choice/cancel arms this latch. Zero input is a native no-op, so a forced-confirmed zero cannot
+    /// dismiss an already-open window or consume the still-pending choice.
+    /// </summary>
+    protected bool isReflectingPoolCloseAckPending(RenderFrame rdf) {
+        if (!reflectingPoolAwaitingCloseAck) return false;
+        var currentOpenTrigger = FindSelfOwnedReflectingPoolTrigger(rdf);
+        int currentTriggerId = null != currentOpenTrigger ? (int)currentOpenTrigger.Id : -1;
+        bool windowStillOpen = ReflectingPoolCloseAckPolicy.MatchesWindow(reflectingPoolCloseAckTriggerId, currentTriggerId);
+        bool closeCommandPending = null != iptmgr && iptmgr.HasPendingReflectingPoolCommand;
+        int targetRdfId = null != iptmgr ? iptmgr.ReflectingPoolCommandTargetRdfId : -1;
+        if (ReflectingPoolCloseAckPolicy.ShouldHold(windowStillOpen, closeCommandPending, targetRdfId, rdf.Id)) return true;
+        // Accepted P2P forced-confirm trade-off (generic to any unconfirmed IFD): owner snapshots can freeze a
+        // prefabbed IFD carrying our submitted wish choice/cancel -- on disconnect/rejoin, a freeze-avalanche
+        // broadcast, or severe jitter. Zero input is a no-op, so an open card is not closed by it; retry the submitted
+        // command within the bounded window, but only against the trigger window captured at submission.
+        if (null != iptmgr && ReflectingPoolCloseAckPolicy.ShouldRetry(windowStillOpen, closeCommandPending, targetRdfId, rdf.Id, reflectingPoolCloseAckRetriesLeft)) {
+            --reflectingPoolCloseAckRetriesLeft;
+            if (reflectingPoolCloseAckRetryChoiceIndex >= 0) {
+                iptmgr.QueueReflectingPoolChoice(reflectingPoolCloseAckRetryChoiceIndex);
+            } else {
+                iptmgr.QueueReflectingPoolCancel();
+            }
+            Debug.LogWarning($"[ReflectingPool] close command not visible at target rdfId={targetRdfId}; retrying ({reflectingPoolCloseAckRetriesLeft} retries left)");
+            return true;
+        }
+        reflectingPoolAwaitingCloseAck = false;
+        reflectingPoolCloseAckRetriesLeft = 0;
+        reflectingPoolCloseAckRetryChoiceIndex = -1;
+        reflectingPoolCloseAckTriggerId = -1;
+        return false;
+    }
+
+    protected void armReflectingPoolCloseAck(bool purchased) {
+        reflectingPoolAwaitingCloseAck = true;
+        reflectingPoolCloseAckTriggerId = reflectingPoolOpenTriggerId;
+        reflectingPoolCloseAckRetriesLeft = REFLECTING_POOL_CLOSE_ACK_RETRIES;
+        reflectingPoolCloseAckRetryChoiceIndex = purchased ? reflectingPoolLastPurchasedIndex : -1;
+        reflectingPoolLastPurchasedIndex = -1;
+    }
+
+    protected Trigger FindSelfOwnedReflectingPoolTrigger(RenderFrame rdf) {
+        if (null == rdf || null == rdf.Triggers) return null;
+        ulong selfUd = GetSelfUd();
+        for (int k = 0; k < rdf.TriggerCount; k++) {
+            var trig = rdf.Triggers[k];
+            if (trig == null) continue;
+            if (ReflectingPoolConsts.Trt == trig.Trt
+                && TriggerState.TrCoolingDown == trig.State
+                && trig.OffenderUd == selfUd) {
+                return trig;
+            }
+        }
+        return null;
+    }
+
+    protected CharacterDownsync FindSelfReflectingPoolChd(RenderFrame rdf) {
+        if (null == rdf || null == rdf.Players) return null;
+        for (int k = 0; k < rdf.Players.Count; k++) {
+            var p = rdf.Players[k];
+            if (null != p && p.JoinIndex == selfJoinIndex) return p.Chd;
+        }
+        return null;
+    }
+
+    protected bool IsReflectingPoolOptionOwned(RenderFrame rdf, int optionIdx) {
+        var chd = FindSelfReflectingPoolChd(rdf);
+        if (null == chd || optionIdx < 0 || optionIdx >= C2ShrineCatalog.Bits.Length) return false;
+        return 0 != (chd.AttrPowerupState & C2ShrineCatalog.Bits[optionIdx]);
+    }
+
+    protected bool IsReflectingPoolSuperUpgradeAvailable(RenderFrame rdf) {
+        var chd = FindSelfReflectingPoolChd(rdf);
+        if (null == chd || null == chd.SuperAtkGauge) return false;
+        if (!characters.TryGetValue(chd.SpeciesId, out var chConfig) || null == chConfig) return false;
+        var gaugeCfg = PbBuilders.ResolveSuperAtkGauge(chConfig, chd.SkillTreeState);
+        return null != gaugeCfg && chd.SuperAtkGauge.Quota < gaugeCfg.Quota;
+    }
+
+    /// <summary>
+    /// Called at the end of each applied RenderFrame. Arena derives the rehearsal card purely from the committed
+    /// Trigger window (no pause, no dim/scrim, top-left compact card; gameplay movement/combat input stays live while
+    /// it is open and only the generic pause/cancel action is suppressed so Esc/Select cancels the card instead of
+    /// opening the settings menu).
+    /// Rollback/rejoin therefore re-derives the card once the in-flight close command is consumed or its window is
+    /// gone. An unsubmitted card is not affected by zero-input force-confirmation: its visibility is solely the
+    /// committed window. Story overrides "onAppliedRdf" with its paused + wallet flow.
+    /// </summary>
+    protected virtual void onAppliedRdf(RenderFrame rdf) {
+        if (!useArenaReflectingPoolRehearsal) return;
+        if (isReflectingPoolCloseAckPending(rdf)) return;
+        if (null != arenaReflectingPoolPanel) {
+            if (!arenaReflectingPoolPanel.IsDismissing && null == FindSelfOwnedReflectingPoolTrigger(rdf)) {
+                CloseArenaReflectingPoolPanel(); // rollback/resync dropped the window: no cancel bits needed
+            }
+            return;
+        }
+        var openTrigger = FindSelfOwnedReflectingPoolTrigger(rdf);
+        if (null != openTrigger) {
+            OpenArenaReflectingPoolPanel(openTrigger);
+        }
+    }
+
+    private void OpenArenaReflectingPoolPanel(Trigger trigger) {
+        if (null != arenaReflectingPoolPanel) return;
+        if (null == trigger) return;
+        reflectingPoolOpenTriggerId = (int)trigger.Id;
+        // Simulation AND local gameplay input keep running (Arena is real-time). Only the generic pause/cancel action is
+        // suppressed while the card is open so Esc/Select is consumed as "cancel wish" by the panel, not "open settings".
+        if (null != iptmgr) iptmgr.SetCancelActionSuppressed(true);
+        TMP_FontAsset font = (null != selfBattleHeading && null != selfBattleHeading.coinCountTmp)
+            ? selfBattleHeading.coinCountTmp.font : null;
+        Sprite coinSprite = (null != selfBattleHeading) ? selfBattleHeading.GetCoinIconSprite() : null;
+        var go = new GameObject("ReflectingPoolPanel_Arena");
+        arenaReflectingPoolPanel = go.AddComponent<ReflectingPoolPanel>();
+        reflectingPoolLastPurchasedIndex = -1;
+        arenaReflectingPoolPanel.Show(true, font, coinSprite,
+            () => 0u, () => 0u,
+            idx => IsReflectingPoolOptionOwned(rdfHolder, idx),
+            idx => {
+                if (null == iptmgr || idx < 0 || idx >= 3) return false;
+                if (IsReflectingPoolOptionOwned(rdfHolder, idx)) return false;
+                if (idx == C2ShrineCatalog.SuperCharge && !IsReflectingPoolSuperUpgradeAvailable(rdfHolder)) return false;
+                iptmgr.QueueReflectingPoolChoice(idx);
+                reflectingPoolLastPurchasedIndex = idx;
+                armReflectingPoolCloseAck(true); // At submission: the 1s close tween must not make targetRdf stale.
+                Debug.Log($"[ReflectingPool] arena choice queued: {C2ShrineCatalog.Title(idx)} (free rehearsal)");
+                return true;
+            },
+            () => IsReflectingPoolSuperUpgradeAvailable(rdfHolder),
+            purchased => {
+                if (!purchased && null != iptmgr) {
+                    iptmgr.QueueReflectingPoolCancel();
+                    armReflectingPoolCloseAck(false);
+                }
+                CloseArenaReflectingPoolPanel();
+            });
+    }
+
+    private void CloseArenaReflectingPoolPanel() {
+        var panel = arenaReflectingPoolPanel;
+        arenaReflectingPoolPanel = null;
+        reflectingPoolOpenTriggerId = -1;
+        if (null != panel) Destroy(panel.gameObject);
+        if (null != selfBattleHeading) selfBattleHeading.SetReflectingPoolCoinHighlight(false);
+        if (null != iptmgr) iptmgr.SetCancelActionSuppressed(false);
+    }
+
     protected void patchStartRdf(RenderFrame srcRdf, RenderFrame dstRdf) {
         for (int i = 0; i < roomCapacity; i++) {
             if (selfPlayerInfo.JoinIndex == i + 1) {
@@ -540,6 +790,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
     protected virtual WsReq createSelfParsedStartRdf(uint[] speciesIdList) {
         Debug.Log($"createSelfParsedStartRdf with speciesIdList={ArrToString(speciesIdList)} for selfJoinIndex={selfJoinIndex}");
+        resetReflectingPoolTransientState();
         triggerUdToConfigFromTiled.Clear();
         trapUdToConfigFromTiled.Clear();
 
@@ -578,6 +829,11 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                     parallaxEffect.SetParallaxAmount(mapLayerMeta.xParallaxFactor, mapLayerMeta.yParallaxFactor, gameplayCamera);
                     break;
                 case MapLayerType.Barrier:
+                case MapLayerType.Obstacle:
+                    // Obstacles are ordinary static blockers for characters, bullets and pickables.
+                    // Their hard-pushback marker is consumed by the native filter as "dynamic traps
+                    // pass through", which is what lets foreground cover hide a trap spawn area.
+                    bool isTrapPassableObstacle = (MapLayerType.Obstacle == mapLayerMeta.primaryLayerType);
                     /*
                     // [REMINDER] The "CompositeCollider2D" was once supported, but now intentionally removed due to being too special when compared with the parsing of "Trap" and "Trigger" layers.
 
@@ -612,6 +868,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                             ProvidesStairsP = false,
                             ProvidesStairsN = false,
                             ProhibitsWallGrabbing = true,
+                            ProvidesHardPushback = isTrapPassableObstacle,
                         };
                         var barrierPlaceholder = shapeChild.GetComponent<BarrierPlaceholder>();
                         if (null != barrierPlaceholder) {
@@ -787,8 +1044,128 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         startRdf.TriggerCount = triggerCount;
 
         result.SelfParsedRdf = startRdf;
+        ensureReflectingPoolStartTrigger(result);
 
         return result;
+    }
+
+    protected virtual TrapConfigFromTiled resolveTrapConfigForRdf(ulong trapUd, Trap tp) {
+        if (trapUdToConfigFromTiled.TryGetValue(trapUd, out var existingConfig)) {
+            return existingConfig;
+        }
+
+        var trapConfigs = PbTrapsOverride.Instance.getUnderlying();
+        if (!trapConfigs.TryGetValue(tp.Tpt, out var baseTrapConfig)) {
+            throw new KeyNotFoundException($"No TrapConfig for dynamic trap tpt={tp.Tpt}");
+        }
+        return buildDefaultTrapConfigFromTiled(tp, baseTrapConfig);
+    }
+
+    protected static TrapConfigFromTiled buildDefaultTrapConfigFromTiled(Trap tp, TrapConfig baseTrapConfig) {
+        var resolved = new TrapConfigFromTiled {
+            Id = tp.Id,
+            Tpt = tp.Tpt,
+            Name = baseTrapConfig.Name,
+            BoxHalfSizeX = baseTrapConfig.DefaultBoxHalfSizeX,
+            BoxHalfSizeY = baseTrapConfig.DefaultBoxHalfSizeY,
+            RenderBoxHalfSizeX = baseTrapConfig.DefaultBoxHalfSizeX,
+            RenderBoxHalfSizeY = baseTrapConfig.DefaultBoxHalfSizeY,
+            Hp = baseTrapConfig.Hp,
+            Destructible = baseTrapConfig.Destructible,
+            AllowsRotationFromPhySys = baseTrapConfig.AllowsRotationFromPhySys,
+        };
+        if (0 < tp.TeamId) {
+            resolved.BulletTeamId = tp.TeamId;
+        } else if (baseTrapConfig.HasBulletTeamId) {
+            resolved.BulletTeamId = baseTrapConfig.BulletTeamId;
+        }
+        return resolved;
+    }
+
+    /// <summary>
+    /// Story appends its TRT_REFLECTING_POOL chest to the self-parsed start frame and its TriggerConfigFromTiled at C2.
+    /// Arena instead authors two shrines in "JoltOnlinePlayground/map.prefab" near the player birth positions; this
+    /// helper injects the Story chest and keeps the arena shrines' open-window timeout on the shared arena knob. Both
+    /// modes share the same native Trigger window/choice path.
+    /// </summary>
+    protected void ensureReflectingPoolStartTrigger(WsReq result) {
+        if (null == result || null == result.SelfParsedRdf || null == result.TriggerConfigFromTileList) return;
+        bool arena = useArenaReflectingPoolRehearsal;
+        // Carried in the existing TriggerConfigFromTiled.RecoveryFrames (native topo sort keeps a positive value).
+        // Arena uses the single code-level knob in OnlineArenaBattleConfig for all online Arena battles; Story has its
+        // own constant (the paused Story modal does not tick the timeout while open).
+        int openTimeoutSeconds = arena
+            ? OnlineArenaBattleConfig.ReflectingPoolOpenTimeoutSeconds
+            : ReflectingPoolConsts.StoryOpenTimeoutSeconds;
+        int openTimeoutFrames = openTimeoutSeconds * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+
+        // Authored shrines (the Arena map's two side chests) keep their ids and positions in the map prefab; only the
+        // timeout is code-owned so Story and Arena each share one knob across peers.
+        int authoredShrineCnt = 0;
+        for (int i = 0; i < result.TriggerConfigFromTileList.Count; i++) {
+            var authoredCfg = result.TriggerConfigFromTileList[i];
+            if (ReflectingPoolConsts.Trt != authoredCfg.Trt) continue;
+            authoredCfg.RecoveryFrames = openTimeoutFrames;
+            ++authoredShrineCnt;
+        }
+        if (arena) {
+            if (0 == authoredShrineCnt) {
+                Debug.LogWarning("[ReflectingPool] arena map has no authored Pattern-F shrine trigger; expected one near each player birth position");
+            }
+            return;
+        }
+        if (0 < authoredShrineCnt) return; // the map already provides its own shrine(s); do not stack the C2 chest
+
+        const uint chestTriggerId = 9101;
+        for (int i = 0; i < result.TriggerConfigFromTileList.Count; i++) {
+            if (result.TriggerConfigFromTileList[i].Id == chestTriggerId) return;
+        }
+        const float tx = 56.0f;
+        const float ty = 2.4f;
+        const float halfW = 3.2f;
+        const float halfH = 3.0f;
+        var cfg = new TriggerConfigFromTiled {
+            Id = chestTriggerId,
+            Trt = ReflectingPoolConsts.Trt,
+            Name = "IndiWavePickableChest1",
+            DelayedFrames = 0,
+            RecoveryFrames = openTimeoutFrames,
+            Quota = 1,
+            BulletTeamId = 0,
+            BoxHalfSizeX = halfW,
+            BoxHalfSizeY = halfH,
+            RenderBoxHalfSizeX = 0.75f,
+            RenderBoxHalfSizeY = 0.75f,
+            ShouldRender = true,
+            InitQX = 0f,
+            InitQY = 0f,
+            InitQZ = 0f,
+            InitQW = 1f,
+            PublishingToTriggerIdUponExhausted = PbPrimitivesOverride.Instance.getUnderlying().TerminatingTriggerId,
+        };
+        result.TriggerConfigFromTileList.Add(cfg);
+        var trigger = new Trigger {
+            Id = chestTriggerId,
+            Trt = ReflectingPoolConsts.Trt,
+            X = tx,
+            Y = ty,
+            Z = 0f,
+            Quota = 1,
+            State = TriggerState.TrReady,
+            FramesToRecover = 0,
+            FramesInState = 0,
+            BulletTeamId = 0,
+        };
+        var startRdf = result.SelfParsedRdf;
+        int existingCount = (int)startRdf.TriggerCount;
+        if (existingCount < startRdf.Triggers.Count) {
+            startRdf.Triggers[existingCount] = trigger;
+        } else {
+            startRdf.Triggers.Add(trigger);
+        }
+        startRdf.TriggerCount = (uint)(existingCount + 1);
+        triggerUdToConfigFromTiled[Bindings.APP_CalcTriggerUserData(chestTriggerId)] = cfg;
+        Debug.Log($"[ReflectingPool] runtime chest trigger id={chestTriggerId} trt={cfg.Trt} at ({tx:0.0},{ty:0.0}) half=({halfW:0.0}x{halfH:0.0}) openTimeout={openTimeoutSeconds}s ({openTimeoutFrames} rdf)");
     }
 
     /// <summary>
@@ -971,6 +1348,9 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             QZ = trapConfigFromTiled.InitQZ,
             QW = trapConfigFromTiled.InitQW,
         };
+        if (trapConfigFromTiled.HasBulletTeamId) {
+            trap.TeamId = trapConfigFromTiled.BulletTeamId;
+        }
 
         return (trap, trapConfigFromTiled);
     }
@@ -1097,17 +1477,13 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     }
 
     /// <summary>
-    /// Last render-frame id for which a damage spark/hitstop was already fired, per character. Rollback re-applies
-    /// frames, so without this a corrected frame would spawn a second spark for the same hit. Mirrors the
-    /// "currRdfId &lt;= GetLastActiveRdfId()" guard the anim controllers use.
+    /// Per-character state for the damage-event/hitstop gate: previous HP, previous "DamagedHintRdfCountdown" and
+    /// the last render-frame id that emitted a hitstop. Rollback re-applies replay frames, so the tracker drops the
+    /// same (or an older) event id while letting a strictly newer one through; the guard mirrors the anim controllers'
+    /// "currRdfId &lt;= GetLastActiveRdfId()" check. The classification and dedupe rules live in "HitStopRules" so
+    /// EditMode tests can cover them without a scene.
     /// </summary>
-    private Dictionary<ulong, int> lastDamageFxRdfId = new Dictionary<ulong, int>();
-
-    /// <summary>
-    /// Previous frame's "DamagedHintRdfCountdown" per character. A hit refresh moves it UP, which is how a new
-    /// damage event is detected (an equality check against the max is unreliable -- see the spawn site).
-    /// </summary>
-    private Dictionary<ulong, int> lastDamageHintCountdown = new Dictionary<ulong, int>();
+    private readonly HitStopTracker hitStopTracker = new HitStopTracker();
 
     /// <summary>
     /// Whether hitstop is allowed in this mode. Online controllers override this to false: freezing the camera is a
@@ -1119,22 +1495,14 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected float hitStopSecondsRemaining = 0.0f;
     private JoltCharacterAnimController hitStopPausedCtrl = null;
     private JoltCharacterAnimController hitStopPausedAttackerCtrl = null;
-    private readonly Dictionary<ulong, int> lastHpByLookupKey = new Dictionary<ulong, int>();
 
     /// <summary>
     /// Baseline hitstop duration, kept for callers that do not know hit severity. Damage events use the ladder
-    /// below: light 35 ms, medium 55 ms, heavy 80 ms, kill 110 ms, boss kill 160 ms. The light end stays under
-    /// two frames at 60 fps so rapid string hits do not turn into stutter; the kill beat is long enough to read
-    /// with the eyes closed.
+    /// in "HitStopRules": light 35 ms, medium 55 ms, heavy 80 ms, kill 110 ms, boss kill 160 ms. The light end
+    /// stays under two frames at 60 fps so rapid string hits do not turn into stutter; the kill beat is long
+    /// enough to read with the eyes closed.
     /// </summary>
-    public const float HIT_STOP_SECONDS = 0.050f;
-    private const float LIGHT_HIT_STOP_SECONDS = 0.035f;
-    private const float MEDIUM_HIT_STOP_SECONDS = 0.055f;
-    private const float HEAVY_HIT_STOP_SECONDS = 0.080f;
-    private const float KILL_HIT_STOP_SECONDS = 0.110f;
-    private const float BOSS_KILL_HIT_STOP_SECONDS = 0.160f;
-    private const int MEDIUM_HIT_DAMAGE = 9;
-    private const int HEAVY_HIT_DAMAGE = 15;
+    public const float HIT_STOP_SECONDS = HitStopRules.BaselineHitStopSeconds;
 
     /// <summary>Last hitstop that was actually requested, for the live feel probe.</summary>
     public float LastHitStopSeconds { get; private set; }
@@ -1142,6 +1510,12 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     /// <summary>Last killing-blow hitstop, kept apart from the newest event because a counter-hit can follow it.</summary>
     public float LastKillHitStopSeconds { get; private set; }
     public string LastKillHitStopKind { get; private set; } = "";
+    /// <summary>Number of hitstops requested by damage events (offline feel probe).</summary>
+    public int HitStopRequestCount { get { return hitStopTracker.RequestCount; } }
+    /// <summary>Number of rollback re-applies that would have requested a hitstop again and were deduped.</summary>
+    public int HitStopDuplicateSuppressedCount { get { return hitStopTracker.DuplicateSuppressedCount; } }
+    /// <summary>Bounded history of hitstops requested by damage events, oldest first.</summary>
+    public IReadOnlyList<HitStopHistoryEntry> HitStopHistory { get { return hitStopTracker.History; } }
 
     /// <summary>
     /// Requests a hitstop. Camera position is held and the damaged character's animation is paused for the
@@ -1186,6 +1560,92 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             return false;
         }
         return true;
+    }
+
+    // M2-4 live probes. "lastChStateByKey" is updated once per applyRdf pass for every player/NPC, so entering or
+    // leaving BlownUp1 is seen even on frames with no new damage event. "firstHitProbedKeys" records the first HP
+    // drop of each live NPC; the state/time classification itself lives in "HitStopProbeRules".
+    private struct BlownUpEnterInfo {
+        public int RdfId;
+        public int FramesInState;
+    }
+    private readonly Dictionary<ulong, CharacterState> lastChStateByKey = new Dictionary<ulong, CharacterState>();
+    private readonly Dictionary<ulong, BlownUpEnterInfo> blownUpEnterByKey = new Dictionary<ulong, BlownUpEnterInfo>();
+    private readonly HashSet<ulong> firstHitProbedKeys = new HashSet<ulong>();
+
+    public int BlownUpEnterCount { get; private set; }
+    public int BlownUpExitCount { get; private set; }
+    /// <summary>RdfId of the most recent BlownUp1 enter or leave transition.</summary>
+    public int LastBlownUpRdfId { get; private set; }
+    public int LastBlownUpEnterRdfId { get; private set; }
+    public ulong LastBlownUpLookupKey { get; private set; }
+    public uint LastBlownUpSpeciesId { get; private set; }
+    public int LastBlownUpFramesInStateOnEnter { get; private set; }
+    /// <summary>RDF step span from the BlownUp1 enter frame to the first non-BlownUp1 frame (set on leave).</summary>
+    public int LastBlownUpDurationFrames { get; private set; }
+
+    public int FirstHitProbeCount { get; private set; }
+    public int LastFirstHitRdfId { get; private set; }
+    public ulong LastFirstHitLookupKey { get; private set; }
+    public uint LastFirstHitSpeciesId { get; private set; }
+    public int LastFirstHitDamage { get; private set; }
+    public CharacterState LastFirstHitState { get; private set; } = CharacterState.InvalidChState;
+    public string LastFirstHitStateName { get { return LastFirstHitState.ToString(); } }
+    public bool LastFirstHitFlinched { get; private set; }
+    public bool LastFirstHitIsBoss { get; private set; }
+
+    private void observeBlownUpProbe(int rdfId, CharacterDownsync chd, ulong lookupKey) {
+        CharacterState previousState;
+        bool hadPreviousState = lastChStateByKey.TryGetValue(lookupKey, out previousState);
+        BlownUpTransition transition = HitStopProbeRules.ClassifyBlownUpTransition((int)previousState, (int)chd.ChState, hadPreviousState);
+        lastChStateByKey[lookupKey] = chd.ChState;
+
+        if (BlownUpTransition.Enter == transition) {
+            blownUpEnterByKey[lookupKey] = new BlownUpEnterInfo { RdfId = rdfId, FramesInState = chd.FramesInChState };
+            ++BlownUpEnterCount;
+            LastBlownUpRdfId = rdfId;
+            LastBlownUpEnterRdfId = rdfId;
+            LastBlownUpLookupKey = lookupKey;
+            LastBlownUpSpeciesId = chd.SpeciesId;
+            LastBlownUpFramesInStateOnEnter = chd.FramesInChState;
+            LastBlownUpDurationFrames = 0;
+            Debug.Log($"[BlownUpProbe] enter rdfId={rdfId} lookupKey={lookupKey} speciesId={chd.SpeciesId} hp={chd.Hp} framesInChState={chd.FramesInChState}");
+        } else if (BlownUpTransition.Exit == transition) {
+            BlownUpEnterInfo enterInfo;
+            int enterRdfId = 0;
+            int enterFramesInState = 0;
+            int durationFrames = 0;
+            if (blownUpEnterByKey.TryGetValue(lookupKey, out enterInfo)) {
+                enterRdfId = enterInfo.RdfId;
+                enterFramesInState = enterInfo.FramesInState;
+                durationFrames = Math.Max(0, rdfId - enterRdfId);
+                blownUpEnterByKey.Remove(lookupKey);
+            }
+            ++BlownUpExitCount;
+            LastBlownUpRdfId = rdfId;
+            LastBlownUpLookupKey = lookupKey;
+            LastBlownUpSpeciesId = chd.SpeciesId;
+            LastBlownUpFramesInStateOnEnter = enterFramesInState;
+            LastBlownUpDurationFrames = durationFrames;
+            Debug.Log($"[BlownUpProbe] leave rdfId={rdfId} lookupKey={lookupKey} speciesId={chd.SpeciesId} hp={chd.Hp} framesInChState={chd.FramesInChState} enterRdfId={enterRdfId} durationFrames={durationFrames} enterFramesInState={enterFramesInState}");
+        }
+    }
+
+    private void observeFirstHitProbe(int rdfId, CharacterDownsync chd, ulong lookupKey, bool isNpc, bool isActiveBoss, in HitStopDecision hitStopDecision) {
+        if (!HitStopProbeRules.ShouldRecordFirstHit(isNpc, firstHitProbedKeys.Contains(lookupKey), hitStopDecision.HadPreviousHp, hitStopDecision.PreviousHp, chd.Hp)) {
+            return;
+        }
+        firstHitProbedKeys.Add(lookupKey);
+        bool flinched = HitStopProbeRules.IsFlinchState((int)chd.ChState);
+        ++FirstHitProbeCount;
+        LastFirstHitRdfId = rdfId;
+        LastFirstHitLookupKey = lookupKey;
+        LastFirstHitSpeciesId = chd.SpeciesId;
+        LastFirstHitDamage = hitStopDecision.Damage;
+        LastFirstHitState = chd.ChState;
+        LastFirstHitFlinched = flinched;
+        LastFirstHitIsBoss = isActiveBoss;
+        Debug.Log($"[FirstHitProbe] rdfId={rdfId} lookupKey={lookupKey} speciesId={chd.SpeciesId} hp={chd.Hp} prevHp={hitStopDecision.PreviousHp} damage={hitStopDecision.Damage} state={chd.ChState} flinched={flinched} isBoss={isActiveBoss}");
     }
 
     protected virtual void cameraTrack(RenderFrame rdf, RenderFrame prevRdf) {
@@ -1341,6 +1801,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     protected virtual void applyRdf(RenderFrame rdf, StepResult? stepResult, float dtSeconds) {
         int rdfId = rdf.Id;
         AimTrace.OnRdf(rdfId, rdf, stepResultHolder);
+        hideParalyzeVfxForNextRdf();
         float selfPlayerWx = 0f, selfPlayerWy = 0f;
         activeChdDictionary.Clear();
         activeTriggerDictionary.Clear();
@@ -1352,6 +1813,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             var currCharacterDownsync = player.Chd;
             var chConfig = characters[currCharacterDownsync.SpeciesId];
             activeChdDictionary.Add(playerUd, currCharacterDownsync);
+            observeBlownUpProbe(rdfId, currCharacterDownsync, playerUd);
 
             var (wx, wy) = (currCharacterDownsync.X, currCharacterDownsync.Y);
 
@@ -1437,18 +1899,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             if (player.JoinIndex == selfJoinIndex) {
                 selfAnimCtrl = chAnimCtrl;
             }
-            var origPlayerSpeciesId = cachedWsReqForStartRdf.SelfParsedRdf.Players[k].Chd.SpeciesId; // In case Character used "Transform".
-            var material = chAnimCtrl.GetMaterial();
-            if (characterUdToColorSwapRuleLock.ContainsKey(playerUd)) {
-                var colorSwapRuleOrder = characterUdToColorSwapRuleLock[playerUd];
-                if (TeamRibbon.COLOR_SWAP_RULE.ContainsKey(origPlayerSpeciesId) && TeamRibbon.COLOR_SWAP_RULE[origPlayerSpeciesId].ContainsKey(colorSwapRuleOrder)) {
-                    var rule = TeamRibbon.COLOR_SWAP_RULE[origPlayerSpeciesId][colorSwapRuleOrder];
-                    material.SetColor("_Palette1From", rule.P1From);
-                    material.SetColor("_Palette1To", rule.P1To);
-                    material.SetFloat("_Palette1FromRange", rule.P1FromRange);
-                    material.SetFloat("_Palette1ToFuzziness", rule.P1ToFuzziness);
-                }
-            }
+            chAnimCtrl.ApplyTeamCue((uint)currCharacterDownsync.BulletTeamId, chConfig, useTeamCues);
 
             bool shouldInterpolate = (playerUd == oldUd);
 
@@ -1500,7 +1951,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 sfxHolder.updateAnim(rdfId, playerUd, currCharacterDownsync, currCharacterDownsync.ChState, chConfig, currCharacterDownsync.FramesInChState);
             }
 
-            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, playerUd, material, false, null);
+            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, playerUd, false, null);
         }
 
         for (int k = 0; k < rdf.NpcCount; k++) {
@@ -1510,6 +1961,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             var currCharacterDownsync = npc.Chd;
             var chConfig = characters[currCharacterDownsync.SpeciesId];
             activeChdDictionary.Add(npcUd, currCharacterDownsync);
+            observeBlownUpProbe(rdfId, currCharacterDownsync, npcUd);
             if (JoltCharacterAnimController.isDeadOrDying(currCharacterDownsync)) {
                 JoltCharacterAnimController.markNpcDead(npcUd);
             }
@@ -1518,7 +1970,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
             var (chAnimCtrlRaw, oldUd) = npcAnimPool.GetOrCreateAnimNode(npcUd, currCharacterDownsync.SpeciesId, chConfig, underlyingMap.transform);
             var chAnimCtrl = chAnimCtrlRaw as JoltCharacterAnimController;
-            var material = chAnimCtrl.GetMaterial();
+            chAnimCtrl.ApplyTeamCue((uint)currCharacterDownsync.BulletTeamId, chConfig, useTeamCues);
             bool shouldInterpolate = (npcUd == oldUd);
 
             if (shouldInterpolate) {
@@ -1563,7 +2015,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
             // Add character vfx
             float distanceAttenuationZ = Math.Abs(wx - selfPlayerWx) + Math.Abs(wy - selfPlayerWy);
-            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, npcUd, material, isActiveBossNpc(in npc), selfAnimCtrl);
+            playCharacterDamagedVfx(rdf.Id, currCharacterDownsync, chConfig, chAnimCtrl.gameObject, wx, wy, chAnimCtrl, npcUd, isActiveBossNpc(in npc), selfAnimCtrl, isNpc: true);
 
             assignShouldShakeCameraIfApplicable(in npc);
         }
@@ -1601,6 +2053,27 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             var bulletUd = Bindings.APP_CalcBulletUserData(bullet.Id);
             var (wx, wy) = (bullet.X, bullet.Y);
             newPosHolder.Set(wx, wy, bulletZ);
+            Vector3 bulletVisualPos = newPosHolder;
+            if (BulletState.StartUp == bullet.BlState
+                && THUNDERBOLT_STRIKER_ANIM_NAME == bulletConfig.AnimName
+                && (MultiHitType.FromVisionSeekOrDefault == bulletConfig.MhType || MultiHitType.FromPrevHitActual == bulletConfig.MhType)) {
+                if (MultiHitType.FromVisionSeekOrDefault == bulletConfig.MhType && 0 == bullet.FramesInBlState) {
+                    thunderBoltStartupAnchorYByOffenderUd.Remove(bullet.OffenderUd);
+                }
+                ulong anchorUd = 0 != bullet.TargetUd ? bullet.TargetUd : bullet.OffenderUd;
+                if (0 != anchorUd) {
+                    // The seeker's f0 is still above the caster; its first locked frame is f1. Striker is fixed from f0.
+                    bool lockStarted = MultiHitType.FromPrevHitActual == bulletConfig.MhType || 1 <= bullet.FramesInBlState;
+                    float startupAnchorY = 0f;
+                    bool hasStartupAnchorY = lockStarted && thunderBoltStartupAnchorYByOffenderUd.TryGetValue(bullet.OffenderUd, out startupAnchorY);
+                    if (!hasStartupAnchorY && tryGetCharacterSpriteTopY(anchorUd, out float targetSpriteTopY)) {
+                        startupAnchorY = targetSpriteTopY + THUNDERBOLT_STARTUP_ORB_HALF_HEIGHT + THUNDERBOLT_STARTUP_ORB_HEAD_GAP;
+                        if (lockStarted) thunderBoltStartupAnchorYByOffenderUd[bullet.OffenderUd] = startupAnchorY;
+                        hasStartupAnchorY = true;
+                    }
+                    if (hasStartupAnchorY) bulletVisualPos.y = startupAnchorY;
+                }
+            }
 
             string sfxName = sfxSourceAnimPool.CalcSfxName(bullet, bulletConfig);
             SFXSourceAnimController.TraceSfxTransition(bulletUd, bullet.Id, sfxName, bullet.BlState);
@@ -1617,22 +2090,40 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 sfxHolder.updateAnim(rdfId, bulletUd, bullet, bullet.BlState, bulletConfig, bullet.FramesInBlState);
             }
 
-            if (!String.IsNullOrEmpty(bulletConfig.AnimName)) {
-                /*
-                [Hit VFX] A Hit-STATE bullet is the engine-spawned hit copy ("BaseBattle::addBlHitToNextFrame"), not the
-                live bullet itself. When its config names a "HitVfxAnimName", the copy renders THAT prefab's "Hit" clip
-                instead of the hitting bullet's own prefab -- this is how different skills get different hit sparks while
-                sharing one slash-arc prefab (e.g. all melee slashes use "MeleeSlash2"). The shallow clone only swaps
-                "AnimName", so "HitAnimRdfCnt" and friends stay intact; the clone's cache group is the effective name, so
-                hit copies pool their own nodes.
-                */
-                var effBulletConfig = bulletConfig;
-                if (BulletState.Hit == bullet.BlState && !String.IsNullOrEmpty(bulletConfig.HitVfxAnimName)) {
-                    effBulletConfig = new BulletConfig(bulletConfig) { AnimName = bulletConfig.HitVfxAnimName };
-                }
+            // Hard constraint: ThunderBolt's seeker bullet is never rendered; it only locks the target and emits the Striker.
+            if (PbPrimitivesOverride.ThunderBoltId == bullet.SkillId
+                && 1 == bullet.ActiveSkillHit
+                && MultiHitType.FromVisionSeekOrDefault == bulletConfig.MhType) {
+                continue;
+            }
+            // The Hopper's startup arc used to show even when no different next victim existed, then vanish without
+            // ever entering Active; keep it hidden until it has actually acquired a target and is firing.
+            if (PbPrimitivesOverride.ThunderBoltId == bullet.SkillId
+                && 3 == bullet.ActiveSkillHit
+                && (BulletState.StartUp == bullet.BlState || BulletState.Vanishing == bullet.BlState)) {
+                continue;
+            }
+
+            /*
+            [Hit VFX] A Hit-STATE bullet is the engine-spawned hit copy ("BaseBattle::addBlHitToNextFrame"), not the
+            live bullet itself. When its config names a "HitVfxAnimName", the copy renders THAT prefab's "Hit" clip
+            instead of the hitting bullet's own prefab -- this is how different skills get different hit sparks while
+            sharing one slash-arc prefab (e.g. all melee slashes use "MeleeSlash2"). The shallow clone only swaps
+            "AnimName", so "HitAnimRdfCnt" and friends stay intact; the clone's cache group is the effective name, so
+            hit copies pool their own nodes.
+
+            Resolve the HitVfx substitution before the renderability test: an attached Melee whiptip may hide its live
+            bullet art (AnimName empty) while still asking for its hit spark and the damage-number child that lives on
+            the same JoltBulletAnimController.
+            */
+            var effBulletConfig = bulletConfig;
+            if (BulletState.Hit == bullet.BlState && !String.IsNullOrEmpty(bulletConfig.HitVfxAnimName)) {
+                effBulletConfig = new BulletConfig(bulletConfig) { AnimName = bulletConfig.HitVfxAnimName };
+            }
+            if (!String.IsNullOrEmpty(effBulletConfig.AnimName)) {
                 var (bulletAnimHolder, oldUd) = bulletAnimPool.GetOrCreateAnimNode(bulletUd, effBulletConfig.AnimName, effBulletConfig, underlyingMap.transform);
                 bulletAnimHolder.damageDealedIndicatorPrefab = damageIndicatorPrefab;
-                bulletAnimHolder.gameObject.transform.position = newPosHolder;
+                bulletAnimHolder.gameObject.transform.position = bulletVisualPos;
                 bulletAnimHolder.updateAnim(rdfId, bulletUd, bullet, bullet.BlState, effBulletConfig, bullet.FramesInBlState);
             }
 
@@ -1663,8 +2154,10 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             var tp = rdf.DynamicTraps[k];
             if (PbPrimitivesOverride.Instance.getUnderlying().TerminatingTrapId == tp.Id) break;
             ulong trapUd = Bindings.APP_CalcTrapUserData(tp.Id);
-            var tpConfigFromTiled = trapUdToConfigFromTiled[trapUd];
-            var (tpAnimCtrl, oldUd) = trapAnimPool.GetOrCreateAnimNode(trapUd, tp.Tpt, tpConfigFromTiled, underlyingMap.transform);
+            var tpConfigFromTiled = resolveTrapConfigForRdf(trapUd, tp);
+            // Different trap prefabs can share a tpt (FlyingPlatform and MerryGoRoundTrap are both RigidToy);
+            // the Addressable name is the visual identity, not the physics trap type.
+            var (tpAnimCtrl, oldUd) = trapAnimPool.GetOrCreateAnimNode(trapUd, tpConfigFromTiled.Name, tpConfigFromTiled, underlyingMap.transform);
             if (trapUd != oldUd) {
                 tpAnimCtrl.SetAbsScale(tpConfigFromTiled.RenderBoxHalfSizeX, tpConfigFromTiled.RenderBoxHalfSizeY);
             }
@@ -1675,6 +2168,14 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
 
             tpAnimCtrl.gameObject.transform.position = newPosHolder;
             tpAnimCtrl.updateAnim(rdfId, trapUd, tp, effTpState, tpConfigFromTiled, effFramesInTpState);
+
+            if (debugDrawingEnabled && null != debugColliderPrefab) {
+                lazyInitDebugColliderAnimPool(rdfId);
+                var cacheGroupId = debugColliderAnimPool.CalcMeshType(tp, tpConfigFromTiled);
+                var (debugAnimCtrl, oldDebugUd) = debugColliderAnimPool.GetOrCreateAnimNode(trapUd, cacheGroupId, tpConfigFromTiled, underlyingMap.transform);
+                debugAnimCtrl.transform.position = new Vector3(wx, wy, trapZ - 1f);
+                debugAnimCtrl.updateAnim(rdfId, trapUd, tp, effTpState, tpConfigFromTiled, 0);
+            }
 
         }
 
@@ -1726,7 +2227,17 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             // replay that frame — the id set dedups both cases.
             if (PickableState.Pconsumed == pickable.PkState && GetSelfUd() == pickable.PickerUd && locallyConsumedPickableIds.Add(pickable.Id)) {
                 playPickupSfx(pickable.PickupType, rdfId);
-                spawnPickupFeedback(pickable.PickupType, wx, wy, trapZ, pickableConfig.Amount1);
+                float fxWx = wx, fxWy = wy;
+                if (PbPrimitivesOverride.Instance.getUnderlying().Pkts.Coin == pickable.PickupType) {
+                    // The coin "rising star" starts at the picker's torso: character.Y is the feet/bottom, plus the
+                    // species' default capsule half height (not a shrinked/lay-down/dying state override).
+                    if (activeChdDictionary.TryGetValue(pickable.PickerUd, out var pickerChd) && null != pickerChd
+                        && characters.TryGetValue(pickerChd.SpeciesId, out var pickerCfg) && null != pickerCfg) {
+                        fxWx = pickerChd.X;
+                        fxWy = pickerChd.Y + pickerCfg.CapsuleHalfHeight;
+                    }
+                }
+                spawnPickupFeedback(pickable.PickupType, fxWx, fxWy, trapZ, pickableConfig.Amount1);
             }
         }
 
@@ -1777,7 +2288,13 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
                 var trigger = activeTriggerDictionary[preparedTriggerUd];
                 var triggerConfigFromTiled = triggerUdToConfigFromTiled[preparedTriggerUd];
 
-                var (wx, wy) = (trigger.X, trigger.Y + triggerConfigFromTiled.BoxHalfSizeY * 2);
+                // Regular triggers place the press-F hint above their authored box. The Reflecting Pool chest uses a
+                // deliberately wide/tall pickup sensor (so it is easy to enter), which would push that formula far
+                // above the screen; anchor its hint just above the rendered chest instead.
+                float hintOffsetY = (ReflectingPoolConsts.Trt == triggerConfigFromTiled.Trt)
+                    ? triggerConfigFromTiled.RenderBoxHalfSizeY * 2f + 0.6f
+                    : triggerConfigFromTiled.BoxHalfSizeY * 2f;
+                var (wx, wy) = (trigger.X, trigger.Y + hintOffsetY);
 
                 var (gameplayBtnsHintCtrl, oldUd) = gameplayBtnsHintAnimPool.GetOrCreateAnimNode(preparedTriggerUd, triggerConfigFromTiled.Trt, triggerConfigFromTiled, underlyingMap.transform);
 
@@ -1815,6 +2332,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             // "activeAnimNodes" empty and returns immediately.
             debugColliderAnimPool.HideAllAnimNodes();
         }
+        onAppliedRdf(rdf);
     }
 
     /// <summary>
@@ -1823,7 +2341,9 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     /// per-type pickup SFX; no floating text.
     /// </summary>
     private void spawnPickupFeedback(in uint pickupType, in float wx, in float wy, in float wz, in int amount) {
-        PickupBurstFx.Spawn(gameplayCamera, new Vector3(wx, wy + 0.4f, wz), pickupType, amount);
+        // Non-coin pickups keep their item-height nudge. Coin already arrives with picker feet + capsule half height.
+        float spawnY = (PbPrimitivesOverride.Instance.getUnderlying().Pkts.Coin == pickupType) ? wy : (wy + 0.4f);
+        PickupBurstFx.Spawn(gameplayCamera, new Vector3(wx, spawnY, wz), pickupType, amount);
     }
 #nullable enable
 
@@ -1918,52 +2438,23 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         inplaceHpBarAnimCtrl.updateAnim(rdfId, lookupKey, currCharacterDownsync, currCharacterDownsync.ChState, chConfig, currCharacterDownsync.FramesInChState);
     }
 
-    public bool playCharacterDamagedVfx(int rdfId, CharacterDownsync currCharacterDownsync, CharacterConfig chConfig, GameObject theGameObj, float wx, float wy, JoltCharacterAnimController chAnimCtrl, ulong lookupKey, Material material, bool isActiveBoss, JoltCharacterAnimController attackerAnimCtrl = null) {
-        var spr = theGameObj.GetComponent<SpriteRenderer>();
-        material.SetFloat("_CrackOpacity", 0f);
+    public bool playCharacterDamagedVfx(int rdfId, CharacterDownsync currCharacterDownsync, CharacterConfig chConfig, GameObject theGameObj, float wx, float wy, JoltCharacterAnimController chAnimCtrl, ulong lookupKey, bool isActiveBoss, JoltCharacterAnimController attackerAnimCtrl = null, bool isNpc = false) {
+        chAnimCtrl.SetCrackOpacity(0f);
 
         // [REMINDER] ONE spark per damage EVENT, not per frame.
         // Do NOT gate on "countdown == DefaultFramesToShowDamaged": the render path observes the countdown already
         // partly decremented (max is 72, first observed value was 70), so an equality check almost never matches.
         // Instead detect the event by the countdown going UP (a hit refreshes it toward the max) or turning non-zero
-        // from zero. "rdfId > lastDamageFxRdfId" then keeps rollback re-applies from firing it twice.
+        // from zero. "HitStopRules.Decide" keeps rollback re-applies from firing it twice by dropping an event whose
+        // rdfId is not newer than the last accepted one for this lookup key.
         int cd = currCharacterDownsync.DamagedHintRdfCountdown;
-        int prevCd;
-        lastDamageHintCountdown.TryGetValue(lookupKey, out prevCd);
-        lastDamageHintCountdown[lookupKey] = cd;
-
         // Severity comes from the actual HP drop, so light/medium/heavy/kill are not guesses about the animation.
         int hp = currCharacterDownsync.Hp;
-        int prevHp;
-        bool hadPrevHp = lastHpByLookupKey.TryGetValue(lookupKey, out prevHp);
-        lastHpByLookupKey[lookupKey] = hp;
-        bool isKillEvent = (0 >= hp) && (!hadPrevHp || 0 < prevHp);
-        bool isNewDamageEvent = (0 < cd) && (prevCd <= 0 || cd > prevCd);
-        int lastFxRdfId;
-        bool alreadyShown = lastDamageFxRdfId.TryGetValue(lookupKey, out lastFxRdfId) && rdfId <= lastFxRdfId;
         // A killing blow can land in the same frame the character enters Dying, where the ordinary "countdown
-        // went up" event is unreliable; detect it from the HP crossing zero instead and give it its own beat.
-        // NOTE: the hit spark is driven by the bullet's own "Vanishing" clip in JoltBulletAnimController.
-        if (!alreadyShown && supportsHitStop && (isKillEvent || (isNewDamageEvent && CharacterState.Dying != currCharacterDownsync.ChState))) {
-            lastDamageFxRdfId[lookupKey] = rdfId;
-            if (isKillEvent) {
-                LastKillHitStopSeconds = isActiveBoss ? BOSS_KILL_HIT_STOP_SECONDS : KILL_HIT_STOP_SECONDS;
-                LastKillHitStopKind = isActiveBoss ? "boss-kill" : "kill";
-                requestHitStop(LastKillHitStopSeconds, chAnimCtrl, attackerAnimCtrl, LastKillHitStopKind);
-            } else {
-                int damage = hadPrevHp ? prevHp - hp : 0;
-                if (0 > damage) {
-                    damage = 0;
-                }
-                if (damage >= HEAVY_HIT_DAMAGE) {
-                    requestHitStop(HEAVY_HIT_STOP_SECONDS, chAnimCtrl, attackerAnimCtrl, "heavy");
-                } else if (damage >= MEDIUM_HIT_DAMAGE) {
-                    requestHitStop(MEDIUM_HIT_STOP_SECONDS, chAnimCtrl, attackerAnimCtrl, "medium");
-                } else {
-                    requestHitStop(LIGHT_HIT_STOP_SECONDS, chAnimCtrl, attackerAnimCtrl, "light");
-                }
-            }
-        }
+        // went up" event is unreliable; "HitStopRules" detects it from the HP crossing zero instead and gives it
+        // its own beat. NOTE: the hit spark is driven by the bullet's own "Vanishing" clip in JoltBulletAnimController.
+        HitStopDecision hitStopDecision = hitStopTracker.Observe(lookupKey, rdfId, hp, cd, CharacterState.Dying == currCharacterDownsync.ChState, isActiveBoss, supportsHitStop);
+        observeFirstHitProbe(rdfId, currCharacterDownsync, lookupKey, isNpc, isActiveBoss, in hitStopDecision);
 
         if (!hideInplaceHpBars) {
             if (!isActiveBoss && lookupKey != Bindings.APP_CalcPlayerUserData(selfPlayerInfo.JoinIndex) && CharacterState.Dying != currCharacterDownsync.ChState && 0 < currCharacterDownsync.DamagedHintRdfCountdown) {
@@ -1975,11 +2466,133 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
             for (int i = 0; i < currCharacterDownsync.DebuffList.Count; i++) {
                 Debuff debuff = currCharacterDownsync.DebuffList[i];
                 if (primitives.TerminatingDebuffSpeciesId == debuff.SpeciesId) break;
-                // [TODO]
+                if (0 >= debuff.Stock || !debuffConfigs.TryGetValue(debuff.SpeciesId, out DebuffConfig debuffConfig)) continue;
+                switch (debuffConfig.Type) {
+                    case DebuffType.FrozenPositionLocked:
+                        chAnimCtrl.SetCrackOpacity(0.90f);
+                        if (!isNoOpForFrozenPose(currCharacterDownsync.ChState)) {
+                            chAnimCtrl.updateAnim(rdfId, lookupKey, currCharacterDownsync, CharacterState.Atked1, chConfig, currCharacterDownsync.FramesInChState);
+                        }
+                        break;
+                    case DebuffType.PositionLockedOnly:
+                        showParalyzeVfx(lookupKey, theGameObj, chConfig, wx, wy, rdfId);
+                        break;
+                }
             }
         }
 
+        /*
+        [REMINDER] Request hitstop AFTER the debuff pose override above: "pause" turns later updateAnim calls into no-ops,
+        and a Frozen victim must hold Atked1 even on the rdf the simulation enters BlownUp1. Requesting it earlier would
+        freeze the BlownUp1 frame for the whole hitstop instead of the Frozen pose.
+        */
+        if (hitStopDecision.ShouldEmit) {
+            if (hitStopDecision.IsKill) {
+                LastKillHitStopSeconds = hitStopDecision.Seconds;
+                LastKillHitStopKind = hitStopDecision.Kind;
+            }
+            requestHitStop(hitStopDecision.Seconds, chAnimCtrl, attackerAnimCtrl, hitStopDecision.Kind);
+            Debug.Log($"[HitStopProbe] rdfId={rdfId} lookupKey={lookupKey} kind={hitStopDecision.Kind} seconds={hitStopDecision.Seconds:F3} isKill={hitStopDecision.IsKill} isBossKill={hitStopDecision.IsBossKill} damage={hitStopDecision.Damage} hp={hp} prevHp={(hitStopDecision.HadPreviousHp ? hitStopDecision.PreviousHp : -1)}");
+        } else if (hitStopDecision.DuplicateSuppressed) {
+            Debug.Log($"[HitStopProbe] duplicateSuppressed rdfId={rdfId} lookupKey={lookupKey} lastEmittedRdfId={hitStopDecision.LastEmittedRdfId} hp={hp} cd={cd}");
+        }
+
         return true;
+    }
+
+    private static bool isNoOpForFrozenPose(CharacterState state) {
+        // Frozen keeps the Atked1 hit pose for the whole debuff, including the simulation's BlownUp1 ->
+        // LayDown1 -> GetUp1 knock-down chain; only death/transform states take over the animation.
+        return CharacterState.Dying == state
+            || CharacterState.Dimmed == state
+            || CharacterState.Awaking == state;
+    }
+
+    private void hideParalyzeVfxForNextRdf() {
+        foreach (var entry in paralyzeVfxByLookupKey.Values) {
+            if (null != entry.gameObject && entry.gameObject.activeSelf) {
+                entry.gameObject.SetActive(false);
+            }
+        }
+    }
+
+    private void clearParalyzeVfxCache() {
+        foreach (var entry in paralyzeVfxByLookupKey.Values) {
+            if (null != entry && null != entry.gameObject) Destroy(entry.gameObject);
+        }
+        paralyzeVfxByLookupKey.Clear();
+    }
+
+    private void showParalyzeVfx(ulong lookupKey, GameObject victimGameObject, CharacterConfig chConfig, float wx, float wy, int rdfId) {
+        if (!paralyzeVfxByLookupKey.TryGetValue(lookupKey, out ParalyzeVfxEntry entry) || null == entry || null == entry.gameObject) {
+            if (null != entry) paralyzeVfxByLookupKey.Remove(lookupKey);
+            entry = buildParalyzeVfx(lookupKey);
+            paralyzeVfxByLookupKey[lookupKey] = entry;
+        }
+        if (!entry.gameObject.activeSelf) entry.gameObject.SetActive(true);
+
+        // Shallow band: 1/3 of the old full-height span and 2/3 of the old horizontal spread, centred on the victim's
+        // capsule (whose downsync position is at the feet, so the capsule center is halfHeight + radius above it).
+        float radius = Mathf.Max(0.24f, chConfig.CapsuleRadius) * PARALYZE_VFX_WIDTH_SCALE;
+        float capsuleHalfHeight = chConfig.CapsuleHalfHeight + chConfig.CapsuleRadius;
+        float fullHeight = Mathf.Max(0.42f, capsuleHalfHeight) * 2f * PARALYZE_VFX_HEIGHT_SCALE;
+        float bottomY = wy + capsuleHalfHeight - 0.5f * fullHeight;
+        float z = victimGameObject.transform.position.z;
+        for (int arc = 0; arc < entry.arcs.Length; ++arc) {
+            LineRenderer line = entry.arcs[arc];
+            if (null == line) continue;
+            float baseX = wx + (arc - 1) * radius;
+            for (int p = 0; p < PARALYZE_VFX_POINT_COUNT; ++p) {
+                float t = p / (float)(PARALYZE_VFX_POINT_COUNT - 1);
+                uint h = (uint)(rdfId * 73856093) ^ (uint)((int)(lookupKey & 0x7fffffffUL) * 19349663) ^ (uint)(arc * 83492791 + p * 2654435761u);
+                h ^= h >> 16;
+                h *= 0x7feb352du;
+                h ^= h >> 15;
+                float noise = ((h & 0xffffu) / 65535f) - 0.5f;
+                float zig = (0 == p || PARALYZE_VFX_POINT_COUNT - 1 == p) ? 0f : noise * radius * 2.1f;
+                float x = baseX + zig + (arc - 1) * radius * 0.22f * Mathf.Sin(rdfId * 0.25f + p);
+                line.SetPosition(p, new Vector3(x, bottomY + t * fullHeight, z));
+            }
+        }
+    }
+
+    private ParalyzeVfxEntry buildParalyzeVfx(ulong lookupKey) {
+        if (null == paralyzeVfxMaterial) {
+            var shader = Shader.Find("MonsterInsight/SpriteBright");
+            if (null == shader) shader = Shader.Find("Sprites/Default");
+            paralyzeVfxMaterial = new Material(shader);
+        }
+        var entry = new ParalyzeVfxEntry {
+            gameObject = new GameObject("ParalyzeVfx_" + lookupKey),
+            arcs = new LineRenderer[PARALYZE_VFX_ARC_COUNT]
+        };
+        entry.gameObject.transform.SetParent(underlyingMap.transform, false);
+        for (int i = 0; i < entry.arcs.Length; ++i) {
+            /*
+            Unity allows only ONE Renderer (LineRenderer included) per GameObject: a second
+            "AddComponent<LineRenderer>" on the same object returns null and logs
+            "already added to the game object!", which used to throw an NPE in this loop and abort
+            the rest of the frame's character/bullet updates. Give every arc its own child object.
+            */
+            var arcGo = new GameObject("Arc_" + i);
+            arcGo.transform.SetParent(entry.gameObject.transform, false);
+            var arc = arcGo.AddComponent<LineRenderer>();
+            if (null == arc) continue;
+            arc.useWorldSpace = true;
+            arc.positionCount = PARALYZE_VFX_POINT_COUNT;
+            arc.widthMultiplier = 0.045f;
+            arc.numCapVertices = 2;
+            arc.numCornerVertices = 2;
+            arc.sharedMaterial = paralyzeVfxMaterial;
+            arc.sortingLayerName = "Character";
+            arc.sortingOrder = 32000 + i;
+            arc.startColor = new Color(1f, 0.84f, 0.18f, 0.85f);
+            arc.endColor = new Color(1f, 0.96f, 0.55f, 0.25f);
+            arc.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            arc.receiveShadows = false;
+            entry.arcs[i] = arc;
+        }
+        return entry;
     }
 
     public bool isGameObjPositionWithinCamera(in Vector3 positionHolder) {
@@ -1995,8 +2608,13 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     }
 
     public void pauseAllAnimatingCharacters(bool toPause) {
-        iptmgr.gameObject.SetActive(!toPause);
-        for (int k = 0; k < roomCapacity; k++) {
+        if (null != iptmgr) iptmgr.gameObject.SetActive(!toPause);
+        setCharacterAnimationsPaused(toPause);
+    }
+
+    /// <summary>Pauses/unpauses the character animators without changing "iptmgr" visibility.</summary>
+    protected void setCharacterAnimationsPaused(bool toPause) {
+        for (int k = 0; k < roomCapacity && k < rdfHolder.Players.Count; k++) {
             var player = rdfHolder.Players[k];
             var playerUd = APP_CalcPlayerUserData(player.JoinIndex);
             var chConfig = PbCharactersOverride.Instance.getUnderlying()[player.Chd.SpeciesId];

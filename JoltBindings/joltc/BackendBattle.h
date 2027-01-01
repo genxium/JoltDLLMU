@@ -153,10 +153,18 @@ protected:
 };
 
 /*
-The "ifdBufferLock" will be managed on C# side because "sending IfdBatchSnapshot to BlockingCollection<ArraySegment<byte>> playerWsDownsyncQue" should be protected by "ifdBufferLock"
-- "OnBattleCmdReceived" should be on C#
-- "markConfirmationIfApplicable" & "produceIfdBatchSnapshot" should be on C++
-- "inactiveMask" should be maintained by C#/OnPlayerXxx callbacks
+BackendBattle is the authoritative-server battle; C# "backend/jtbattlesrv/Battle/Room.cs" owns its
+cross-thread ordering:
+- "OnBattleCmdReceived" runs on concurrent WS/UDP threads and takes "inputBufferLock" around
+  "BACKEND_OnUpsyncSnapshotReqReceived"; "battleMainLoop" takes "inputBufferLock" around
+  "BACKEND_MoveForwardLcacIfdIdAndStep".
+- "joinerLock" covers the join/dismiss lifecycle, but "BACKEND_ResetStartRdf" and "APP_ClearBattle" run
+  after it is released, so their ordering relies on room state/lifecycle rather than "joinerLock".
+- Peer inactivity is maintained by C# through "APP_TrySetPeerInactive"/"APP_TryClearPeerInactive"/
+  "APP_ClearAllPeerInactive"; "FrontendBattle" transitions are main-thread only.
+
+There is no native transaction: "peerInactiveStates" and "inactiveJoinMask" are separate atomics, so keep
+one writer at a time; a second concurrent writer can leave them transiently disagreeing.
 */
 
 #endif

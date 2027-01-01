@@ -1,7 +1,29 @@
 ---
 name: jolt-dllmu
-description: Use when planning or modifying C++ core game logic in the JoltDLLMU project, primarily JoltBindings/joltc/BaseBattle.cpp/.h. The dynamics are rollback-netcode-compatible and must respect Jolt job-system barriers in BaseBattle::CalcSingleStep, order-insensitive collision handling inside those jobs, atomic-counter indexing, and the batchPutIntoPhySysFromCache / batchNonContactConstraintsSetupFromCache / batchRemoveFromPhySysAndCache rollback-state cycle plus BaseBattle::Clear() for reuse. Protobuf repeated fields (RenderFrame players/npcs/bullets/pickables) may only be grown by single-threaded code; parallel jobs must write preallocated slots by index. Build with the project scripts and run CppTests, never protoc/cmake directly. Battle objects are reused across matches, so any member reset by neither ResetStartRdf nor Clear() leaks into the next battle (the inactiveJoinMask precedent).
-whenToUse: Before planning or making any change to JoltDLLMU C++ game logic, especially BaseBattle.cpp, its threading/barrier structure, collision handling, anything that spawns bullets/NPCs/pickables/traps/triggers into a RenderFrame, the batch cache cycle, Clear(), or when adding/auditing per-battle fields and ResetStartRdf/Clear() reset coverage.
+description: >-
+  Use when planning or modifying JoltDLLMU core game logic or its Steam P2P netcode layer. C++ side:
+  BaseBattle.cpp/.h and derived battle classes, rollback-compatible dynamics, Jolt job-system barriers in
+  BaseBattle::CalcSingleStep, order-insensitive collision handling, atomic-counter indexing, the
+  batchPutIntoPhySysFromCache / batchNonContactConstraintsSetupFromCache / batchRemoveFromPhySysAndCache cycle
+  plus Clear() reuse, protobuf preallocation rules, and CppTests builds. Also covers the C#-side Steam P2P
+  battle-clock skew/resync brake, native peer-inactive reason state, owner reference-snapshot delivery, and
+  rejoin lifecycle in SteamOnlineMapController and SteamP2PSessionManager, plus the arena Reflecting Pool wish
+  command timing and close-ack latch (ReflectingPoolInputTiming, ReflectingPoolCloseAckPolicy,
+  BattleInputManager.GetEncodedInput/takePendingShopCommandBits). Battle objects are reused across matches, so
+  any member reset by neither ResetStartRdf nor Clear() leaks into the next battle (the inactiveJoinMask
+  precedent).
+whenToUse: >-
+  Before planning or making any change to JoltDLLMU C++ game logic — especially BaseBattle.cpp,
+  threading/barrier structure, collision handling, anything that spawns bullets/NPCs/pickables/traps/triggers
+  into a RenderFrame, the batch cache cycle, Clear(), or per-battle fields and ResetStartRdf/Clear() reset
+  coverage — and before touching SteamOnlineMapController's timer/resync/peer-availability state, RejoinRefRdf
+  or ownerSignalSend reference broadcasts, or SteamP2PSessionManager's suspected-disconnecting records, native
+  peer-inactive reason transitions, ClearAllPeerInactive, and rejoin/session paths. Also use before editing
+  ReflectingPoolInputTiming.cs, BattleInputManager.takePendingShopCommandBits,
+  AbstractJoltMapController.isReflectingPoolCloseAckPending/armReflectingPoolCloseAck, or
+  useArenaReflectingPoolRehearsal; when a wish choice/cancel appears 2 RDF early/late, reopens the card, or logs
+  "close command not visible at target rdfId"; or when a proposed change would replace the generating-IFD shift
+  with (preStepTimerRdfId + inputDelayFrames) >> inputScaleFrames.
 ---
 
 # JoltDLLMU core game logic (BaseBattle)
@@ -10,6 +32,12 @@ Rollback-netcode-compatible game dynamics. Most C++ core logic lives in
 `JoltDLLMU/JoltBindings/joltc/BaseBattle.cpp` and its header
 `JoltDLLMU/JoltBindings/joltc/BaseBattle.h`, with derived classes
 `FrontendBattle.cpp` / `BackendBattle.cpp` in the same directory.
+
+The Steam P2P layer — battle-clock skew/resync, peer availability, owner reference-snapshot delivery
+and rejoin — is documented in the "Steam P2P battle-clock skew, resync, and peer availability" section
+below. Its C# logic lives in `SteamOnlineMapController.cs` and `SteamP2PSessionManager.cs`; the
+peer-inactive storage/API is in `BaseBattle.h`/`joltc_api.h`, with the C# reason table in
+`JoltCSharpBindings.cs`.
 
 ## Hard constraints (do not violate)
 
@@ -160,6 +188,17 @@ Rollback-netcode-compatible game dynamics. Most C++ core logic lives in
     still claiming a removed field is synced), and don't restyle unrelated
     untouched comments (`ai-comment-markers`).
 
+11. **Never store a per-character/per-NPC scope object on a shared vision
+    reaction object.** `globalNpcReactionMap` holds one `BaseNpcReaction` per
+    species, shared by all NPCs of that species and called from parallel
+    `postPhysicsUpdateMTBarrier1` jobs. Keep the reaction object stateless for
+    per-pass results; store them per NPC `ud` in `BaseBattle` transient state
+    (e.g. `NpcVisionBulletResult` / `transientUdToNpcVisionBulletResult`,
+    prepopulated in `batchPutIntoPhySysFromCache`, cleared in
+    `batchRemoveFromPhySysAndCache`, `ResetStartRdf(WsReq*)`, and `Clear()`).
+    Do not substitute thread-local storage or add locks/atomics just to mask the
+    shared-object scope: the scope belongs to the NPC, not the job thread.
+
 ## File map
 
 | Purpose | Path |
@@ -171,7 +210,7 @@ Rollback-netcode-compatible game dynamics. Most C++ core logic lives in
 | Collision filter base | `JoltDLLMU/JoltBindings/joltc/BaseBattleCollisionFilter.h` |
 | Clean script | `JoltDLLMU/clean_all_build_install.sh` |
 | Build+install script | `JoltDLLMU/build_and_install_all.sh` |
-| Tests | `JoltDLLMU/JoltBindings/CppTests/` (major binary under `cmakeout/win64/FrontendTest.dir/`) |
+| Tests | `JoltDLLMU/JoltBindings/CppTests/` (built binaries: `JoltBindings/cmakeout/win64/<Debug\|Release>/FrontendTest.exe`, `BackendTest.exe`, `RingBufferMtTest.exe`) |
 
 ## Code map (line refs are snapshots — re-verify with grep before editing)
 
@@ -196,10 +235,75 @@ To re-locate cheaply:
 ## Build & test
 
 1. Clean: `./clean_all_build_install.sh`
-2. Build+install: `./build_and_install_all.sh Debug` (use `Release` only when
-   explicitly asked; the script takes exactly one build-type argument).
-3. Default test cases live in `JoltDLLMU/JoltBindings/CppTests/`; the major one
-   is the Frontend test under `JoltDLLMU/JoltBindings/cmakeout/win64/FrontendTest.dir/`.
+2. Build+install: `./build_and_install_all.sh Debug --with-tests` (use `Release`
+   only when explicitly asked). Since commit `2d485a17` tests are **not built by
+   default**: without `--with-tests`, `build_and_install_joltc.sh` sets
+   `WITH_TESTS=0` and runs `cmake --build ... --target joltc` only.
+   `--with-tests` must come **after** the build type and builds `BackendTest`,
+   `FrontendTest` and `RingBufferMtTest` into
+   `JoltBindings/cmakeout/win64/<Debug|Release>/`.
+3. `cmakeout/win64/Debug/` may be absent until a Debug `--with-tests` build is
+   run (a clean or a Release-only configure leaves it empty/absent). Redirecting
+   to `build_and_install_joltc.sh Debug win64 --with-tests` skips the host C#
+   stage but still installs the Debug DLL to `UnityPackageOutput`.
+4. **Post-build install caveat:** every build script run copies the freshly
+   built `joltc.dll` / `joltc.lib` into
+   `UnityPackageOutput/Runtime/Plugins/`, including Debug builds (Debug DLL
+   ~19 MB vs Release ~4.5 MB; `cmakeout/win64/configure.stamp` records the last
+   configured type). After a Debug build/test pass, re-run
+   `./build_and_install_all.sh Release` (optionally `--with-tests`) so the
+   tracked Unity DLL stays Release; confirm with a hash comparison against
+   `JoltBindings/cmakeout/win64/Release/joltc.dll`.
+5. Run tests directly from their output folder (they read `PrimitiveConsts.pb`
+   and `ConfigConsts.pb` from beside the exe):
+- `JoltBindings/cmakeout/win64/<Debug|Release>/FrontendTest.exe` (major
+  suite; Release currently runs 103 TestCases (0..102) + LeakDetection in ~5 s)
+   - `.../BackendTest.exe`, `.../RingBufferMtTest.exe`
+   - Debug keeps `JPH_ASSERT` live and exits with `0x80000003` on a tripped
+     assert. Resolve the crash dump with
+     `llvm-symbolizer.exe --obj=<exe> 0x<preferred-base+rva>` (or the PDB) to
+     get the source line. As of 12-28 HEAD, Debug `FrontendTest` aborts at the
+     end-of-test assert in `runTestCase14` (`Test.cpp`: `0 != p2BlownUpByChargedCannonRdfId`)
+     while Release passes 91/91; do not mistake that pre-existing gameplay
+     state assert for a regression in an unrelated Jolt change.
+
+## Ground reattachment subshape ID (`JPH::CompoundShape::GetMaterial` crash)
+
+Symptom (Release playtest, 2026-12-28): `0xC0000005` in `joltc.dll`, minidump
+reports a read at `0xFFFFFFFFFFFFFFFF`; native stack
+`JPH::CompoundShape::GetMaterial` <- `JPH::BodyInterface::GetMaterial` <-
+`BaseBattle::stepSingleChdState` <- `BaseBattle::CalcSingleStep` <-
+`FrontendBattle::Step`. The player was falling onto a slope in `OfflineMapScene`
+and transitioned `InAirIdle2ByJump -> Walking` just before the crash.
+
+- **Cause:** the `(walkingUpSlope || walkingDownSlope) && isFreeForGroundReattachment(...)`
+  fallback in `stepSingleChdState` reassigns `newGroundBodyID` from
+  `currChd.ground_ud()` (the `transientUdToBodyID` / `staticColliderUdToBodyID`
+  lookup) but still passed this rdf's `collector.mGroundBodySubShapeID` to
+  `SetGroundBodyID` and `GetMaterial`. A fresh collector has
+  `mGroundBodySubShapeID == SubShapeID()` (`cEmpty == 0xFFFFFFFF`) when it
+  accepted no ground hit, or the id belongs to a different body.
+  Jolt's `CompoundShape::GetMaterial` only `JPH_ASSERT`s
+  `idx < mSubShapes.size()` (compiled out in Release) and indexes
+  `mSubShapes[idx].mShape`, so the stale id is an out-of-bounds pointer
+  dereference. The same pattern exists in `JoltDLLMU v0.2.1` (latent,
+  data-dependent: needs the saved ground body to be a `CompoundShape` whose
+  subshape layout makes the decoded index out of range).
+- **Fix (commit `1383a01f`):** carry a local `newGroundBodySubShapeID` beside
+  `newGroundBodyID`. While traversing the contact holder, capture
+  `peerSubShapeID`/`peerBodyID` for records whose `udRhs == currChd.ground_ud()`
+  (best up-dot, tie-break on smaller subshape id so the pick is independent of
+  holder traversal order). In the reattachment branch use that captured id only
+  when `prevGroundBodyID == newGroundBodyID`; otherwise mark it unknown and
+  pass `PhysicsMaterial::sDefault` instead of calling `GetMaterial`. Use the
+  same `newGroundBodySubShapeID` for both `SetGroundBodyID` and `GetMaterial`.
+- **Traps:** do not go back to `collector.mGroundBodySubShapeID` at the
+  copy-results site. `single->GetGroundSubShapeID()` cannot supply the previous
+  rdf's id either: `batchRemoveFromPhySysAndCache` resets every pooled
+  character collider to invalid body/empty subshape before the next rdf.
+  Jolt's `mGroundBodySubShapeID` / `mGroundMaterial` are stored on the
+  `JPH::Character` but never read by this simulation (`UpdateGroundState` has
+  no callers), which is why defaulting the material is behaviour-preserving.
 
 ## Design notes and gotchas (from header comments)
 
@@ -216,6 +320,15 @@ To re-locate cheaply:
   `FrontendTest/runTestCase11` fails on rollback-chasing character alignment.
   The root cause is documented as UNKNOWN — don't "simplify" it away.
 
+- Frontend input encoding is **forward-only on purpose**: `GetEncodedInput(timerRdfId)`
+  drains the one-shot ReflectingPool wish bits in `BattleInputManager`, but the
+  networked FixedUpdate calls it once per forward `timerRdfId`. Rollback/chase
+  replays natively from `ifdBuffer` (`FrontendBattle::ChaseRolledBackRdfs`,
+  `regulateCmdBeforeRender`), `handleIncorrectlyRenderedPrediction` rewinds only
+  `chaserRdfId` (never `timerRdfId`), and `OnDownsyncSnapshotReceived` only drags
+  the timer forward. Do not add a re-encode path for a rewound rdf; see
+  [reflecting-pool-timing.md](reflecting-pool-timing.md).
+
 - `JPH::Character` is used instead of `JPH::CharacterVirtual` deliberately:
   efficient Constraint & ContactConstraint calculation in `PhysicsSystem` with
   a `CollisionUdHolder_ThreadSafe` collector in `OnContactCommon`, then per-
@@ -229,6 +342,39 @@ To re-locate cheaply:
   `BlackShooter2NpcReaction` override use `aimingQ * offenderEffQ` for the
   tapered-cylinder transform and its offset. Keep `visionDirection` facing-based
   for reaction/movement logic; only the collider follows the aim rotation.
+
+- **Lock-change grace:** `NpcCharacterDownsync.last_lock_changed_rdf_id` is
+  written by `BaseBattle` whenever `locking_on_ud` changes, and
+  `BaseNpcReaction::applyLockChangeGrace` (called from both the base and
+  BlackShooter2 post-step loops) holds the incumbent target for
+  `LOCK_CHANGE_GRACE_RDF_CNT` (30) rdfs while it is alive. The reaction is
+  skipped while an NPC turns, and the aim-oriented vision cone can otherwise
+  re-target the opposite side on every half-turn. Dead/removed incumbents are
+  not protected and target switching is free again after the window. Keep
+  `ClearNpcChd`, `CopyNpcChd` and `AssertNearlySame` in step with the field.
+
+- **Shared vision-reaction singleton scope check:** `globalNpcReactionMap` is
+  keyed by species, not by NPC. If a reaction needs per-character scope (for
+  example `visionOppoBulletUd` / `visionOppoAnyBulletUd` from one vision pass),
+  never put it on `BaseNpcReaction`. Store it as per-NPC state keyed by the
+  NPC's `ud` in the owning `BaseBattle` (for NPC vision results:
+  `NpcVisionBulletResult` in `transientUdToNpcVisionBulletResult`, accessed
+  through the `BaseBattleCollisionFilter` accessor), prepopulate/reset it in the
+  single-threaded `batchPutIntoPhySysFromCache`, write only from that NPC's own
+  job, and clear it in `batchRemoveFromPhySysAndCache`, `ResetStartRdf(WsReq*)`,
+  and `Clear()`. A thread-local or a lock/atomic around a field on the shared
+  reaction object does not fix the scope mismatch.
+
+- **One vision-hit aggregator:** both `BaseNpcReaction::extractKeyEntitiesInVision`
+  and the BlackShooter2 copy use `BaseNpcVisionHitAggregator` (BaseNpcReaction.h).
+  `reportOppoBulletCandidates` is the only per-pass switch inside the class: true on
+  the base path (fills `NpcVisionBulletResult.oppoBulletUd` /
+  `oppoAnyBulletUd` through the `isVisionOppo*BulletCandidate` hooks; consumed by
+  DemonFireSlime's LeapSlam counter), false on the BlackShooter2 path, which has no
+  such outputs. Bullets are still evaluated by the `UDT_BL` branch in both passes.
+  `ignoreSlipJumpablePlatforms` is set by each caller: the base virtual
+  `shouldIgnoreSlipJumpablePlatformsInVision` (Acrobat1 true) vs. BlackShooter2's
+  species check (`blackshooter2` only, so DefenseTower1 keeps false).
 
 - `CharacterPartConfig` has two independent labels: `kind` (`CPK_HURTBOX` /
   `CPK_SHIELD` / `CPK_TERRAIN_ONLY`) controls collision behavior, while
@@ -278,6 +424,38 @@ To re-locate cheaply:
   clip length decides `HitAnimRdfCnt`, and the importer's trimmed rect-center
   pivot plus its canvas-proportional prefab-root offset are what silently make
   a VFX drift, explode in size, or end early.
+- **A character standing on another character must not inherit its velocity.**
+  `processDelayedBulletSelfVel` adds `currChd.ground_vel_x/y` to the
+  self-lock; when `isCharacterGroundUd(currChd.ground_ud())` those must be
+  treated as 0. Otherwise a self-locked move that lands on its knocked-back
+  victim (e.g. FireDemon LeapSlam's Descending hit) is dragged sideways with
+  the victim because its "ground" is a character body, not a moving platform.
+  `PseudoKinematicFactor` only scales Jolt contact impulse, not this explicit
+  ground-velocity write, so raising it to 1.0 does not prevent the drag.
+- **Sentinel-recovery impact skills must hand over their timers.** On
+  GroundImpact/WallImpact the recovery is cut from `Skill.recovery_frames` to
+  `CooldownFrames`. When the bullet's `active_frames == magic_rdf_cnt_infinite`:
+  - if the bullet sets `OmitSoftPushback`, set `frames_to_omit_soft_pushback`
+    to the new cooldown (it was armed from `Skill.recovery_frames`, so this
+    keeps the omission for the whole post-impact recovery);
+  - if `startup_invincible_frames == active_frames` (Wolverine1Summon1's windup
+    has both at the sentinel; the field is an int32, not a bool), re-anchor
+    `frames_invincible` to the new cooldown instead of subtracting the recovery
+    shift: it was armed from `startup_invincible_frames`, so the recovery delta
+    would overshoot by StartupFrames + CooldownFrames and end invincibility
+    before the cooldown does.
+
+  Finite `active_frames` keep the existing handling. FireDemon LeapSlam sets
+  `OmitSoftPushback` on its shared Melee base hit for body-push immunity during
+  the leap; the Descending hit still damages and knocks back the victim through
+  the separate Bullet-vs-character path. Remaining risk: `grantDodgeFrames`
+  takes `max(frames_invincible, frames_to_omit_soft_pushback, configuredDodge)`,
+  so a dodge in a skill holding a sentinel timer can propagate the sentinel;
+  tracked in `AddictiveDesign/backlog.md`. The `OmitSoftPushback` handover is
+  covered by `FrontendTest` `TestCase102` (BladeGirl DiverImpact with
+  `OmitSoftPushback` enabled in the in-memory config): it checks
+  `fospAtLand == CooldownFrames` and a countdown in lockstep with
+  `frames_to_recover`.
 - **`reusedBattle->Clear()` must never precede `theAllocator->Reset()`.** Symptom
   of getting it wrong: a full `FrontendTest.exe` run dies partway with
   `debug_heap.cpp(996): Assertion failed: __acrt_first_block == header` (hidden
@@ -520,142 +698,9 @@ them as live frames. `Step()` either simulates forward and overwrites each gap
 with `CopyRdf` when it becomes `nextRdf`, or takes the snatched target copied
 from `ref_rdf`, while the gap is reused only after a later `DryPut()`.
 
-## Time-complexity / allocation audit of a diff
+## Audit recipes
 
-Run this before calling any engine change done, and whenever asked "did
-something get slower?" or "did HEAD add complexity over the remote tip?".
-The question to answer is not "is this line fast?" but **"what does this line
-multiply by, per RenderFrame?"**.
-
-1. **Scope the diff against the remote tip of the current branch**, not against
-   the previous local commit (that hides stacked local work):
-
-   ```bash
-   git fetch origin
-   git log --oneline origin/$(git rev-parse --abbrev-ref HEAD)..HEAD
-   git diff --stat origin/$(git rev-parse --abbrev-ref HEAD)..HEAD -- JoltDLLMU/JoltBindings/joltc
-   git diff origin/$(git rev-parse --abbrev-ref HEAD)..HEAD -- JoltDLLMU/JoltBindings/joltc | grep '^+'
-   ```
-
-   Keep the vendored `JoltDLLMU/joltphysics_v5.3.0/` out of the comparison
-   unless a Jolt patch was intentional; a diff there is almost always a
-   re-extraction, not a change.
-
-2. **Classify every added hunk by its execution site.** This is the whole
-   audit; a line's cost is its own cost times its site's multiplicity:
-
-   | site | multiplicity | typical budget |
-   |---|---|---|
-   | `BaseBattle::CalcSingleStep` body, `BaseBattle::Clear` | per rdf | tens of ns |
-   | `stepSingleChdState`, `postStepSingleChdStateCorrection` (barrier-1 jobs) | per character per rdf | a few ns |
-   | holder traversal / `CharacterContactPushbackCollector::AddHit` | per contact entry per character per rdf | single-digit ns |
-   | `BaseBattle::OnContactCommon` | per body-pair manifold per rdf (multi-threaded) | single-digit ns, no locks |
-   | `batchPut/NonContactSetup/RemoveFromPhySysAndCache` | per rdf, single-threaded | hundreds of ns |
-
-3. **Grep the added lines for the red flags**, then judge each hit against the
-   table above:
-
-   ```bash
-   git diff origin/HEAD..HEAD -- JoltDLLMU/JoltBindings/joltc | grep '^+' | grep -nE \
-     'new |malloc|free\(|push_back|emplace|reserve\(|insert\(|erase\(|\.clear\(\)|ClearAndKeepMemory|\
-   std::unordered|JPH::Unordered|LockFreeHashMap|std::sort|std::string|ostringstream|\
-   find\(|count\(|\.at\(|GetTransformedShape|CollideShape|CastShape|GetWorldSpaceBounds|Debug::Log'
-   ```
-
-   - `new`/container growth/**any `std::unordered_*` clear+insert** in a per-rdf
-     site is a defect: `std::unordered_set::clear()` frees one node per element
-     and each `insert` allocates one, i.e. two heap operations per entry per
-     frame. Preallocate (vectors sized in the ctor) or use one contiguous block
-     reset without reallocating (for example `JPH::HashTable::ClearAndKeepMemory()`,
-     or Abseil `erase(begin(), end())`).
-     The per-rdf `transientUdTo*` tables use `ReusableHashMap`/`ReusableHashSet`
-     from `joltc/ReusableBattleContainers.h`, thin wrappers over
-     `absl::flat_hash_map` / `absl::flat_hash_set`. Their `clear()` uses
-     `erase(begin(), end())` because Abseil's plain `clear()` releases the backing
-     array at capacity >= 128. Keep them off node-based maps in the frame loop.
-   - a **narrow-phase query** (`GetTransformedShape`, `CollideShape`,
-     `sCollideShapeVsShape`, `CastShape`) in a per-character per-rdf path costs
-     microseconds, not nanoseconds; adding one needs a behavioural justification,
-     and two per rdf for the same character is a smell.
-   - a **map probe chain** (`find` then `at`, or `count` then `at`) per contact
-     entry: ~2 ns each in Release, but multiplied by entries × characters × rdf.
-     Prefer the find-based accessor and hoist it to the caller that already has
-     the data.
-   - `ostringstream`/`Debug::Log`/`string` in a per-rdf path is a hidden
-     allocation storm; keep it behind `#ifndef NDEBUG` **and** behind a runtime
-     env guard, because NDEBUG is inert in this project's Debug build (see
-     below).
-   - a `string` **field on a snapshot message** is worse than one in a hot function:
-     `CopyChd` copies it and the serializer re-emits it on every rdf, for a value that
-     changes once a battle or once per pickup (see hard constraint 9).
-
-4. **Second traversal is a design smell.** If the diff walks
-   `transientUdToCollisionUdHolder` (or any per-character collection) a second
-   time in the same rdf, fold the new work into the existing pass — that is how
-   `1ddd2bde` avoided N extra probes. Two passes are only acceptable when the
-   second one is over a handful of entries and the first cannot produce the
-   value.
-
-5. **Allocation verdict rules.**
-   - per-battle / per-`resetStartRdf` allocation: fine.
-   - per-rdf allocation: must be removed or preallocated.
-   - "one allocation instead of N": still a win, but say which N.
-   - new members: state the bytes per object × object count (holders, characters,
-     bodies) rather than "negligible".
-
-6. **Measure only when the arithmetic says it matters.** This suite is
-   4.3–4.7 s Release (±0.3 s run to run), so anything below ~1 µs/frame cannot be
-   resolved by it; a change needs 5× medians on
-   `cmakeout/win64/Release/FrontendTest.exe` (Release build directory configured
-   against `Protobuf-31.1-Release`) before quoting a number. For allocation
-   claims, count heap operations with a temporary probe instead of timing.
-   `NDEBUG` and `JPH_NO_DEBUG` are defined only for the **non-Debug**
-   configurations (`JoltBindings/CMakeLists.txt:114-145`). A **Debug** build keeps
-   `JPH_ASSERT` live, so the tests' own asserts (e.g. `TestCase71`'s
-   `rayRdfCnt`) can abort the run with exit `0x80000003` while Release
-   passes green: use Release for timing numbers, but treat a Debug run as a real
-   assert pass and always run it before shipping.
-
-7. **Worked example (rejected by behaviour, not by complexity).** A draft added
-   `std::vector<float> penetrationsPerUd` to `CollisionUdHolder_ThreadSafe`, one
-   `float` store per manifold in `OnContactCommon`, and a `float` local in
-   `stepSingleChdState`, to skip the step-C `sCollideShapeVsShape` whenever the
-   collected manifold looked penetrating. Audit: no per-rdf allocation, all O(1)
-   extras (a few ns/character/rdf), one `float` per holder slot — i.e. clean by
-   this procedure. It was still rejected: the value is narrow-phase
-   (pre-solver), so it cannot predict the post-solver gap the query exists to
-   measure, and skipping the correction reintroduced state jitter (4 flaps in
-   `runTestCase69`) and, in one case, a crash. Complexity audits never authorize
-   a behaviour change on their own.
-
-## Release logging audit
-
-Before shipping a JoltDLLMU change, check that diagnostic logging is compiled out
-of Release even when its runtime condition never fired during tests. `NDEBUG` is
-defined for the non-Debug CMake configuration (Release), not the Debug
-configuration, so `#ifndef NDEBUG` removes diagnostics from Release while Debug
-keeps them behind their runtime cap/gate.
-
-- Wrap the whole diagnostic, including `std::ostringstream` and message
-  construction, not only the `Debug::Log(...)` line. An unguarded `ostringstream`
-  is still a per-rdf allocation in Release even if the callback is silent.
-- Current intentional Release output in `joltc` is only the unconditional
-  `std::fprintf(stderr, ...)` in `reportJobException`, which reports a job
-  exception escaping the guarded job lambda. Do not silence that one.
-- `reportPreallocationOverflow` is debug-only in both the logging and assert
-  sense: in Release it is a no-op (apart from `(void)what;`). Do not rely on it
-  producing a Release log.
-- Audit recipe: search non-test `joltc` sources for
-  `Debug::Log|std::cout|std::cerr|printf|fprintf|puts`, then check each hit's
-  preprocessor stack rather than grepping only for `#ifndef NDEBUG` on the same
-  line. Comments, `DebugLog.cpp` itself, `JoltCSharpBindings.cs`'s commented
-  example callback, `CppTests`, and generated/build directories are not runtime
-  call sites.
-- The two precedents that motivated this check: the `[LEDGE TRACE]` block in
-  `BaseBattle::stepSingleChdState` (includes `ostringstream`, `Debug::Log`, and
-  `GetTransformedShape`) and `BaseBattle::reportPreallocationOverflow` were both
-  moved under `#ifndef NDEBUG`. If adding a new diagnostic to either area, keep
-  it inside the guard.
+Before calling an engine change done, run the diff complexity/allocation audit and the Release logging audit — see [audit-recipes.md](audit-recipes.md).
 
 ## Cross-battle stale state (battle objects are reused)
 
@@ -666,10 +711,10 @@ keeps them behind their runtime cap/gate.
 battle is prepared. The client has a single battle object (the frontend `battle`); `BackendBattle`
 lives only in the server's use. A member reset by neither leaks from one match into the next.
 
-Precedent: `inactiveJoinMask` (the C# "peer is disconnected" bit) was zeroed only in the
+Precedent: `inactiveJoinMask` (the C# in-battle "peer is unavailable" bit) was zeroed only in the
 `BaseBattle` constructor — not in `Clear()`, not in `ResetStartRdf`. After a previous
-battle's disconnect (`AddDisconnectedRecord` -> `AddInactiveJoinIndexMask`) the reused
-battle kept the bit, so in the next battle:
+battle's in-battle unavailability (`MarkPeerSettled`/`AddDisconnectedRecord` -> native inactive state)
+the reused battle kept the bit, so in the next battle:
 
 - `getOrPrefabInputFrameDownsync` prefabbed **0** for a live, holding-down peer
   (`prefabbedInputList[k] = 0` in the `inactiveJoinMask` branch) instead of
@@ -680,7 +725,9 @@ battle kept the bit, so in the next battle:
   the ifd-lag read 0 and the real arriving packet be dropped as `alreadyUdpConfirmed`;
 - the host's rendered view flickered `Idle1 <-> CrouchIdle1` for the whole hold.
 
-Fix: `inactiveJoinMask = 0u` in `BaseBattle::ResetStartRdf(WsReq*)`. Do **not** replace
+Current reset: `ResetPeerInactiveState()` clears both the per-peer `peerInactiveStates[]` and
+`inactiveJoinMask` in the constructor, at the top of `BaseBattle::Clear()` (before its early return),
+and in `BaseBattle::ResetStartRdf(WsReq*)`. Do **not** replace
 the inactive branch's prefab 0 with `playerInputFronts` — a genuinely disconnected peer
 must stop being predicted when its last input holds a direction.
 
@@ -712,12 +759,32 @@ Checklist (run before shipping a change that adds a member or touches `Clear()` 
    `bi`/`biNoLock`/`narrowPhaseQueryNoLock`, `antiGravityNorm`/`gravityMagnitude` (config
    consts are uploaded once per scene, not per battle).
 
-A written member in none of the buckets is the stale-state suspect. Flags fed from C# are
-the usual offenders: `SteamP2PSessionManager`'s `disconnectedPeerJoinIndices.Clear()` /
-`ResetP2PSession` / `onLobbyEntered` clear the managed set only, never the native
-`inactiveJoinMask`; any native flag fed from C# also needs a battle reset (the native
-reset in `ResetStartRdf` is the reliable place — `RemoveInactiveJoinIndexMask` no-ops
-outside `ROOM_STATE_IN_BATTLE`).
+A written member in none of the buckets is the stale-state suspect. Flags fed from C# are the usual
+offenders: peer inactivity now lives natively as an opaque per-peer `uint32_t reason` (0 = active) plus
+its derived `inactiveJoinMask`; C# only defines the reason table (`JoltCSharp.PeerInactiveReason`) and
+transitions through `APP_TrySetPeerInactive`/`APP_TryClearPeerInactive`. `ResetP2PSession` and
+`onLobbyEntered` clear C# suspicion and call `SteamOnlineMapController.ClearAllPeerInactive`
+(battle-handle guarded, deliberately not `battleState` gated) so a mid-battle rejoin that uses
+`FRONTEND_DirectSnatch` instead of `ResetStartRdf` does not leave bits or reasons behind. For a new
+battle the native reset in `ResetStartRdf`/`Clear()` remains mandatory. There are no C# availability
+dictionaries and no C# availability lock; native per-peer state and the derived mask are lock-free
+atomics with no native mutex and no C# write lock. Three assumptions keep that safe:
+
+1. **Frontend single writer:** all `FrontendBattle` transitions run on the main thread (receive loops
+   only enqueue snapshots and the main-thread poll performs the recovery clear; P2P send tasks read
+   only the main-thread-published `PeerInactiveSnapshot` and the candidate generation mirror, never
+   the battle handle). That snapshot boundary is deliberate: the best-effort 3 s join can be followed
+   by battle destruction, while deferring destruction would need a Jolt lifecycle epoch/refcount and
+   per-session task isolation. Do not move a clear back into `downsyncSnapshotRecv`/`upsyncSnapshotRecv`
+   or call a transition from a background task.
+2. **Backend ordering belongs to `Room.cs`:** `inputBufferLock` covers command/step calls and
+   `joinerLock` covers join/dismiss lifecycle. `BACKEND_ResetStartRdf` and `APP_ClearBattle` run after
+   `joinerLock` is released, so their ordering relies on room state/lifecycle, not on `joinerLock`.
+3. **No native transaction:** `peerInactiveStates` and `inactiveJoinMask` are separate atomics updated
+   by one writer; a second concurrent writer can leave them transiently disagreeing. Do not add a
+   backend or native write lock for this state; keep the single-writer ordering.
+
+Healthy-path sweep/send use the lock-free mask (one atomic load) before probing any per-peer reason.
 
 Audit recipe: list the fields of the three battle classes, then for each member name diff
 "mentioned in the class's `ResetStartRdf(WsReq*)`", "mentioned in the class's `Clear()`
@@ -725,6 +792,72 @@ Audit recipe: list the fields of the three battle classes, then for each member 
 headers. Known dead declarations (no stale risk, deletable): `BaseBattle::battleDurationFrames`,
 `FrontendBattle::localExtraInputDelayFrames`, `BackendBattle::elongatedBattleDurationFrames`,
 `elongatedBattleDurationFramesShortenedOnce`, `lastForceResyncedRdfId`, `nstDelayFrames`.
+
+## Steam P2P battle-clock skew, resync, and peer availability
+
+The full runbook — timer-gap brake, resync-no-ack settlement, owner reference snapshots, rejoin lifecycle, constants, logs, verification, pitfalls, and file map — is in [steam-p2p-clock-skew.md](steam-p2p-clock-skew.md). Read it before touching those paths.
+
+Key invariants: native `BaseBattle` owns an opaque `uint32_t` inactive reason per peer and derives `inactiveJoinMask`; C# defines the reason numbers in `JoltCSharp.PeerInactiveReason` and transitions only through `APP_GetPeerInactiveMask` / `APP_GetPeerInactiveState` / `APP_TrySetPeerInactive` / `APP_TryClearPeerInactive` / `APP_ClearAllPeerInactive`. `TransportDisconnected` gates sends; `ResyncSettled` keeps sends/`AutoRestartBrokenSession` enabled and is the only reason downsync clears; `suspectedDisconnecting` stays C#-only. `ResetP2PSession`/`onLobbyEntered` call `ClearAllPeerInactive`; `BaseBattle::Clear()`/`ResetStartRdf` reset reasons and mask. Background send loops read a main-thread-published `PeerInactiveSnapshot`, not the native battle handle. `SessionFailure` timeouts arm a low-rate recovery probe serialized as a `WsReq` with `UA_RECOVERY_PROBE` and `seq_no` carrying the candidate generation. It is enqueued into `senderBuffer` and sent on upsync channel 0; the send task `Volatile.Read`s the generation mirror and drops probes whose exact generation no longer matches, and the main-thread upsync poll routes probes before `RemoveDisconnectedRecord`/native parsing. Receipt is candidate-gated and clears only `TransportDisconnected`. Downsync/upsync snapshot bytes and sender queue items reuse `BufferedSnapshot` (pooled 256 KiB/16 KiB slots with the logical length in `BytesCnt`); producers and receivers rent, senders/handlers return, and teardown drains/returns slots before the next battle. The rejoin branch restarts a completed `p2pSessionTask`. A failed `LobbyEnter_t` is ignored only when it is an obsolete auto-rejoin of the current lobby after `DirectSnatch` has already restored `IN_BATTLE`; a failure while `FRONTEND_REJOINING` still reaches `OnRejoinFailed`, and a failed join to a different lobby still raises `OnLobbyEnterUnavailable`.
+
+## Reflecting Pool wish timing and close-ack latch
+
+The full runbook — the generating-vs-delayed IFD timing, `ReflectingPoolInputTiming.ResolveAppliedRdfId`, `ReflectingPoolCloseAckPolicy`'s trigger-window latch and retries, logs, EditMode assertions, and pitfalls — is in [reflecting-pool-timing.md](reflecting-pool-timing.md). Read it before touching `ReflectingPoolInputTiming.cs`, `BattleInputManager.GetEncodedInput`/`takePendingShopCommandBits`, `AbstractJoltMapController`'s close-ack state, `useArenaReflectingPoolRehearsal`, or the input-encode call sites.
+
+Key invariants: the runtime overrides `InputScaleFrames = 1` while `InputDelayFrames` stays 2. A command encoded at pre-step timer `T` enters the generating IFD `g = T >> 1` and is first consumed at `max(T, (g << 1) + 2)`, producing rendered RDF `t_first + 1`; do not use `(T + delay) >> scale` for that mapping (it targets the delayed IFD consumed later). `preStepTimerRdfId` is the native `timerRdfId` read immediately before `UpsertSelfCmd`/`Step`. `GetEncodedInput(T)` drains the one-shot wish bits once per **forward** cursor; rollback/chase replays natively from `ifdBuffer`, so a rewound rdf is never re-encoded. Keep `useArenaReflectingPoolRehearsal => true` on `OnlineMapController`/`SteamOnlineMapController`; Story has its own paused wallet flow.
+
+## Stale value audit (per-rdf fields, ring reuse, transient caches)
+
+Run this whenever a change adds or touches a scalar field on a per-rdf message, a
+`transient*` set/map/vector, or a `Clear()` / `ResetStartRdf()` cache. Ring frames and
+battle objects are physically reused, so a value that was correct when written can
+still be wrong on a later frame or battle. Check every lifecycle transition:
+
+1. **Producer coverage.** Grep every writer (`set_xxx(`) and every spawn path that can
+   produce that kind of entity. A value set in one spawner is complete only if every
+   path of that kind goes through it. Confirm the destination slot is fully cleared
+   before the write (`nextBl->Clear()` and friends). `ClearXxx()` implementations
+   often reset only the terminating id, not every field; do not assume it zeroes a new
+   field.
+2. **Copy/shift coverage.** A new scalar on `Bullet` / `CharacterDownsync` / etc. must
+   survive every copy path: `CopyRdf` (through `CopyBullet` / `CopyChd`),
+   `leftShiftDead*` (which uses `CopyBullet` to compact), snapshot copy, and any other
+   `CopyXxx`. If a path copies field by field, add the field there; if it uses
+   `CopyFrom`, verify that and say so. A missing copy attaches the old slot's value to
+   its neighbour after compaction.
+3. **Reader bounds.** Every read of the field must be inside a loop governed by the
+   count bookkeeper (`i < xxx_count()` / `xxx_cnt()`), or explicitly check the
+   terminating id first. Do not use `< xxx_size()`, index at/after `count`, or read the
+   tail. `ClearXxx()` usually sets only the terminating id, so tail fields can retain
+   values from an earlier ring wrap. Test assertions about the field must be
+   count-gated too: assert the count before reading a slot. Parsers and serializers
+   may see tail entries; gameplay readers must not.
+4. **Rebuild order and early exits.** For a transient set/map rebuilt from `currRdf` in
+   `batchPutIntoPhySysFromCache` (for example a bullet-offender dedupe), verify the
+   previous `batchRemoveFromPhySysAndCache` cleared it before the rebuild, that parallel
+   jobs only read it, and that no early exit in `CalcSingleStep` sits between the
+   rebuild and the clear. A stale dedupe key suppresses a spawn silently and produces
+   no crash.
+5. **Battle-boundary clearing.** For every new transient collection, check both the
+   stop and start boundaries: `Clear()` at stop, and — when cheap and safe — clear at
+   entry of `ResetStartRdf(WsReq*)` before repopulating. This avoids depending on the
+   caller's `Clear()` order. Maps keyed by trap/character ud can retain entries for
+   entities missing from the next map; clearing the whole map at start is usually
+   simpler than deleting only matching keys. Check conditional population too: if a
+   config is skipped on the new battle (for example `provides_damage == 0`), an old
+   entry must not survive in its place.
+6. **Reuse tests.** Extend a CppTest to exercise at least one ring wrap, a
+   `leftShiftDead*` compaction with the new field, and a battle/map reuse where the
+   feature is absent or has a different section count. Assert the count, the field
+   values, and the absence of duplicate spawned entities; keep the
+   `theAllocator->Reset()` before `reusedBattle->Clear()` teardown order.
+
+Worked example: `Bullet.terrain_spike_section_index` is cleared and set by the
+TerrainMelee spawner; `CopyBullet` uses `CopyFrom`, so both `CopyRdf` and
+`leftShiftDeadBullets` carry it; every reader is inside a `bullet_count` loop. The
+associated per-rdf key set is cleared in `batchRemoveFromPhySysAndCache` and
+`Clear()`, while the trap shape map is cleared in `Clear()`. Both new collections are
+also cleared at the entry of `ResetStartRdf(WsReq*)`, so a reset without a prior
+`Clear()` cannot keep old trap shapes or dedupe keys around.
 
 ## Comment text encoding (mojibake)
 

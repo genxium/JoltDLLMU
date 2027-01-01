@@ -254,6 +254,12 @@ bool FrontendBattle::OnDownsyncSnapshotReceived(const DownsyncSnapshot* downsync
 */
             }
 
+            // Accepted generic forced-confirm behavior: any still-unconfirmed local slot (one-shot wish bits are one
+            // case, not a special path) is replaced by the owner's prefabbed copy and frozen below. The late upsync is
+            // dropped as "alreadyTcpConfirmed"; this is input-delivery loss, not RDF divergence, and the wish UI
+            // retries a submitted command.
+            // Only an IFD carrying the open request or a submitted command matters; a zero-input IFD is a native no-op and
+            // cannot close a window that is already open.
             CopyIfd(&refIfd, targetHolder);
             targetHolder->set_confirmed_list(allConfirmedMask);
             
@@ -548,7 +554,8 @@ bool FrontendBattle::ProduceUpsyncSnapshotRequest(int seqNo, int proposedBatchIf
         return false;
     }
 
-    std::vector<uint64> cmdList;
+    auto& cmdList = upsyncCmdListScratch;
+    cmdList.clear();
     cmdList.reserve(batchIfdIdEd - batchIfdIdSt + 1);
     for (int i = batchIfdIdSt; i < batchIfdIdEd; i++) {
         auto ifd = ifdBuffer.GetByFrameId(i);
@@ -637,7 +644,7 @@ bool FrontendBattle::WriteSingleStepFrameLog(int currRdfId, RenderFrame* nextRdf
 }
 
 bool FrontendBattle::Step() {
-    if (!onlineArenaMode && INT_MAX <= timerRdfId+1) {
+    if (!onlineBattleMode && INT_MAX <= timerRdfId+1) {
         // In Offline mode, "timerRdfId" might exceed INT_MAX and thus needs recycling.
         RenderFrame* toRecycleRdf = rdfBuffer.GetLast(); 
         int toUseOrigIfdId = ConvertToDelayedInputFrameId(toRecycleRdf->id());

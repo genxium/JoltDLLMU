@@ -61,8 +61,6 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
         return true;
     }
 
-    protected Vector3 damageDealedPositionHolder = Vector3.zero;
-
     // [Summon] 0-based frame index of the "very dense" peak of "SummonCarrier.aseprite" (f09 out of 25). Used by the
     // "BulletType.Summon" branch below, which must NOT index the clip by "StartupFrames" -- see the note there.
     private const int SUMMON_CARRIER_PEAK_CLIP_FRAME_IDX = 8;
@@ -96,6 +94,17 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
                 clipFrameIdx = SUMMON_CARRIER_PEAK_CLIP_FRAME_IDX + 1 + frameIdxInAnim;
             }
         }
+        // Some HitVfx prefabs have an intentionally empty "Hit" tag (e.g. PistolBullet1);
+        // for a substituted hit VFX, fall back to that prefab's actual impact burst in "Vanishing".
+        if (BulletState.Hit == newState
+            && !String.IsNullOrEmpty(bulletConfig.HitVfxAnimName)
+            && bulletConfig.AnimName == bulletConfig.HitVfxAnimName) {
+            AnimationClip hitClip;
+            if ((!lookUpTable.TryGetValue(BulletState.Hit, out hitClip) || null == hitClip || hitClip.length <= 0f)
+                && lookUpTable.ContainsKey(BulletState.Vanishing)) {
+                clipState = BulletState.Vanishing;
+            }
+        }
 
         if (!lookUpTable.ContainsKey(clipState)) {
             return false;
@@ -122,9 +131,10 @@ public class JoltBulletAnimController : AbstractCacheableAnimNode<Bullet, Bullet
                 damageDealedIndicator.gameObject.SetActive(false);
             } else {
                 damageDealedIndicator.gameObject.SetActive(true);
-                damageDealedIndicator.gameObject.transform.localRotation = spr.transform.localRotation; // To battle rotation induced invisibility.
-                damageDealedPositionHolder.Set(0, ANCHOR_DAMAGE_DEALED_INDICATOR_H + MAX_DAMAGE_INDICATOR_H * Mathf.Clamp01(bullet.FramesInBlState * INV_MAX_DAMAGE_INDICATOR_RDF_CNT), 0);
-                damageDealedIndicator.gameObject.transform.localPosition = damageDealedPositionHolder;
+                // The bullet node turns with "bullet.Q*" (aim angle, facing flip, homing), while this popup is
+                // HUD text: keep it world-upright and rising straight up instead of inheriting that rotation.
+                float indicatorHeight = ANCHOR_DAMAGE_DEALED_INDICATOR_H + MAX_DAMAGE_INDICATOR_H * Mathf.Clamp01(bullet.FramesInBlState * INV_MAX_DAMAGE_INDICATOR_RDF_CNT);
+                damageDealedIndicator.gameObject.transform.SetPositionAndRotation(spr.transform.position + Vector3.up * indicatorHeight, Quaternion.identity);
                 if (0 < bullet.DamageDealed) {
                     damageDealedIndicator.text = ($"-{bullet.DamageDealed}");
                     if (DAMAGE_FONT_COLOR != damageDealedIndicator.color) {

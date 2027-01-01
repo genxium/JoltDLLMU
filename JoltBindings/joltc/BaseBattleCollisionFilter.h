@@ -39,6 +39,15 @@ typedef struct InputInducedMotion {
     }
 } InputInducedMotion;
 
+/*
+Per-NPC scratch for the current NPC vision pass. It lives in BaseBattle's transient per-UD map so
+parallel jobs of the same species never share a reaction object's mutable bullet-candidate result.
+*/
+typedef struct NpcVisionBulletResult {
+    uint64_t oppoBulletUd;
+    uint64_t oppoAnyBulletUd;
+} NpcVisionBulletResult;
+
 class InputInducedMotionStockCache {
 private:
     std::vector<InputInducedMotion> holders;
@@ -97,11 +106,13 @@ typedef struct TrapCacheKey {
     EMotionType motionType;
     bool isSensor;
     ObjectLayer objLayer;
+    bool hasExtraCollidingSections;
+    uint64_t compoundGeometrySignature;
 
-    TrapCacheKey(const uint32_t inTpt, const EMotionType inMotionType, const bool inIsSensor, const ObjectLayer inObjLayer) : tpt(inTpt), motionType(inMotionType), isSensor(inIsSensor), objLayer(inObjLayer) {}
+    TrapCacheKey(const uint32_t inTpt, const EMotionType inMotionType, const bool inIsSensor, const ObjectLayer inObjLayer, const bool inHasExtraCollidingSections = false, const uint64_t inCompoundGeometrySignature = 0) : tpt(inTpt), motionType(inMotionType), isSensor(inIsSensor), objLayer(inObjLayer), hasExtraCollidingSections(inHasExtraCollidingSections), compoundGeometrySignature(inCompoundGeometrySignature) {}
 
     bool operator==(const TrapCacheKey& other) const {
-        return tpt == other.tpt && motionType == other.motionType && isSensor == other.isSensor && objLayer == other.objLayer;
+        return tpt == other.tpt && motionType == other.motionType && isSensor == other.isSensor && objLayer == other.objLayer && hasExtraCollidingSections == other.hasExtraCollidingSections && compoundGeometrySignature == other.compoundGeometrySignature;
     }
 } TP_CACHE_KEY_T;
 
@@ -110,10 +121,12 @@ typedef struct TrapCacheKeyHasher {
         std::size_t seed = 4;
         seed ^= std::hash<float>()(v.tpt) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
         seed ^= std::hash<EMotionType>()(v.motionType) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-        seed ^= std::hash<bool>()(v.isSensor) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-        seed ^= std::hash<ObjectLayer>()(v.objLayer) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-        return seed;
-    }
+    seed ^= std::hash<bool>()(v.isSensor) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= std::hash<ObjectLayer>()(v.objLayer) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= std::hash<bool>()(v.hasExtraCollidingSections) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= std::hash<uint64_t>()(v.compoundGeometrySignature) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    return seed;
+}
 } TrapCacheKeyHasher;
 #define TP_COLLIDER_Q std::vector<TP_COLLIDER_T*>
 
@@ -352,6 +365,8 @@ public:
     std::atomic<uint32_t>       mNextRdfPickableIdCounter = 0;
     std::atomic<uint32_t>       mNextRdfPickableCount = 0;
 
+    std::atomic<uint32_t>       mNextRdfTrapIdCounter = 0;
+
     std::atomic<uint32_t>       mNextRdfTriggerCount = 0;
 
     std::atomic<uint32_t>       mNextRdfDynamicTrapCount = 0;
@@ -395,6 +410,9 @@ public:
     virtual const CharacterDownsync& immutableCurrChdFromUd(uint64_t ud) const = 0;
     virtual CharacterDownsync* mutableNextChdFromUd(uint64_t ud) const = 0;
 
+    // Per-NPC vision-pass result, valid for the current RDF and written only by that NPC's job.
+    virtual NpcVisionBulletResult* mutableNpcVisionBulletResult(uint64_t npcUd) const = 0;
+
     virtual const CharacterDownsync& immutableCurrChdFromUd(uint64_t udt, uint64_t ud) const = 0;
     virtual const CharacterDownsync* immutableCurrChdPtrFromUd(uint64_t udt, uint64_t ud) const = 0;
     virtual CharacterDownsync* mutableNextChdFromUd(uint64_t udt, uint64_t ud) const = 0;
@@ -404,6 +422,8 @@ public:
     }
 
     virtual float calcTerrainPriority(const uint64_t ud, const uint64_t udt, const CharacterDownsync* currChd, const InputInducedMotion* inputInducedMotion) const = 0;
+
+    virtual bool isSlipJumpablePlatform(const uint64_t ud) const = 0;
 
     inline const uint64_t calcPublishingToTriggerUd(const NpcCharacterDownsync& npcChd) {
         return calcTriggerUserData(npcChd.publishing_to_trigger_id_upon_exhausted());
@@ -805,6 +825,14 @@ public:
             && 0 < blConfig->missile_vision_half_height()
             && 0 < blConfig->missile_vision_top_radius()
             && 0 < blConfig->missile_vision_bottom_radius();
+    }
+
+    inline bool isBulletVisionConfigured(const BulletConfig* blConfig) const {
+        return nullptr != blConfig
+            && blConfig->has_vision_size_x()
+            && blConfig->has_vision_size_y()
+            && 0 < blConfig->vision_size_x()
+            && 0 < blConfig->vision_size_y();
     }
 
     virtual void FindTrapConfig(const uint32_t trapSpeciesId, const uint32_t trapId, const std::unordered_map<uint32_t, const TrapConfigFromTiled*> inTrapConfigFromTileDict, const TrapConfig*& outTpConfig, const TrapConfigFromTiled*& outTpConfigFromTiled, const google::protobuf::Map<uint32_t, TrapConfig>& trapConfigs) const = 0;

@@ -1,4 +1,4 @@
-﻿#include "BlackShooter2NpcReaction.h"
+#include "BlackShooter2NpcReaction.h"
 #include "CharacterCollisionCollector.h"
 #include "CollisionLayers.h"
 #include "CollisionCallbacks.h"
@@ -66,30 +66,34 @@ int BlackShooter2NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, 
     rather than "currChd" starts the latch on the firing rdf itself, which is the value that round captured.
     */
     if (0 >= nextChd->frames_to_recover()) {
-        const float xfac = (0 < currChdFacing.GetX()) ? 1.0f : -1.0f;
-        Vec3 aimN(xfac*selfNpcPositionDiffForOppoChUd.GetX(), xfac*selfNpcPositionDiffForOppoChUd.GetY(), 0);
-        const float aimLength = aimN.Length();
-        const float lengthEps = globalPrimitiveConsts->length_eps();
-        if (lengthEps < aimLength) {
-            aimN = aimN / aimLength;
-            const float kSin45 = 0.70710678f;
-            if (kSin45 < std::abs(aimN.GetY())) {
-                aimN = Vec3(0 <= aimN.GetX() ? kSin45 : -kSin45, 0 < aimN.GetY() ? kSin45 : -kSin45, 0);
-            }
-            Quat aimQ;
-            if (aimN.GetX() < 0 && std::abs(aimN.GetY()) <= lengthEps) {
-                aimQ = Quat(0, 0, 1, 0);
-            } else {
-                aimQ = Quat::sFromTo(Vec3(1, 0, 0), aimN);
-            }
-            baseBattleFilter->clampRotatedXAxisToXOYPlane(aimQ);
-            nextChd->set_aiming_q_x(aimQ.GetX());
-            nextChd->set_aiming_q_y(aimQ.GetY());
-            nextChd->set_aiming_q_z(aimQ.GetZ());
-            nextChd->set_aiming_q_w(aimQ.GetW());
-        }
+        clampAimQAtTarget(baseBattleFilter, nextChd, currChdFacing, selfNpcPositionDiffForOppoChUd);
     }
     return newVisionReaction;
+}
+
+void BlackShooter2NpcReaction::clampAimQAtTarget(const BaseBattleCollisionFilter* baseBattleFilter, CharacterDownsync* nextChd, const Vec3& currChdFacing, const Vec3& selfNpcPositionDiffForOppoChUd) {
+    const float xfac = (0 < currChdFacing.GetX()) ? 1.0f : -1.0f;
+    Vec3 aimN(xfac*selfNpcPositionDiffForOppoChUd.GetX(), xfac*selfNpcPositionDiffForOppoChUd.GetY(), 0);
+    const float aimLength = aimN.Length();
+    const float lengthEps = globalPrimitiveConsts->length_eps();
+    if (lengthEps < aimLength) {
+        aimN = aimN / aimLength;
+        const float kSin45 = 0.70710678f;
+        if (kSin45 < std::abs(aimN.GetY())) {
+            aimN = Vec3(0 <= aimN.GetX() ? kSin45 : -kSin45, 0 < aimN.GetY() ? kSin45 : -kSin45, 0);
+        }
+        Quat aimQ;
+        if (aimN.GetX() < 0 && std::abs(aimN.GetY()) <= lengthEps) {
+            aimQ = Quat(0, 0, 1, 0);
+        } else {
+            aimQ = Quat::sFromTo(Vec3(1, 0, 0), aimN);
+        }
+        baseBattleFilter->clampRotatedXAxisToXOYPlane(aimQ);
+        nextChd->set_aiming_q_x(aimQ.GetX());
+        nextChd->set_aiming_q_y(aimQ.GetY());
+        nextChd->set_aiming_q_z(aimQ.GetZ());
+        nextChd->set_aiming_q_w(aimQ.GetW());
+    }
 }
 
 /*
@@ -112,6 +116,132 @@ static bool holdsShotInBarrel(const BaseBattleCollisionFilter* baseBattleFilter,
     return nullptr != activeBlConfig && currChd.frames_in_ch_state() <= activeBlConfig->startup_frames();
 }
 
+/*
+Mirrors "BaseNpcReaction::extractKeyEntitiesInVision" for the BlackShooter2 family. The base pass derives
+"ignoreSlipJumpablePlatforms" from the species through "shouldIgnoreSlipJumpablePlatformsInVision", whereas this
+family passes it in (true for BlackShooter2 only, so DefenseTower1 keeps the base rule), and the shared
+"BaseNpcVisionHitAggregator" has its two opponent-bullet candidate outputs turned off. Every other decision is kept
+identical to the base pass.
+*/
+static void extractKeyEntitiesInVisionForBlackShooter2(int currRdfId, const Vec3& mvIntentionNorm, const Vec3& antiGravityNorm, ReusableHashMap<uint64_t, const Bullet*>& currBulletsMap, const BodyInterface* biNoLock, const NarrowPhaseQuery* narrowPhaseQuery, const BaseBattleCollisionFilter* baseBattleFilter, const CH_COLLIDER_T* selfCollider, const AABox* selfAABB, const BodyID& selfBodyID, const uint64_t selfUd, const CharacterDownsync& currChd, const CharacterConfig* cc, CharacterDownsync* nextChd, const bool cvSupported, const bool cvInAir, const bool cvOnWall, const bool currNotDashing, const bool currEffInAir, const bool currIsFlying, const bool oldNextNotDashing, const bool oldNextEffInAir, const bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, const AABox& visionAABB, const Vec3Arg& effVisionOffsetFromNpcChd, const Vec3Arg& visionNarrowPhaseInBaseOffset, const Vec3Arg& visionDirection, const Shape* effVisionShape, const Mat44& visionCOMTransform, const DefaultBroadPhaseLayerFilter& bplf, const DefaultObjectLayerFilter& olf, uint64_t& outToHandleAllyUd, Vec3& outselfPositionDiffForAllyUd, uint64_t& outToHandleOppoChUd, Vec3& outSelfPositionDiffForOppoChUd, uint64_t& outToHandleOppoBlUd, Vec3& outSelfPositionDiffForOppoBlUd, uint64_t& outToHandleMvBlockerUd, BodyID& outToHandleMvBlockerBodyID, GapToJump& outCurrGapToJump, GapToJump& outMinGapToJump, GapToJump& outCurrGroundMvTolerance, const bool ignoreSlipJumpablePlatforms) {
+    float selfAABBMvIntentionAlignmentMax = selfAABB->mMax.Dot(mvIntentionNorm);
+    float selfAABBMvIntentionAlignmentMin = selfAABB->mMin.Dot(mvIntentionNorm);
+    if (selfAABBMvIntentionAlignmentMax < selfAABBMvIntentionAlignmentMin) {
+        std::swap(selfAABBMvIntentionAlignmentMax, selfAABBMvIntentionAlignmentMin);
+    }
+
+    float selfAABBAntiGAlignmentMax = selfAABB->mMax.Dot(antiGravityNorm);
+    float selfAABBAntiGAlignmentMin = selfAABB->mMin.Dot(antiGravityNorm);
+    if (selfAABBAntiGAlignmentMax < selfAABBAntiGAlignmentMin) {
+        std::swap(selfAABBAntiGAlignmentMax, selfAABBAntiGAlignmentMin);
+    }
+
+    float selfAABBVisionAlignmentMax = selfAABB->mMax.Dot(visionDirection);
+    float selfAABBVisionAlignmentMin = selfAABB->mMin.Dot(visionDirection);
+    if (selfAABBVisionAlignmentMax < selfAABBVisionAlignmentMin) {
+        std::swap(selfAABBVisionAlignmentMax, selfAABBVisionAlignmentMin);
+    }
+
+    float bestVisionAlignmentForOppo = FLT_MAX;
+    float bestVisionAlignmentForAlly = FLT_MAX;
+    float bestVisionAlignmentForMvBlocker = FLT_MAX;
+
+    const Vec3 lhsPos = selfCollider->GetPosition(false); 
+    const Vec3 lhsCOMPos = selfCollider->GetCenterOfMassPosition(false);
+ 
+    const BodyID& groundBodyID = cvSupported ? selfCollider->GetGroundBodyID() : BodyID();
+
+    float groundAABBMvIntentionAlignmentMax = 0;
+    float groundAABBMvIntentionAlignmentMin = 0;
+    float groundAABBAntiGAlignmentMax = 0;
+    float groundAABBAntiGAlignmentMin = 0;
+    float groundAABBVisionAlignmentMax = 0;
+    float groundAABBVisionAlignmentMin = 0;
+    if (!groundBodyID.IsInvalid()) {
+        const TransformedShape& groundTransformedShape = biNoLock->GetTransformedShape(groundBodyID);
+        const AABox& groundAABB = groundTransformedShape.GetWorldSpaceBounds();
+        groundAABBMvIntentionAlignmentMax = groundAABB.mMax.Dot(mvIntentionNorm);
+        groundAABBMvIntentionAlignmentMin = groundAABB.mMin.Dot(mvIntentionNorm);
+        if (groundAABBMvIntentionAlignmentMax < groundAABBMvIntentionAlignmentMin) {
+            std::swap(groundAABBMvIntentionAlignmentMax, groundAABBMvIntentionAlignmentMin);
+        }
+        groundAABBAntiGAlignmentMax = groundAABB.mMax.Dot(antiGravityNorm);
+        groundAABBAntiGAlignmentMin = groundAABB.mMin.Dot(antiGravityNorm);
+        if (groundAABBAntiGAlignmentMax < groundAABBAntiGAlignmentMin) {
+            std::swap(groundAABBAntiGAlignmentMax, groundAABBAntiGAlignmentMin);
+        }
+        groundAABBVisionAlignmentMax = groundAABB.mMax.Dot(visionDirection);
+        groundAABBVisionAlignmentMin = groundAABB.mMin.Dot(visionDirection);
+        if (groundAABBVisionAlignmentMax < groundAABBVisionAlignmentMin) {
+            std::swap(groundAABBVisionAlignmentMax, groundAABBVisionAlignmentMin);
+        }
+    }
+    bool foundSameLockedUd = false;
+    BaseNpcVisionHitAggregator visionHitCollector;
+    visionHitCollector.reportOppoBulletCandidates = false;
+    visionHitCollector.currRdfId = currRdfId;
+    visionHitCollector.mvIntentionNorm = mvIntentionNorm;
+    visionHitCollector.antiGravityNorm = antiGravityNorm;
+    visionHitCollector.currBulletsMapPtr = &currBulletsMap;
+    visionHitCollector.biNoLock = biNoLock;
+    visionHitCollector.narrowPhaseQuery = narrowPhaseQuery;
+    visionHitCollector.baseBattleFilter = baseBattleFilter;
+    visionHitCollector.currChdPtr = &currChd;
+    visionHitCollector.nextChd = nextChd;
+    visionHitCollector.selfAABB = selfAABB;
+    visionHitCollector.selfBodyID = selfBodyID;
+    visionHitCollector.selfUd = selfUd;
+    visionHitCollector.currIsFlying = currIsFlying;
+    visionHitCollector.visionNarrowPhaseInBaseOffset = visionNarrowPhaseInBaseOffset;
+    visionHitCollector.effVisionOffsetFromNpcChd = effVisionOffsetFromNpcChd;
+    visionHitCollector.visionDirection = visionDirection;
+    visionHitCollector.selfAABBMvIntentionAlignmentMax = selfAABBMvIntentionAlignmentMax;
+    visionHitCollector.selfAABBMvIntentionAlignmentMin = selfAABBMvIntentionAlignmentMin;
+    visionHitCollector.selfAABBAntiGAlignmentMax = selfAABBAntiGAlignmentMax;
+    visionHitCollector.selfAABBAntiGAlignmentMin = selfAABBAntiGAlignmentMin;
+    visionHitCollector.selfAABBVisionAlignmentMax = selfAABBVisionAlignmentMax;
+    visionHitCollector.selfAABBVisionAlignmentMin = selfAABBVisionAlignmentMin;
+    visionHitCollector.groundAABBMvIntentionAlignmentMax = groundAABBMvIntentionAlignmentMax;
+    visionHitCollector.groundAABBMvIntentionAlignmentMin = groundAABBMvIntentionAlignmentMin;
+    visionHitCollector.groundAABBAntiGAlignmentMax = groundAABBAntiGAlignmentMax;
+    visionHitCollector.groundAABBAntiGAlignmentMin = groundAABBAntiGAlignmentMin;
+    visionHitCollector.groundAABBVisionAlignmentMax = groundAABBVisionAlignmentMax;
+    visionHitCollector.groundAABBVisionAlignmentMin = groundAABBVisionAlignmentMin;
+    visionHitCollector.lhsPos = lhsPos;
+    visionHitCollector.lhsCOMPos = lhsCOMPos;
+    visionHitCollector.groundBodyID = groundBodyID;
+    visionHitCollector.bestVisionAlignmentForOppo = bestVisionAlignmentForOppo;
+    visionHitCollector.bestVisionAlignmentForAlly = bestVisionAlignmentForAlly;
+    visionHitCollector.bestVisionAlignmentForMvBlocker = bestVisionAlignmentForMvBlocker;
+    visionHitCollector.foundSameLockedUd = foundSameLockedUd;
+    visionHitCollector.pOutToHandleAllyUd = &outToHandleAllyUd;
+    visionHitCollector.pOutselfPositionDiffForAllyUd = &outselfPositionDiffForAllyUd;
+    visionHitCollector.pOutToHandleOppoChUd = &outToHandleOppoChUd;
+    visionHitCollector.pOutSelfPositionDiffForOppoChUd = &outSelfPositionDiffForOppoChUd;
+    visionHitCollector.pOutToHandleOppoBlUd = &outToHandleOppoBlUd;
+    visionHitCollector.pOutSelfPositionDiffForOppoBlUd = &outSelfPositionDiffForOppoBlUd;
+    visionHitCollector.pOutToHandleMvBlockerUd = &outToHandleMvBlockerUd;
+    visionHitCollector.pOutToHandleMvBlockerBodyID = &outToHandleMvBlockerBodyID;
+    visionHitCollector.pOutCurrGapToJump = &outCurrGapToJump;
+    visionHitCollector.pOutMinGapToJump = &outMinGapToJump;
+    visionHitCollector.pOutCurrGroundMvTolerance = &outCurrGroundMvTolerance;
+    visionHitCollector.ignoreSlipJumpablePlatforms = ignoreSlipJumpablePlatforms;
+    BlackShooter2VisionBodyFilter visionBodyFilter(currRdfId, selfAABB, &currChd, nextChd, selfBodyID, selfUd, UDT_NPC, baseBattleFilter, ignoreSlipJumpablePlatforms);
+    const Vec3 scaling = Vec3::sOne();
+    CollideShapeSettings settings;
+    settings.mMaxSeparationDistance = globalPrimitiveConsts->collision_tolerance();
+    settings.mActiveEdgeMode = EActiveEdgeMode::CollideOnlyWithActive;
+    settings.mActiveEdgeMovementDirection = visionDirection;
+    settings.mBackFaceMode = EBackFaceMode::IgnoreBackFaces;
+    narrowPhaseQuery->CollideShape(effVisionShape, scaling, visionCOMTransform, settings, visionNarrowPhaseInBaseOffset, visionHitCollector, bplf, olf, visionBodyFilter);
+    if (!visionHitCollector.anyHit) return;
+
+    // In case there's some unintentional drawing overlap.
+    if (FLT_MAX != outCurrGroundMvTolerance.vision_alignment() && outCurrGroundMvTolerance.vision_alignment() > outCurrGapToJump.vision_alignment()) {
+        outCurrGroundMvTolerance.set_vision_alignment(outCurrGapToJump.vision_alignment());
+    }
+}
+
 void BlackShooter2NpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3& mvIntentionNorm, const Vec3& antiGravityNorm, const float gravityMagnitude, ReusableHashMap<uint64_t, const Bullet*>& currBulletsMap, const BodyInterface* biNoLock, const NarrowPhaseQuery* narrowPhaseQuery, const BaseBattleCollisionFilter* baseBattleFilter, const DefaultBroadPhaseLayerFilter& bplf, const DefaultObjectLayerFilter& olf, const NpcCharacterDownsync* nextself, const CH_COLLIDER_T* selfCollider, const BodyID& selfBodyID, const uint64_t selfUd, const NpcGoal currNpcGoal, const uint64_t currNpcCachedCueCmd, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, const CharacterConfig* cc, CharacterDownsync* nextChd, const bool cvSupported, const bool cvInAir, const bool cvOnWall, const bool currNotDashing, const bool currEffInAir, const bool currIsFlying, const bool oldNextNotDashing, const bool oldNextEffInAir, const bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, NpcGoal& outNextNpcGoal, uint64_t& outCmd, int& outLastFledRdfId) {
 
     /*
@@ -120,6 +250,12 @@ void BlackShooter2NpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, co
     opponent leaving the vision cone.
     */
     const bool holdsShotOrNotRecovered = 0 < currChd.frames_to_recover() || 0 < nextChd->frames_to_recover() || holdsShotInBarrel(baseBattleFilter, cc, currChd);
+
+    /*
+    DefenseTower1 inherits this reaction. Only the actual BlackShooter2 treats slip-jumpable platforms as transparent;
+    the tower keeps the base vision rule.
+    */
+    const bool ignoreSlipJumpablePlatforms = (globalPrimitiveConsts->ch_species().blackshooter2() == currChd.species_id());
 
     Vec3 initVisionOffset(cc->vision_offset_x(), cc->vision_offset_y(), 0);
     auto visionInitTransform = cTurn90DegsAroundZAxisMat.PostTranslated(initVisionOffset); // Rotate, and then translate
@@ -156,31 +292,7 @@ void BlackShooter2NpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, co
     const TransformedShape selfTransformedShape = selfCollider->GetTransformedShape();
     const AABox selfAABB = selfTransformedShape.GetWorldSpaceBounds();
 
-    VisionBodyFilter visionBodyFilter(currRdfId, &selfAABB, ((const CharacterDownsync*)&currChd), (const CharacterDownsync*)nextChd, selfBodyID, selfUd, UDT_NPC, baseBattleFilter);
-
-    VISION_HIT_COLLECTOR_T visionHitCollector;
-    const Vec3 scaling = Vec3::sOne();
-    
-    CollideShapeSettings settings;
-    settings.mMaxSeparationDistance = globalPrimitiveConsts->collision_tolerance();
-    settings.mActiveEdgeMode = EActiveEdgeMode::CollideOnlyWithActive;
-    settings.mActiveEdgeMovementDirection = visionDirection;
-    settings.mBackFaceMode = EBackFaceMode::IgnoreBackFaces;
-    
-	const AABox visionAABB = effVisionShape->GetWorldSpaceBounds(visionCOMTransform, scaling);
-
-    /*
-    For "narrowPhaseInBaseOffset", in most cases any value will work BUT it's recommended to choose ONLY among {Vec3::sZero(), centerOfMassTranslationOfBody1InWorldSpace}
-
-    - using "narrowPhaseInBaseOffset = Vec3::sZero()" makes "CollideShapeResult.mContactPointOn[1|2]" in world space, and
-
-    - using "narrowPhaseInBaseOffset = centerOfMassTranslationOfBody1InWorldSpace" makes "CollideShapeResult.mContactPointOn[1|2]" in "body1 local space"
-    */
-
-    narrowPhaseQuery->CollideShape(effVisionShape, scaling, visionCOMTransform, settings, visionNarrowPhaseInBaseOffset, visionHitCollector, bplf, olf, visionBodyFilter);
-    
-    bool hasVisionHit = visionHitCollector.HadHit();
-    initVisionShape.Release();
+    const AABox visionAABB = effVisionShape->GetWorldSpaceBounds(visionCOMTransform, Vec3::sOne());
 
     /*
     Now that we've got all entities in vision, will start handling each.
@@ -192,7 +304,8 @@ void BlackShooter2NpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, co
     GapToJump currGroundMvTolerance; currGroundMvTolerance.set_vision_alignment(0); currGroundMvTolerance.set_anti_gravity_alignment(0);
 
     BodyID toHandleMvBlockerBodyID;
-    extractKeyEntitiesInVision(currRdfId, mvIntentionNorm, antiGravityNorm, currBulletsMap, biNoLock, narrowPhaseQuery, baseBattleFilter, selfCollider, &selfAABB, selfBodyID, selfUd, currChd, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, visionAABB, effVisionOffsetFromNpcChd, visionNarrowPhaseInBaseOffset, visionDirection, visionHitCollector, toHandleAllyUd, selfPositionDiffForAllyUd, toHandleOppoChUd, selfPositionDiffForOppoChUd, toHandleOppoBlUd, selfPositionDiffForOppoBlUd, toHandleMvBlockerUd, toHandleMvBlockerBodyID, currGapToJump, minGapToJump, currGroundMvTolerance);
+    extractKeyEntitiesInVisionForBlackShooter2(currRdfId, mvIntentionNorm, antiGravityNorm, currBulletsMap, biNoLock, narrowPhaseQuery, baseBattleFilter, selfCollider, &selfAABB, selfBodyID, selfUd, currChd, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, visionAABB, effVisionOffsetFromNpcChd, visionNarrowPhaseInBaseOffset, visionDirection, effVisionShape, visionCOMTransform, bplf, olf, toHandleAllyUd, selfPositionDiffForAllyUd, toHandleOppoChUd, selfPositionDiffForOppoChUd, toHandleOppoBlUd, selfPositionDiffForOppoBlUd, toHandleMvBlockerUd, toHandleMvBlockerBodyID, currGapToJump, minGapToJump, currGroundMvTolerance, ignoreSlipJumpablePlatforms);
+    initVisionShape.Release();
 
 
     int fleeingAnchorRdfId = (outLastFledRdfId + globalPrimitiveConsts->default_fleeing_grace_period_rdf_cnt());
@@ -267,6 +380,8 @@ void BlackShooter2NpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, co
             selfPositionDiffForOppoChUd = toHandleOppoColliderPos - selfPosition;
         }
     }
+
+    BaseNpcReaction::applyLockChangeGrace(currRdfId, nextself, currChd, baseBattleFilter, biNoLock, selfPosition, toHandleOppoChUd, selfPositionDiffForOppoChUd);
 
     if (0 != toHandleOppoChUd && !selfPositionDiffForOppoChUd.IsNaN() && (0 == currChd.locking_on_ud() || toHandleOppoChUd == currChd.locking_on_ud())) {
         newVisionReaction = deriveNpcVisionReactionAgainstOppoChUd(currRdfId, baseBattleFilter, selfCollider, selfBodyID, selfUd, currChd, massProps, currChdFacing, cc, nextChd, cvSupported, cvInAir, cvOnWall, currNotDashing, currEffInAir, currIsFlying, oldNextNotDashing, oldNextEffInAir, inJumpStartupOrJustEnded, cvGroundState, canJumpWithinInertia, visionDirection, toHandleOppoChUd, selfPositionDiffForOppoChUd, opponentBehindMe, opponentAboveMe, opponentIsAttacking, opponentIsFacingMe);

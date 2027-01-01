@@ -12,9 +12,9 @@ using namespace jtshared;
 
 class JOLTC_EXPORT FrontendBattle : public BaseBattle {
 public:
-    FrontendBattle(int renderBufferSize, int inputBufferSize, TempAllocator* inGlobalTempAllocator, bool isOnlineArenaMode) : BaseBattle(renderBufferSize, inputBufferSize, inGlobalTempAllocator, FrontendBattle::ArenaAllocStepResult) {
+    FrontendBattle(int renderBufferSize, int inputBufferSize, TempAllocator* inGlobalTempAllocator, bool isOnlineBattleMode) : BaseBattle(renderBufferSize, inputBufferSize, inGlobalTempAllocator, FrontendBattle::ArenaAllocStepResult) {
         timerRdfId = globalPrimitiveConsts->starting_input_frame_id();
-        onlineArenaMode = isOnlineArenaMode;
+        onlineBattleMode = isOnlineBattleMode;
 
         downsyncSnapshotHolder = google::protobuf::Arena::Create<DownsyncSnapshot>(&pbSemiPermAllocator);
         produceDownsyncSnapshotHolder = google::protobuf::Arena::Create<DownsyncSnapshot>(&pbSemiPermAllocator);
@@ -98,6 +98,16 @@ public:
     loopback snapshot. Broadcasting the snapshot therefore makes the prediction the ground truth for
     every peer, the Lobby owner included. Do not cap this batch to an all-confirmed front without
     revisiting that authority model.
+
+    Accepted generic authority behavior: any still-unconfirmed remote input in the batch is force-confirmed by
+    the owner's snapshot, regardless of command type. This can be observed on disconnect/rejoin, the
+    freeze-avalanche breaker, or a badly jittered link where the owner runs ahead. A one-shot command such as the
+    ReflectingPool choice/cancel bits is one case, not a special protocol path: if it sits in such an IFD, the
+    prefabbed copy becomes authoritative and the late upsync is dropped as "alreadyTcpConfirmed". That loses the
+    input once, not simulation consistency; the wish UI retries the same command a bounded number of times. A card
+    that has not submitted a choice is unaffected by a forced-confirmed zero: the open window lives in the RDF and
+    zero input is a no-op, so it stays until choice/cancel (or timeout in Arena); only an IFD carrying the open
+    request or a submitted command can lose something.
     */
     bool ProduceDownsyncSnapshot(char* outBytesPreallocatedStart, long* outBytesCntLimit, int* outRefRdfId);
 
@@ -140,6 +150,15 @@ public:
     const DownsyncSnapshot* getProduceDownsyncSnapshotHolderForTest() const {
         return produceDownsyncSnapshotHolder;
     }
+    int getCachedCompoundTrapSubShapeCountForTest(const uint32_t tpt) const {
+        for (const auto& kv : cachedTpColliders) {
+            if (kv.first.tpt != tpt || !kv.first.hasExtraCollidingSections || kv.second.empty()) continue;
+            const Shape* shape = kv.second.back()->GetShape();
+            if (EShapeType::Compound != shape->GetType()) return 0;
+            return (int)static_cast<const CompoundShape*>(shape)->GetNumSubShapes();
+        }
+        return -1;
+    }
 
     static inline StepResult* ArenaAllocStepResult(google::protobuf::Arena* theAllocator) {
         auto* stepResult = google::protobuf::Arena::Create<StepResult>(theAllocator);
@@ -164,7 +183,9 @@ public:
     }
 
 protected:
-    bool onlineArenaMode = false;
+    // True for every online frontend, not just Steam Arena: it selects the online physics settings below; only
+    // offline mode recycles timerRdfId.
+    bool onlineBattleMode = false;
 
 
 
@@ -178,6 +199,8 @@ protected:
     DownsyncSnapshot* produceDownsyncSnapshotHolder = nullptr;
     WsReq* peerUpsyncSnapshotHolder = nullptr;
     WsReq* selfUpsyncReqHolder = nullptr;
+    // Reused by "ProduceUpsyncSnapshotRequest" so the network send path does not allocate a fresh buffer per call.
+    std::vector<uint64_t> upsyncCmdListScratch;
 
     bool produceDownsyncSnapshot(uint64_t unconfirmedMask, int stIfdId, int edIfdId, bool withRefRdf, int refRdfId, DownsyncSnapshot** pOutResult);
     void releaseProduceDownsyncSnapshotOwnership(DownsyncSnapshot* downsyncSnapshot);
@@ -202,7 +225,7 @@ protected:
         clonedPhySettings.mUseManifoldReduction = true;
         clonedPhySettings.mMinVelocityForRestitution = globalPrimitiveConsts->default_min_speed_for_restitution();
 
-        if (onlineArenaMode) {
+        if (onlineBattleMode) {
             clonedPhySettings.mConstraintWarmStart = false; // [WARNING] A practical test case to verify that this setting matters is "FrontendTest/runTestCase11".
             clonedPhySettings.mUseBodyPairContactCache = false; // [WARNING] By keeping "mConstraintWarmStart = false", a practical test case to verify that this setting matters is "FrontendTest/runTestCase11" with "cLengthEps <= 1e-10" (i.e. if "cLengthEps >= 1e-2" this setting doesn't matter).
         } else {

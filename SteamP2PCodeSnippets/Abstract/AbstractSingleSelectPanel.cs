@@ -211,7 +211,7 @@ public abstract partial class AbstractSingleSelectGroup {
                 Debug.LogError($"{GetType().Name}.initPlayerInput: MenuNavigation input actions are missing. Ensure '{MenuBindingProfile.TemplateResourcePath}' exists under Resources.");
                 return;
             }
-            menuNavigationAsset = InputBindingService.CreateRuntimeAsset(template, MenuBindingProfile.ProfileKey);
+            menuNavigationAsset = MenuBindingProfile.CreateRuntimeAsset(template);
             menuNavigationMap = menuNavigationAsset.actionMaps[0];
             foreach (var action in menuNavigationMap.actions) {
                 action.performed -= onMenuNavigationAction;

@@ -11,16 +11,25 @@ namespace JoltCSharp {
         // [Wolf1] The summoned wolf's own ground slash, cloned from BlackSaber1's below; ids 1..14 are taken.
         public static uint Wolf1GroundSlash1Id = 15;
         // [DefenseTower1] The vision-guided dark beam fired from the emitter head; ids 1..15 and 9001 are taken, and
-        // "PbPrimitives.AdhocBombId == 1042" is the last base reservation, hence 1043.
+        // "PbPrimitives.AdhocBombId == 1042" is the last base reservation below this block (the FreezerBomb clone
+        // takes 1061), hence 1043.
         public static uint DefenseTower1Beam1Id = 1043;
         // [RedRidinghood] Slide/dash movement skills cloned from BladeGirl's movement skills; ids 1..15, 1024..1048
         // and 9001 are taken, hence 1049..1051.
         public static uint RedRidinghoodSlidingId = 1049;
         public static uint RedRidinghoodDashingId = 1050;
         public static uint RedRidinghoodInAirDashingId = 1051;
-        // [DemonFireSlime] Low-HP Inferno and the leap-slam; 1..15, 1024..1048 and 9001 are taken.
-        public static uint DemonFireSlimeInferno1Id = 1052;
+        // [DemonFireSlime] Low-HP magic formation and the split leap-slam; 1..15, 1024..1048 and 9001 are taken.
+        public static uint DemonFireSlimeMagicFormation1Id = 1052;
         public static uint DemonFireSlimeLeapSlam1Id = 1053;
+        public static uint DemonFireSlimeLeapSlamDescending1Id = 1055;
+        // [RedRidinghood] Air-combo melee follow-up, bound to "InAirAtk2"; ids up to 1055 and 9001 are taken.
+        public static uint RedRidinghoodAirMeleeId = 1056;
+        // [RedRidinghood] The rest of the air pistol string split out of "InAirAtk1", bound to "Atk4"/"Atk5"/"Atk6";
+        // ids up to 1056, 1057 ("ThunderBoltId"), 1061 ("AdhocFreezerBombId") and 9001 are taken, hence 1058..1060.
+        public static uint RedRidinghoodPistolAirAtk4Id = 1058;
+        public static uint RedRidinghoodPistolAirAtk5Id = 1059;
+        public static uint RedRidinghoodPistolAirAtk6Id = 1060;
         /////////////////////////////////////////////////////////////////////////////////////////
         public PbSkillsOverride(PrimitiveConsts primitiveConsts) : base(primitiveConsts) {
         }
@@ -68,8 +77,48 @@ namespace JoltCSharp {
             BladeGirlDiverImpactHit1.HitSfxName = "SlashHit1";
             BladeGirlDiverImpactHit1.CharacterEmitSfxName = "Whoosh1";
             BladeGirlDiverImpactHit1.RemainsUponHit = false;
+            BladeGirlDiverImpactHit1.MhType = MultiHitType.FromGroundImpact;
             BladeGirlDiverImpactHit1.MeleeHitSelfStunFrames = PbPrimitivesOverride.DEFAULT_MELEE_HIT_SELF_STUN_FRAMES;
             BladeGirlDiverImpactHit1.HitVfxAnimName = "MeleeSlashDive"; // downward ground-slam burst, see "MeleeSlash*.aseprite"
+            /*
+            [BladeGirl] GroundImpact's shockwave follows hit 1 through "MhType=FromGroundImpact":
+            the landing stamp retires hit 1 and its vanish path spawns hit 2 immediately while the
+            caster stays in the normal cooldown. Both reference frames are 16x16 PNGs; their union of
+            opaque pixels is x=0..16, y=4..16 (top-left origin), i.e. 16x12 bottom-centred
+            -> centre offsetY=6, half-size 8x6. "GroundImpact.aseprite" uses the hitbox centre as its sprite pivot.
+            */
+            var BladeGirlGroundWave = new BulletConfig(BladeGirlDiverImpactHit1) {
+                StartupFrames = 0,
+                StartupInvincibleFrames = 0,
+                ActiveFrames = 640,
+                CooldownFrames = 0,
+                HitStunFrames = 35,
+                BlockStunFrames = 12,
+                Damage = 2,
+                PushbackVelX = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                PushbackVelY = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                SelfLockVelX = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                SelfLockVelY = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                SelfLockVelYWhenFlying = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                HitboxOffsetX = 0f,
+                HitboxOffsetY = 6f,
+                HitboxHalfSizeX = 8f,
+                HitboxHalfSizeY = 6f,
+                Speed = 3.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                GravityFactor = 1.0f,
+                Hardness = 5,
+                GuardBreakerExtraHitCnt = 0,
+                BType = BulletType.GroundWave,
+                MhType = MultiHitType.None,
+                GroundImpactMeleeCollision = false,
+                RemainsUponHit = false,
+                MeleeHitSelfStunFrames = 0,
+                EmissionInduced = false,
+                SimultaneousMultiHitCnt = 0,
+                AnimName = "GroundImpact",
+                HitVfxAnimName = "MeleeSlash1",
+            };
+            BladeGirlDiverImpact.AddHit(BladeGirlGroundWave);
             BladeGirlGroundSlash1Hit1.Damage = 8;
             // [M2-4] Atk1 must be able to make ordinary trash flinch (the old hardness 5 bounced off hardness-6
             // trash, so the first hit landed without a reaction). The boss stays at hardness 8 and still ignores
@@ -185,11 +234,11 @@ namespace JoltCSharp {
             "1 + hits[0].SimultaneousMultiHitCnt" (== 4) for the whole skill: "BaseBattle::processDelayedBulletSelfVel" takes
             the self-lock from "hits[3]" only (one shot, at "frames_in_ch_state == 0", i.e. the cast rdf), and
             "BaseBattle::validateLhsCharacterContact" likewise looks up "hits[3]"'s config when deciding whether to reject the
-            character-vs-character contact. "hits[0..2]"'s values are therefore inert here -- they are set anyway so the four
-            hits stay uniform and a future change of the burst shape cannot silently drop the flag.
-            "applySkillById" arms "frames_to_omit_soft_pushback" from "Skill.recovery_frames" at the cast, so with
-            "OmitSoftPushback = true" on every hit it stays active from the 0-th startup frame (frames_in_ch_state == 0) through
-            the whole 72-rdf skill.
+            character-vs-character contact. "hits[0..2]"'s values are therefore inert here.
+            "applySkillById" arms "frames_to_omit_soft_pushback" from "Skill.recovery_frames" at the cast, reading the flag
+            of "hits[effActiveSkillHit - 1]" == "hits[3]": only the last hit's "OmitSoftPushback = true" takes effect, and it
+            keeps the flag active from the 0-th startup frame (frames_in_ch_state == 0) through the whole 72-rdf skill.
+            The last two hits (hits[2] and hits[3]) carry "OmitSoftPushback = true"; hits[0..1] stay false.
             The lunge is 2.4 * BATTLE_DYNAMICS_FPS == 144 px/s == 4.5 world units/s (2x the previous 1.2): that forward drive
             is what lets her slide THROUGH an enemy while "OmitSoftPushback" is in effect.
             "Skill.RecoveryFrames" == the clip length in rdf (1200 ms), the same way the other "Atk*" skills are tuned
@@ -226,7 +275,7 @@ namespace JoltCSharp {
                 // 2x the previous lunge (2.0 -> 4.0): the forward drive that carries her THROUGH an enemy, see the
                 // "SelfLockVel / OmitSoftPushback" note above.
                 .SetSelfLockVel(4.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
-                .SetOmitSoftPushback(true)
+                .SetOmitSoftPushback(false)
                 .SetRemainsUponHit(true)
                 .SetEmissionInduced(true) // [WARNING] MANDATORY on this one too -- without it "postPhysicsUpdateMTBarrier2" force-vanishes hits[0] on the first rdf after the cast (the cast pins "active_skill_hit" to 4, and 1 != 4)
                 .SetMhType(MultiHitType.None)
@@ -245,7 +294,7 @@ namespace JoltCSharp {
                 .SetHitboxHalfSizes(30f, 12f)
                 .SetPushbacks(0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
                 .SetSelfLockVel(2.4f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 2x (1.2 -> 2.4)
-                .SetOmitSoftPushback(true)
+                .SetOmitSoftPushback(false)
                 .SetRemainsUponHit(true)
                 .SetMhType(MultiHitType.None)
                 .SetEmissionInduced(true)
@@ -258,8 +307,9 @@ namespace JoltCSharp {
                 .SetHitStunFrames(18) // same light tick as hits[1]; kept explicit so the two spin passes can be tuned independently
                 .SetMeleeHitSelfStunFrames(0)
                 // "f87": bright crescent marks 21..92 x 57..76, pivot == (55, 87) -- the whirl's second pass, which now reaches
-                // behind her as well because her body has turned around by then.
-                .SetHitboxOffsets(1.5f, 21f)
+                // behind her as well because her body has turned around by then. Offset X is 0 so the box stays centred on
+                // the pivot instead of leaning forward.
+                .SetHitboxOffsets(0f, 21f)
                 .SetHitboxHalfSizes(35.5f, 9.5f)
                 .SetPushbacks(0.3f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
                 .SetSelfLockVel(2.4f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 2x (1.2 -> 2.4)
@@ -277,10 +327,9 @@ namespace JoltCSharp {
                 .SetBlowUp(true)
                 .SetMeleeHitSelfStunFrames(PbPrimitivesOverride.DEFAULT_MELEE_HIT_SELF_STUN_FRAMES)
                 // "f88": bright slash arc 7..35 x 58..78, pivot == (23, 87). The arc itself sits slightly BEHIND her (the spin carried
-                // the blade past her back), so the box is widened forward to 50 in canvas X: it then still reaches an opponent that
-                // the earlier hits just pushed away, while covering the whole visible arc. Tighten it to (-1.5f, 18f) / (15f, 12f)
-                // if the finisher should follow the art pixel-exactly instead of the gameplay.
-                .SetHitboxOffsets(4.5f, 18f)    // canvas x 5..50
+                // the blade past her back); the box is centred horizontally on the pivot (offset X == 0), covering canvas x 0.5..45.5,
+                // so the finisher catches an opponent on either side while covering the whole visible arc.
+                .SetHitboxOffsets(0f, 18f)      // canvas x 0.5..45.5
                 .SetHitboxHalfSizes(22.5f, 12f) // canvas y 57.5..81.5
                 .SetPushbacks(0 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel)
                 .SetSelfLockVel(2.4f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel) // 2x (1.2 -> 2.4); THIS is the one the engine reads, see the note above
@@ -449,6 +498,15 @@ namespace JoltCSharp {
             WolverineGroundSlash1Hit1.HitboxHalfSizeY = 8f;
             WolverineGroundSlash1Hit1.HitSfxName = "SlashHit1";
             WolverineGroundSlash1Hit1.CharacterEmitSfxName = "SlowClawWhoosh1";
+            // [Wolverine1] The air slash's 30-rdf startup left him hanging too long before the claw came out; halve it
+            // to 15 rdf and retime the 6-frame windup in "Wolverine1.aseprite" to 41 ms per frame so the flash still
+            // lands with the hit. The base skill baked "RecoveryFrames" from the old 30-rdf startup, so rebuild it.
+            var WolverineAirSlash1 = underlying[PbPrimitivesOverride.Wolverine1AirSlash1Id];
+            var WolverineAirSlash1Hit1 = WolverineAirSlash1.Hits[0];
+            WolverineAirSlash1Hit1.StartupFrames = 15;
+            WolverineAirSlash1.RecoveryFrames = WolverineAirSlash1Hit1.StartupFrames + WolverineAirSlash1Hit1.ActiveFrames + WolverineAirSlash1Hit1.CooldownFrames;
+            WolverineAirSlash1.RecoveryFramesOnBlock = WolverineAirSlash1.RecoveryFrames;
+            WolverineAirSlash1.RecoveryFramesOnHit = WolverineAirSlash1.RecoveryFrames;
             /*
             [Wolverine1] "Wolverine1Summon1Id" plays the "Atk4" tag of "Wolverine1.aseprite", which is the appended best-fit sequence:
             a six-pose recoil ping-pong (BackDashing 110,111,112,113,112,111), then the roar/command poses cloned from "Atk2" 49-51
@@ -467,6 +525,10 @@ namespace JoltCSharp {
             clip is now 9 poses x 83 ms = 747 ms (~44.8 RDFs).
             */
             WolverineSummon1.Hits[0].CooldownFrames = 15;
+            // The retreat to the wall has variable length, so StartupInvincibleFrames uses the infinite
+            // sentinel; verifyAndApplySkill copies it onto Wolverine1, and BaseBattle's wall-impact branch
+            // lowers frames_invincible to CooldownFrames so it expires together with frames_to_recover.
+            WolverineSummon1.Hits[0].StartupInvincibleFrames = PbPrimitivesOverride.MAGIC_RDF_CNT_INFINITE;
             // [Summon] Hits[1..3] are the "BulletType.Summon" carriers. They all play the single
             // "SummonCarrier.aseprite" "Vanishing" clip -- a blackhole swirl: mid-dense -> very dense ->
             // diffuse to empty. VanishingAnimRdfCnt = 25 plays the full 25-frame tag (16.66667 ms x 25).
@@ -584,110 +646,173 @@ namespace JoltCSharp {
                 .SetCooldownFrames(25) // 47 + 25 == 72 == "RecoveryFrames" ("RecoveryFrames == StartupFrames + CooldownFrames", the same idiom as the cannon)
                 .SetDamage(10)
                 .SetHitStunFrames(14)
-                .SetHitboxOffsets(0f, 72f) // muzzle just above the emitter head (canvas pixels of the 42x95 frame; "rectifyByPPU" divides)
-                .SetHitboxHalfSizes(6f, 6f);
+                .SetHitboxOffsets(0f, 67f) // dark-ball centre above ground in the lowered 42x99 canvas; "rectifyByPPU" divides
+                .SetHitboxHalfSizes(4f, 4f); // 8x8 px, fits Missile1's 8 px active-frame height
+            // MechanicalCartridge with BountyHunter's pistol hardness ("BasicPistolBulletAir" = 4).
+            DefenseTower1Beam1Hit1.BType = BulletType.MechanicalCartridge;
+            DefenseTower1Beam1Hit1.Hardness = 4;
+            // Half the cannon template's speed so the homing missile stays visible in flight.
+            DefenseTower1Beam1Hit1.Speed = 190f;
             // Same search cadence as the cannon, but the vision cone is centered on the tower (no forward arm offset).
             DefenseTower1Beam1Hit1.MissileVisionOffsetX = 0f;
             DefenseTower1Beam1Hit1.MissileVisionOffsetY = 0f;
+            // The beam clones the cannon bullet; the tower is not BlackShooter2, so it keeps colliding with slip-jumpable platforms.
+            DefenseTower1Beam1Hit1.IgnoreSlipJumpablePlatforms = false;
+            // "Missile1" Hit clip is 10 x 0.1s - 0.01s = 0.99s (59.4 rdf); ceil(59.4) == 60 rdf.
+            DefenseTower1Beam1Hit1.HitAnimRdfCnt = 60;
             DefenseTower1Beam1
                 .AddHit(DefenseTower1Beam1Hit1);
             underlying.Add(DefenseTower1Beam1.Id, DefenseTower1Beam1);
 
             /*
-            [DemonFireSlime] Shipped tuning for the four-attack canal boss string. The base "PbSkills" entries
-            are the authoring skeleton; the hitboxes here are fitted to the 288x160 "DemonFireSlime.aseprite"
-            frames (canvas pixels, divided by "rectifyByPPU" below), and the hit windows follow the 100 ms
-            tag frames. Every cancel window opens after its active phase, so a follow-up cannot cut the swing
-            or flame short. Atk4 keeps its 0.6 s clip inside a 2 s state: the held cast pose is the punish
-            window after the string. Inferno is the sub-10%-HP one-shot super, using three simultaneous lanes
-            of the Atk3 flame; it is only reachable through PatternInventorySlotC.
-            - Atk1 "d_cleave": arm sweep reaches ~150 px in front of the body axis.
-            - Atk2 "d_smash": both arms slam the ground, wider than Atk1.
-            - Atk3 "d_fire_breath": projectile spawns at the mouth, ~44 px above the feet.
-            - Atk4 "d_cast_spell": lobbed bomb, explosion radius ~28 px around the impact point.
+            [DemonFireSlime] Shipped tuning for the melee + projectile-counter boss kit. The base "PbSkills"
+            entries are the authoring skeleton; the hitboxes are fitted to the 288x160 "DemonFireSlime.aseprite"
+            frames (canvas pixels, divided by "rectifyByPPU" below), and the hit windows follow those tag frames.
+            Every cancel window opens after its active phase, so a follow-up cannot cut the swing or flame short.
+            - Atk6 "d_cleave": zero-MP close melee, arm sweep reaches ~150 px in front of the body axis;
+              it swings in place (no self-lock velocity).
+            - Atk3 "d_fire_breath": the retimed 15-frame whip clip (frames52..66) is now an attached rotating Melee
+              hitbox. Its rectangle pivots at the rear-centre point near the mouth and sweeps clockwise during
+              Active; it stays present after hitting instead of firing a projectile. Costs 300 MP and the AI
+              uses it only as a DragonPunch response against a target closing in from the front.
+            - Atk4 "d_cast_spell": lobbed bomb, explosion radius ~28 px around the impact point; it also
+              keeps the cast-pose clip that the Atk1 super tornado borrows.
             */
             var DemonFireSlimeCleave1 = underlying[PbPrimitivesOverride.DemonFireSlimeCleave1Id];
+            DemonFireSlimeCleave1.BoundChState = CharacterState.Atk6;
+            DemonFireSlimeCleave1.MpDelta = 0;
             var DemonFireSlimeCleave1Hit1 = DemonFireSlimeCleave1.Hits[0];
+            // A cleave is an in-place swing: drop the inherited forward self-lock velocity.
+            DemonFireSlimeCleave1Hit1.SetSelfLockVel(PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel, PbPrimitivesOverride.Instance.getUnderlying().NoLockVel);
             DemonFireSlimeCleave1Hit1.StartupFrames = 53;
             DemonFireSlimeCleave1Hit1.ActiveFrames = 12;
             DemonFireSlimeCleave1Hit1.CooldownFrames = 25;
             DemonFireSlimeCleave1Hit1.SetCancellableFrames(69, 91);
-            DemonFireSlimeCleave1Hit1.Damage = 18;
+            DemonFireSlimeCleave1Hit1.Damage = 36;
             DemonFireSlimeCleave1Hit1.HitboxOffsetX = 36f;
             DemonFireSlimeCleave1Hit1.HitboxOffsetY = 38f;
             DemonFireSlimeCleave1Hit1.HitboxHalfSizeX = 36f;
             DemonFireSlimeCleave1Hit1.HitboxHalfSizeY = 28f;
 
-            var DemonFireSlimeSmash1 = underlying[PbPrimitivesOverride.DemonFireSlimeSmash1Id];
-            var DemonFireSlimeSmash1Hit1 = DemonFireSlimeSmash1.Hits[0];
-            DemonFireSlimeSmash1Hit1.StartupFrames = 65;
-            DemonFireSlimeSmash1Hit1.ActiveFrames = 20;
-            DemonFireSlimeSmash1Hit1.CooldownFrames = 23;
-            DemonFireSlimeSmash1Hit1.SetCancellableFrames(89, 109);
-            DemonFireSlimeSmash1Hit1.Damage = 28;
-            DemonFireSlimeSmash1Hit1.HitboxOffsetX = 30f;
-            DemonFireSlimeSmash1Hit1.HitboxOffsetY = 28f;
-            DemonFireSlimeSmash1Hit1.HitboxHalfSizeX = 50f;
-            DemonFireSlimeSmash1Hit1.HitboxHalfSizeY = 34f;
-
             var DemonFireSlimeFireBreath1 = underlying[PbPrimitivesOverride.DemonFireSlimeFireBreath1Id];
             var DemonFireSlimeFireBreath1Hit1 = DemonFireSlimeFireBreath1.Hits[0];
-            DemonFireSlimeFireBreath1Hit1.StartupFrames = 41;
+            // The Atk3 tag now starts at the old frame58 (the first flame whip frame), 36 rdf earlier than before;
+            // keep the same Active/Cooldown boundary relative to the animation by moving Startup 41 -> 5.
+            DemonFireSlimeFireBreath1Hit1.StartupFrames = 5;
             DemonFireSlimeFireBreath1Hit1.ActiveFrames = 66;
             DemonFireSlimeFireBreath1Hit1.CooldownFrames = 19;
-            DemonFireSlimeFireBreath1Hit1.SetCancellableFrames(111, 127);
+            DemonFireSlimeFireBreath1Hit1.SetCancellableFrames(75, 91);
+            DemonFireSlimeFireBreath1.RecoveryFrames = 90;
+            DemonFireSlimeFireBreath1.RecoveryFramesOnBlock = 90;
+            DemonFireSlimeFireBreath1.RecoveryFramesOnHit = 90;
+            DemonFireSlimeFireBreath1.MpDelta = 300;
             DemonFireSlimeFireBreath1Hit1.Damage = 12;
-            DemonFireSlimeFireBreath1Hit1.HitboxOffsetX = 42f;
-            DemonFireSlimeFireBreath1Hit1.HitboxOffsetY = 46f;
-            DemonFireSlimeFireBreath1Hit1.HitboxHalfSizeX = 9f;
-            DemonFireSlimeFireBreath1Hit1.HitboxHalfSizeY = 9f;
-            DemonFireSlimeFireBreath1Hit1.Speed = 9.5f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
+            /*
+            Atk3's flame whip is one anchored Melee box sweeping from the mouth. SpinPivotOffset is authored
+            explicitly: (12, 100) px above the bottom-centre character anchor. HitboxOffset (88, 100) is the
+            angle-zero box centre, 76 px forward from that pivot. The box spans 152 px from the pivot to the
+            flame tip, its initial local quaternion is a +50-degree Z rotation, and it turns clockwise at
+            1.47 rad/s through the Active window when facing right; the left-facing pose is its mirror.
+            The 36-px thickness covers both sides of the ray.
+            */
+            DemonFireSlimeFireBreath1Hit1.BType = BulletType.Melee;
+            DemonFireSlimeFireBreath1Hit1.Speed = 0f;
+            DemonFireSlimeFireBreath1Hit1.RemainsUponHit = true;
+            // The hit is only the rotating whip box; the character's Atk3 frames draw the flame.
+            // Do not keep the projectile sprite (PistolBullet3) inherited from BasicChargedPistolBulletAir.
+            DemonFireSlimeFireBreath1Hit1.AnimName = "";
+            // The live whip stays artwork-free, but the hit copy gets a real hit state so the damage number
+            // and (on actual contact) its MeleeSlash3 spark appear at the victim's hit point.
+            DemonFireSlimeFireBreath1Hit1.HitVfxAnimName = "MeleeSlash3";
+            DemonFireSlimeFireBreath1Hit1.FireballEmitSfxName = "";
+            // Melee bullets read CharacterEmitSfxName, so clearing only the Fireball field left the breath silent.
+            DemonFireSlimeFireBreath1Hit1.CharacterEmitSfxName = "FlameEmit1";
+            DemonFireSlimeFireBreath1Hit1.HitboxOffsetX = 88f;
+            DemonFireSlimeFireBreath1Hit1.HitboxOffsetY = 100f;
+            DemonFireSlimeFireBreath1Hit1.HitboxHalfSizeX = 76f;
+            DemonFireSlimeFireBreath1Hit1.HitboxHalfSizeY = 18f;
+            DemonFireSlimeFireBreath1Hit1.SpinPivotOffsetX = 12f;
+            DemonFireSlimeFireBreath1Hit1.SpinPivotOffsetY = 100f;
+            DemonFireSlimeFireBreath1Hit1.MissileAngularSpeed = -1.47f;
+            DemonFireSlimeFireBreath1Hit1.InitQ = new PbQuat { X = 0f, Y = 0f, Z = 0.42261826f, W = 0.9063078f };
 
             var DemonFireSlimeCastSpell1 = underlying[PbPrimitivesOverride.DemonFireSlimeCastSpell1Id];
             DemonFireSlimeCastSpell1.RecoveryFrames = 120;
             DemonFireSlimeCastSpell1.RecoveryFramesOnBlock = 120;
             DemonFireSlimeCastSpell1.RecoveryFramesOnHit = 120;
+            var DemonFireSlimeCastSpell1Hit1 = DemonFireSlimeCastSpell1.Hits[0];
+            DemonFireSlimeCastSpell1Hit1.Damage = 16;
             var DemonFireSlimeCastSpell1Hit2 = DemonFireSlimeCastSpell1.Hits[1];
-            DemonFireSlimeCastSpell1Hit2.Damage = 26;
+            DemonFireSlimeCastSpell1Hit2.Damage = 52;
             DemonFireSlimeCastSpell1Hit2.HitboxHalfSizeX = 28f;
             DemonFireSlimeCastSpell1Hit2.HitboxHalfSizeY = 28f;
 
-            var DemonFireSlimeInferno1 = new Skill(DemonFireSlimeFireBreath1) {
-                Id = DemonFireSlimeInferno1Id,
-                SuperAtkGaugeDelta = 1,
+            var noLockVel = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel;
+            var DemonFireSlimeMagicTornadoHit = new BulletConfig {
+                StartupFrames = 60,
+                // Damage window is the first 24 rdf of the 1116 ms Active clip; Vanishing inherits the frame
+                // index so the tornado keeps playing through the remaining formation and collapse.
+                ActiveFrames = 24,
+                CooldownFrames = 0,
+                HitStunFrames = PbPrimitivesOverride.MAGIC_RDF_CNT_INFINITE,
+                HitInvincibleFrames = 90,
+                BlockStunFrames = 60,
+                Damage = 30,
+                PushbackVelX = 4.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                PushbackVelY = 8.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                SelfLockVelX = noLockVel,
+                SelfLockVelY = noLockVel,
+                SelfLockVelYWhenFlying = noLockVel,
+                HitboxOffsetX = 0f,
+                HitboxOffsetY = 0f,
+                // Merged Tornado Active's opaque fire body is at most 228x234 px. The collider is intentionally
+                // half-width (121.5x234 px): the narrow central column hits while the wide swirls stay visual.
+                // The alpha bbox (255x282 at the formation peak, 270x282 with the collapse tail) includes the
+                // soft outer glow. "rectifyByPPU" converts these half-sizes.
+                HitboxHalfSizeX = 40f,
+                HitboxHalfSizeY = 110f,
+                SpawnAtVisionTargetGround = true,
+                Speed = 0f,
+                Hardness = 15,
+                GuardBreakerExtraHitCnt = 10,
+                // Stationary GroundWave so Active terrain contact counts as support. During StartUp
+                // no collider exists; on entering Active it sits on the ground selected at spawn.
+                BType = BulletType.GroundWave,
+                GravityFactor = 0f,
+                BlowUp = true,
+                ReflectFireballXIfNotHarder = false,
+                MhType = MultiHitType.None,
+                AnimName = "DemonFireSlimeMagicTornado",
+                // Hit tag = 12-frame flame burst at half visual size, 498 ms measured -> 32 rdf cap.
+                HitAnimRdfCnt = 32,
+                // Vanishing mirrors Active; inheriting the Active frame index finishes the formation and
+                // collapse from wherever the hit or Active timeout landed. 1116 ms measured -> 69 rdf cap.
+                VanishingInheritsFramesInBlState = true,
+                VanishingAnimRdfCnt = 69,
+                // FlameEmit1 covers the one-second formation; Explosion1 gives the landed hit a cue.
+                FireballEmitSfxName = "FlameEmit1",
+                HitSfxName = "Explosion1",
             };
-            DemonFireSlimeInferno1.Hits.Clear();
-            var DemonFireSlimeInfernoHitLow = new BulletConfig(DemonFireSlimeFireBreath1Hit1) {
-                Damage = 14,
-                HitboxOffsetY = 34f,
-                SimultaneousMultiHitCnt = 2,
-            };
-            DemonFireSlimeInfernoHitLow.CancelTransit.Clear();
-            var DemonFireSlimeInfernoHitMid = new BulletConfig(DemonFireSlimeFireBreath1Hit1) {
-                Damage = 14,
-                HitboxOffsetY = 46f,
-                SimultaneousMultiHitCnt = 1,
-                EmissionInduced = true,
-            };
-            DemonFireSlimeInfernoHitMid.CancelTransit.Clear();
-            var DemonFireSlimeInfernoHitHigh = new BulletConfig(DemonFireSlimeFireBreath1Hit1) {
-                Damage = 14,
-                HitboxOffsetY = 58f,
-                SimultaneousMultiHitCnt = 0,
-                EmissionInduced = true,
-            };
-            DemonFireSlimeInfernoHitHigh.CancelTransit.Clear();
-            DemonFireSlimeInferno1.AddHit(DemonFireSlimeInfernoHitLow).AddHit(DemonFireSlimeInfernoHitMid).AddHit(DemonFireSlimeInfernoHitHigh);
-            underlying.Add(DemonFireSlimeInferno1.Id, DemonFireSlimeInferno1);
+            var DemonFireSlimeMagicFormation1 = new Skill {
+                Id = DemonFireSlimeMagicFormation1Id,
+                MpDelta = 1000,
+                RecoveryFrames = 120,
+                RecoveryFramesOnBlock = 120,
+                RecoveryFramesOnHit = 120,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(DemonFireSlimeMagicTornadoHit);
+            // "StartupInvincibleFrames" is the per-skill i-frame grant; matching RecoveryFrames covers the whole cast.
+            DemonFireSlimeMagicTornadoHit.StartupInvincibleFrames = DemonFireSlimeMagicFormation1.RecoveryFrames;
+            underlying.Add(DemonFireSlimeMagicFormation1.Id, DemonFireSlimeMagicFormation1);
 
             /*
             [DemonFireSlime] The shockwave is pre-staged by Smash's SMC=1 pair: hit 2 is created on the cast frame
             with the same 65-rdf startup as the melee, so it becomes Active at the visible impact and is anchored
             to the caster (not to a contact point). It repeats Smash hit 1's delayed self velocity because once
             activeSkillHit advances to 2, BaseBattle::processDelayedBulletSelfVel reads hit 2's config.
-            The box bottom sits 2 px above the feet; zero gravity keeps the wave level on the canal floor.
-            TODO: Replace this level-projectile approximation with real GroundWave logic that follows
-            terrain slopes and drives the wave's own rise/fall.
+            The box bottom sits at the character anchor; gravity plus the GroundWave support pass in
+            BaseBattle keeps it on the support normal and its Speed along that tangent.
             */
             var DemonFireSlimeGroundWaveHit = new BulletConfig(DemonFireSlimeFireBreath1Hit1) {
                 StartupFrames = 0,
@@ -695,14 +820,14 @@ namespace JoltCSharp {
                 CooldownFrames = 0,
                 HitStunFrames = 24,
                 BlockStunFrames = 20,
-                Damage = 16,
+                Damage = 32,
                 PushbackVelX = 2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 PushbackVelY = 2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 SelfLockVelX = 0.8f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 SelfLockVelY = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
                 SelfLockVelYWhenFlying = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
-                HitboxOffsetX = 20f,
-                HitboxOffsetY = 22f,
+                HitboxOffsetX = 0f,
+                HitboxOffsetY = 20f,
                 HitboxHalfSizeX = 24f,
                 HitboxHalfSizeY = 20f,
                 AnimName = "DemonFireSlimeGroundWave",
@@ -712,6 +837,7 @@ namespace JoltCSharp {
                 HitAnimRdfCnt = 30,
                 VanishingAnimRdfCnt = 12,
                 BType = BulletType.GroundWave,
+                GravityFactor = 1.0f,
                 BlowUp = false,
                 ReflectFireballXIfNotHarder = false,
                 RemainsUponHit = false,
@@ -727,63 +853,130 @@ namespace JoltCSharp {
             };
             DemonFireSlimeGroundWaveHit.CancelTransit.Clear();
             DemonFireSlimeGroundWaveHit.SetCancellableFrames(0, 0);
-            DemonFireSlimeSmash1Hit1.SimultaneousMultiHitCnt = 1;
-            DemonFireSlimeSmash1Hit1.EmissionInduced = true;
-            var DemonFireSlimeSmashWaveHit = new BulletConfig(DemonFireSlimeGroundWaveHit) {
-                StartupFrames = DemonFireSlimeSmash1Hit1.StartupFrames,
-                EmissionInduced = true,
-            };
-            DemonFireSlimeSmash1.AddHit(DemonFireSlimeSmashWaveHit);
 
             /*
-            [DemonFireSlime] LeapSlam launches at frame 18 with fixed self velocity for a ~0.8 s flight.
-            The Atk5 tag starts at frame 0, so the copied Atk2 impact pose lands at 1.1 s, matching the
-            ballistic arc. Keeping the melee hit Active through the 90-rdf skill and then clearing the skill
-            makes FromPrevHitAnyway spawn the second hit (the GroundWave) from the landing position.
+            [DemonFireSlime] LeapSlam is split into two single-first-hit skills so the GroundImpact carrier is
+            always hits[0], with the old staged multi-hit cursor bug removed.
+            - The AI uses this pair as its bullet-vision reaction against non-Melee/non-TerrainMelee/non-Summon
+              hostile bullets: approaching ones while a live target is locked in front, plus any qualifying
+              in-vision bullet regardless of heading or target lock. Ascending costs 200 MP. Its old close-range
+              anti-air heuristic is gone.
+            - Both hits set "OmitSoftPushback" so characters cannot body-push the leap or drag its landing; the
+              Descending hit still damages and knocks back the victim through the separate Bullet-vs-character path.
+            - Ascending (1053, Atk5): zero damage 1x1 px probe at body half-height; startup36, infinite Active,
+              launch SelfLockVel applied at rdf0 with the vertical launch halved from 10.8*FPS to 5.4*FPS. The Demon's own
+              reaction watches THIS active skill and, when
+              vel_y <= 0 (normal apex or a ceiling cut), sends down+B to cancel via the PatternDownB cancel-transit below.
+              Note that "currEffInAir" is state-based ("inAirSet") and does not include Atk5, so this key must be
+              encoded with currEffInAir=false even though the Demon is physically off the ground.
+              Atk5 frames138..143 are its wind-up/rise animation; frame144 is the held apex pose.
+            - Descending (1055, Atk7): starts on that apex transition. Startup0 and infinite Active, body
+              hitbox 44x42 at +22 px, 30 damage, downward SelfLockVel applied immediately. GroundImpact stamp
+              is now its own hits[0] timeline; CooldownFrames40 ends on frames149..155 (667ms retimed tail).
+              It retires and chains hits[1] LeapWave on landing. Atk7 frames144..155 are the descent+impact
+              clip; frame144 (apex) is reused at the transition start.
             */
-            var DemonFireSlimeLeapSlamHit1 = new BulletConfig(DemonFireSlimeSmash1Hit1) {
-                StartupFrames = 18,
+            var DemonFireSlimeLeapSlamBaseHit = new BulletConfig {
+                BType = BulletType.Melee,
+                Hardness = 10,
+                ReflectFireballXIfNotHarder = true,
+                GuardBreakerExtraHitCnt = 20,
+                RemainsUponHit = true,
+                // Ignore character bodies for the whole leap: a jump-in must not shove the boss off its apex,
+                // nor may the knocked-back victim drag its landing sideways.
+                OmitSoftPushback = true,
+                CharacterEmitSfxName = "SlashEmitSpd1",
+                HitSfxName = "Melee_Hit2",
+            };
+            var DemonFireSlimeLeapSlamAscendingHit = new BulletConfig(DemonFireSlimeLeapSlamBaseHit) {
+                StartupFrames = 36,
+                StartupInvincibleFrames = 36 + PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                ActiveFrames = PbPrimitivesOverride.Instance.getUnderlying().MagicRdfCntInfinite,
+                CooldownFrames = 0,
+                HitStunFrames = 0,
+                BlockStunFrames = 0,
+                Damage = 0,
+                PushbackVelX = 0f,
+                PushbackVelY = 0f,
+                SelfLockVelX = 3.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                SelfLockVelY = 5.4f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                SelfLockVelYWhenFlying = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                HitboxOffsetX = 0f,
+                HitboxOffsetY = 63f, // CapsuleHalfHeight 1.96875 world units * 32 PPU
+                HitboxHalfSizeX = 0.5f,
+                HitboxHalfSizeY = 0.5f,
+                AnimName = "MeleeSlash3",
+                BType = BulletType.Melee,
+                MhType = MultiHitType.None,
+                SimultaneousMultiHitCnt = 0,
+                EmissionInduced = false,
+                BlowUp = false,
+                RemainsUponHit = true,
+                GroundImpactMeleeCollision = false,
+                DelaySelfVelToActive = false,
+                NoHitAnim = true,
+                HitAnimRdfCnt = 0,
+                VanishingAnimRdfCnt = 0,
+            };
+            DemonFireSlimeLeapSlamAscendingHit.SetCancellableFrames(0, PbPrimitivesOverride.MAGIC_RDF_CNT_INFINITE);
+            DemonFireSlimeLeapSlamAscendingHit.CancelTransit.Clear();
+            DemonFireSlimeLeapSlamAscendingHit.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownB, false, false, false, false, false),
+                DemonFireSlimeLeapSlamDescending1Id);
+            var DemonFireSlimeLeapSlamDescendingHit = new BulletConfig(DemonFireSlimeLeapSlamBaseHit) {
+                StartupFrames = 0,
                 StartupInvincibleFrames = 0,
-                ActiveFrames = 90,
-                CooldownFrames = 20,
+                ActiveFrames = PbPrimitivesOverride.Instance.getUnderlying().MagicRdfCntInfinite,
+                CooldownFrames = 40,
                 HitStunFrames = 42,
                 BlockStunFrames = 30,
-                Damage = 30,
+                Damage = 60,
                 PushbackVelX = 2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 PushbackVelY = 4.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
-                SelfLockVelX = 3.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
-                SelfLockVelY = 7.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                SelfLockVelX = 0f,
+                SelfLockVelY = -7.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 SelfLockVelYWhenFlying = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
                 HitboxOffsetX = 0f,
                 HitboxOffsetY = 22f,
                 HitboxHalfSizeX = 44f,
                 HitboxHalfSizeY = 42f,
                 AnimName = "MeleeSlash3",
-                MhType = MultiHitType.FromPrevHitAnyway,
+                MhType = MultiHitType.FromGroundImpact,
                 SimultaneousMultiHitCnt = 0,
                 EmissionInduced = false,
                 BlowUp = false,
                 RemainsUponHit = true,
+                GroundImpactMeleeCollision = true,
                 DelaySelfVelToActive = true,
                 NoHitAnim = false,
                 HitAnimRdfCnt = 45,
                 VanishingAnimRdfCnt = 0,
             };
-            DemonFireSlimeLeapSlamHit1.SetCancellableFrames(0, 0);
-            DemonFireSlimeLeapSlamHit1.CancelTransit.Clear();
+            DemonFireSlimeLeapSlamDescendingHit.SetCancellableFrames(0, 0);
+            DemonFireSlimeLeapSlamDescendingHit.CancelTransit.Clear();
             var DemonFireSlimeLeapWaveHit = new BulletConfig(DemonFireSlimeGroundWaveHit) {
                 StartupFrames = 0,
                 EmissionInduced = false,
             };
             var DemonFireSlimeLeapSlam1 = new Skill {
                 Id = DemonFireSlimeLeapSlam1Id,
-                RecoveryFrames = 90,
-                RecoveryFramesOnBlock = 90,
-                RecoveryFramesOnHit = 90,
+                MpDelta = 200,
+                RecoveryFrames = PbPrimitivesOverride.Instance.getUnderlying().MagicRdfCntInfinite,
+                RecoveryFramesOnBlock = PbPrimitivesOverride.Instance.getUnderlying().MagicRdfCntInfinite,
+                RecoveryFramesOnHit = PbPrimitivesOverride.Instance.getUnderlying().MagicRdfCntInfinite,
                 InvocationType = SkillInvocation.RisingEdge,
                 BoundChState = CharacterState.Atk5,
-            }.AddHit(DemonFireSlimeLeapSlamHit1).AddHit(DemonFireSlimeLeapWaveHit);
+            }.AddHit(DemonFireSlimeLeapSlamAscendingHit);
             underlying.Add(DemonFireSlimeLeapSlam1.Id, DemonFireSlimeLeapSlam1);
+            var DemonFireSlimeLeapSlamDescending1 = new Skill {
+                Id = DemonFireSlimeLeapSlamDescending1Id,
+                RecoveryFrames = DemonFireSlimeLeapSlamDescendingHit.ActiveFrames + DemonFireSlimeLeapSlamDescendingHit.CooldownFrames,
+                RecoveryFramesOnBlock = DemonFireSlimeLeapSlamDescendingHit.ActiveFrames + DemonFireSlimeLeapSlamDescendingHit.CooldownFrames,
+                RecoveryFramesOnHit = DemonFireSlimeLeapSlamDescendingHit.ActiveFrames + DemonFireSlimeLeapSlamDescendingHit.CooldownFrames,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk7,
+            }.AddHit(DemonFireSlimeLeapSlamDescendingHit).AddHit(DemonFireSlimeLeapWaveHit);
+            underlying.Add(DemonFireSlimeLeapSlamDescending1.Id, DemonFireSlimeLeapSlamDescending1);
 
             /*
             [RedRidinghood] Slide and dash skills, cloned from BladeGirl's movement skills so her cancel maps cannot leak
@@ -864,7 +1057,8 @@ namespace JoltCSharp {
             var RedRidinghoodGroundPistol3Hit1 = RedRidinghoodGroundPistol3.Hits[0];
             RedRidinghoodGroundPistol3Hit1.StartupFrames = 20; // "Atk3" fires at the 17th frame (idx 16) out of 25.
             RedRidinghoodGroundPistol3Hit1.CooldownFrames = 40;
-            RedRidinghoodGroundPistol3.RecoveryFrames = RedRidinghoodGroundPistol3Hit1.StartupFrames + RedRidinghoodGroundPistol3Hit1.CooldownFrames;
+            // 64 rdf matches the retimed 1072 ms Atk3 tag; the bullet's own lifetime stays 20+360+40.
+            RedRidinghoodGroundPistol3.RecoveryFrames = 64;
             RedRidinghoodGroundPistol3.RecoveryFramesOnHit = RedRidinghoodGroundPistol3.RecoveryFrames;
             RedRidinghoodGroundPistol3.RecoveryFramesOnBlock = RedRidinghoodGroundPistol3.RecoveryFrames;
             // These three hits are copy-constructed from "PbSkills.BasicPistolBulletAir" too, so they also carry the deleted
@@ -899,19 +1093,148 @@ namespace JoltCSharp {
             RedRidinghoodGroundPistol2Hit1.AirLinearDamping = 0.5f;
             RedRidinghoodGroundPistol3Hit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             RedRidinghoodGroundPistol3Hit1.AirLinearDamping = 0.5f;
-            // [RedRidinghood] InAirAtk1 is a deep clone of the fully tuned ground Atk1 skill, with no cancel transit
-            // or cancel window on its bullet.
-            var RedRidinghoodPistolAir = new Skill(RedRidinghoodGroundPistol1) {
+            // [RedRidinghood] The old four-hit "InAirAtk1" volley is split into four single-shot skills bound to the
+            // four single-flash Aseprite tags "InAirAtk1", "Atk4", "Atk5" and "Atk6". Each shot keeps the bullet
+            // config of its original round ("Atk4..6" are rounds 2..4, including their staggered HitboxOffsetY and
+            // AirLinearDamping), spends 1 "Atk1Magazine" quota, and ends after StartupFrames + CooldownFrames.
+            // - InAirAtk1 keeps round 1's StartupFrames=11 (0.200 s; the "InAirAtk1" tag flashes on its 6th frame,
+            //   5 * 40 ms in) and the volley's CooldownFrames=12.
+            // - Atk4/Atk5/Atk6 use StartupFrames=1 (their tags flash on the very first frame) and inherit
+            //   CooldownFrames=12.
+            // - A one-hit skill must clear "SimultaneousMultiHitCnt" (the volley used it to burst-create rounds 2..4
+            //   on the cast rdf) and "EmissionInduced", or the cast would advance "active_skill_hit" to 4. Each split
+            //   shot also restores its own "FireballEmitSfxName", since it no longer shares the cast rdf with round 1.
+            // - B-cancel windows run from the first active rdf (1 + StartupFrames) through recovery end
+            //   (StartupFrames + 1 + CooldownFrames): InAirAtk1 -> Atk4 -> Atk5 -> Atk6, Atk6 has no cancel.
+            //   "currEffInAir" is state-based ("inAirSet" in "PbConsts.h"): only InAirAtk1 is in that set, so the
+            //   InAirAtk1 transit is encoded with currEffInAir=true while the Atk4/Atk5 transits use false (like
+            //   DemonFireSlime's Atk5 cancel-transit) even though she is still physically in the air.
+            var RedRidinghoodPistolAir = new Skill(BlackShooter1RapidFire) {
                 Id = PbPrimitivesOverride.RedRidinghoodPistolAirId,
                 BoundChState = CharacterState.InAirAtk1,
+                // Keep her air shot on the pistol magazine instead of inheriting BlackShooter1's enemy MP cost.
+                MpDelta = 0,
+                Atk1MagazineDelta = 1,
             };
-            RedRidinghoodPistolAir.Hits[0].CancelTransit.Clear();
-            RedRidinghoodPistolAir.Hits[0].CancellableStFrame = 0;
-            RedRidinghoodPistolAir.Hits[0].CancellableEdFrame = 0;
-            // Same startup offset carry as "BlackShooter2Pistol": the shot leaves from the current airborne muzzle offset
-            // when startup ends, instead of from where the cast began.
-            RedRidinghoodPistolAir.Hits[0].StartupCarriesHitboxOffset = true;
+            var RedRidinghoodPistolAirHit1 = RedRidinghoodPistolAir.Hits[0];
+            var RedRidinghoodPistolAirHit2 = RedRidinghoodPistolAir.Hits[1];
+            var RedRidinghoodPistolAirHit3 = RedRidinghoodPistolAir.Hits[2];
+            var RedRidinghoodPistolAirHit4 = RedRidinghoodPistolAir.Hits[3];
+            RedRidinghoodPistolAirHit1.AnimName = "PistolBullet3";
+            RedRidinghoodPistolAirHit2.AnimName = "PistolBullet3";
+            RedRidinghoodPistolAirHit3.AnimName = "PistolBullet3";
+            RedRidinghoodPistolAirHit4.AnimName = "PistolBullet3";
+            RedRidinghoodPistolAirHit1.StartupFrames = 11; // 0.200 s
+            int RedRidinghoodPistolAirCooldownFrames = RedRidinghoodPistolAirHit1.CooldownFrames; // 12 rdf, inherited from BlackShooter1RapidFire
+            RedRidinghoodPistolAirHit1.SimultaneousMultiHitCnt = 0;
+            RedRidinghoodPistolAirHit1.EmissionInduced = false;
+            RedRidinghoodPistolAirHit1.CancellableStFrame = 1 + RedRidinghoodPistolAirHit1.StartupFrames;
+            RedRidinghoodPistolAirHit1.CancellableEdFrame = RedRidinghoodPistolAirHit1.StartupFrames + 1 + RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAirHit1.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternB, true, false, false, false, false),
+                RedRidinghoodPistolAirAtk4Id);
+            RedRidinghoodPistolAir.Hits.Clear();
+            RedRidinghoodPistolAir.AddHit(RedRidinghoodPistolAirHit1);
+            RedRidinghoodPistolAir.RecoveryFrames = RedRidinghoodPistolAirHit1.StartupFrames + RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAir.RecoveryFramesOnBlock = RedRidinghoodPistolAir.RecoveryFrames;
+            RedRidinghoodPistolAir.RecoveryFramesOnHit = RedRidinghoodPistolAir.RecoveryFrames;
             underlying.Add(RedRidinghoodPistolAir.Id, RedRidinghoodPistolAir);
+
+            var RedRidinghoodPistolAirAtk4 = new Skill(RedRidinghoodPistolAir) {
+                Id = RedRidinghoodPistolAirAtk4Id,
+                BoundChState = CharacterState.Atk4,
+            };
+            RedRidinghoodPistolAirHit2.StartupFrames = 1;
+            RedRidinghoodPistolAirHit2.CooldownFrames = RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAirHit2.SimultaneousMultiHitCnt = 0;
+            RedRidinghoodPistolAirHit2.EmissionInduced = false;
+            RedRidinghoodPistolAirHit2.FireballEmitSfxName = "gen_00_compensated";
+            RedRidinghoodPistolAirHit2.CancellableStFrame = 1 + RedRidinghoodPistolAirHit2.StartupFrames;
+            RedRidinghoodPistolAirHit2.CancellableEdFrame = RedRidinghoodPistolAirHit2.StartupFrames + 1 + RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAirHit2.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternB, false, false, false, false, false),
+                RedRidinghoodPistolAirAtk5Id);
+            RedRidinghoodPistolAirAtk4.Hits.Clear();
+            RedRidinghoodPistolAirAtk4.AddHit(RedRidinghoodPistolAirHit2);
+            RedRidinghoodPistolAirAtk4.RecoveryFrames = RedRidinghoodPistolAirHit2.StartupFrames + RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAirAtk4.RecoveryFramesOnBlock = RedRidinghoodPistolAirAtk4.RecoveryFrames;
+            RedRidinghoodPistolAirAtk4.RecoveryFramesOnHit = RedRidinghoodPistolAirAtk4.RecoveryFrames;
+            underlying.Add(RedRidinghoodPistolAirAtk4.Id, RedRidinghoodPistolAirAtk4);
+
+            var RedRidinghoodPistolAirAtk5 = new Skill(RedRidinghoodPistolAir) {
+                Id = RedRidinghoodPistolAirAtk5Id,
+                BoundChState = CharacterState.Atk5,
+            };
+            RedRidinghoodPistolAirHit3.StartupFrames = 1;
+            RedRidinghoodPistolAirHit3.CooldownFrames = RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAirHit3.SimultaneousMultiHitCnt = 0;
+            RedRidinghoodPistolAirHit3.EmissionInduced = false;
+            RedRidinghoodPistolAirHit3.FireballEmitSfxName = "gen_00_compensated";
+            RedRidinghoodPistolAirHit3.CancellableStFrame = 1 + RedRidinghoodPistolAirHit3.StartupFrames;
+            RedRidinghoodPistolAirHit3.CancellableEdFrame = RedRidinghoodPistolAirHit3.StartupFrames + 1 + RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAirHit3.UpsertCancelTransit(
+                PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternB, false, false, false, false, false),
+                RedRidinghoodPistolAirAtk6Id);
+            RedRidinghoodPistolAirAtk5.Hits.Clear();
+            RedRidinghoodPistolAirAtk5.AddHit(RedRidinghoodPistolAirHit3);
+            RedRidinghoodPistolAirAtk5.RecoveryFrames = RedRidinghoodPistolAirHit3.StartupFrames + RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAirAtk5.RecoveryFramesOnBlock = RedRidinghoodPistolAirAtk5.RecoveryFrames;
+            RedRidinghoodPistolAirAtk5.RecoveryFramesOnHit = RedRidinghoodPistolAirAtk5.RecoveryFrames;
+            underlying.Add(RedRidinghoodPistolAirAtk5.Id, RedRidinghoodPistolAirAtk5);
+
+            var RedRidinghoodPistolAirAtk6 = new Skill(RedRidinghoodPistolAir) {
+                Id = RedRidinghoodPistolAirAtk6Id,
+                BoundChState = CharacterState.Atk6,
+            };
+            RedRidinghoodPistolAirHit4.StartupFrames = 1;
+            RedRidinghoodPistolAirHit4.CooldownFrames = RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAirHit4.SimultaneousMultiHitCnt = 0;
+            RedRidinghoodPistolAirHit4.EmissionInduced = false;
+            RedRidinghoodPistolAirHit4.FireballEmitSfxName = "gen_00_compensated";
+            RedRidinghoodPistolAirHit4.CancelTransit.Clear();
+            RedRidinghoodPistolAirHit4.CancellableStFrame = 0;
+            RedRidinghoodPistolAirHit4.CancellableEdFrame = 0;
+            RedRidinghoodPistolAirAtk6.Hits.Clear();
+            RedRidinghoodPistolAirAtk6.AddHit(RedRidinghoodPistolAirHit4);
+            RedRidinghoodPistolAirAtk6.RecoveryFrames = RedRidinghoodPistolAirHit4.StartupFrames + RedRidinghoodPistolAirCooldownFrames;
+            RedRidinghoodPistolAirAtk6.RecoveryFramesOnBlock = RedRidinghoodPistolAirAtk6.RecoveryFrames;
+            RedRidinghoodPistolAirAtk6.RecoveryFramesOnHit = RedRidinghoodPistolAirAtk6.RecoveryFrames;
+            underlying.Add(RedRidinghoodPistolAirAtk6.Id, RedRidinghoodPistolAirAtk6);
+            // [RedRidinghood] InAirAtk2 melee follow-up. Its 1260 ms clip is 76 rdf at 60 rdf/s.
+            // The hitbox covers the lower part of her capsule: offset (0, -halfCapsuleHeight) and
+            // half-size (halfCapsuleWidth, 0.5 * halfCapsuleHeight), in canvas pixels before "rectifyByPPU".
+            var RedRidinghoodCfg = PbCharactersOverride.Instance.getUnderlying()[PbPrimitivesOverride.SPECIES_RED_RIDINGHOOD];
+            float RedRidinghoodHalfCapsuleHeightPx = RedRidinghoodCfg.CapsuleHalfHeight * DEFAULT_PIXELS_PER_UNIT;
+            float RedRidinghoodHalfCapsuleWidthPx = RedRidinghoodCfg.CapsuleRadius * DEFAULT_PIXELS_PER_UNIT;
+
+            var RedRidinghoodAirMeleeHit1 = new BulletConfig(BladeGirlAirSlash1Hit1);
+            RedRidinghoodAirMeleeHit1.StartupFrames = 16;
+            RedRidinghoodAirMeleeHit1.ActiveFrames = 8;
+            RedRidinghoodAirMeleeHit1.CooldownFrames = 35;
+            RedRidinghoodAirMeleeHit1.HitboxOffsetX = 0f;
+            RedRidinghoodAirMeleeHit1.HitboxOffsetY = -0.5f*RedRidinghoodHalfCapsuleHeightPx;
+            RedRidinghoodAirMeleeHit1.HitboxHalfSizeX = 2*RedRidinghoodHalfCapsuleWidthPx;
+            RedRidinghoodAirMeleeHit1.HitboxHalfSizeY = 0.8f * RedRidinghoodHalfCapsuleHeightPx;
+            RedRidinghoodAirMeleeHit1.DelaySelfVelToActive = true;
+            // InAirAtk2 is a melee follow-up, not a shot, so it uses the air-slash whoosh and spark.
+            RedRidinghoodAirMeleeHit1.CharacterEmitSfxName = "Whoosh2";
+            RedRidinghoodAirMeleeHit1.HitSfxName = "SlashHit1";
+            RedRidinghoodAirMeleeHit1.HitVfxAnimName = "MeleeSlashAir";
+            RedRidinghoodAirMeleeHit1.SetSelfLockVel(
+                PbPrimitivesOverride.Instance.getUnderlying().NoLockVel,
+                5.2f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                PbPrimitivesOverride.Instance.getUnderlying().NoLockVel);
+
+            var RedRidinghoodAirMelee = new Skill {
+                Id = RedRidinghoodAirMeleeId,
+                BoundChState = CharacterState.InAirAtk2,
+                Atk1MagazineDelta = 1,
+                RecoveryFrames = (RedRidinghoodAirMeleeHit1.StartupFrames + RedRidinghoodAirMeleeHit1.ActiveFrames + RedRidinghoodAirMeleeHit1.CooldownFrames),
+                RecoveryFramesOnBlock = (RedRidinghoodAirMeleeHit1.StartupFrames + RedRidinghoodAirMeleeHit1.ActiveFrames + RedRidinghoodAirMeleeHit1.CooldownFrames),
+                RecoveryFramesOnHit = (RedRidinghoodAirMeleeHit1.StartupFrames + RedRidinghoodAirMeleeHit1.ActiveFrames + RedRidinghoodAirMeleeHit1.CooldownFrames),
+            }.AddHit(RedRidinghoodAirMeleeHit1);
+            underlying.Add(RedRidinghoodAirMelee.Id, RedRidinghoodAirMelee);
+
             HunterPistolHit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             HunterPistolHit1.AirLinearDamping = 0.5f;
             HunterPistolHit1.Damage = 4;
@@ -962,6 +1285,21 @@ namespace JoltCSharp {
             HunterPistolCrouch.RecoveryFrames = HunterPistolCrouchHit1.StartupFrames + HunterPistolCrouchHit1.CooldownFrames;
             HunterPistolCrouch.RecoveryFramesOnBlock = HunterPistolCrouch.RecoveryFrames;
             HunterPistolCrouch.RecoveryFramesOnHit = HunterPistolCrouch.RecoveryFrames;
+            /*
+            [Policeman1] Keep HunterPistol's quick 4-rdf draw and 6-rdf round tail, but hold the officer in
+            recovery for 50 rdf from cast (5/6 second at 60 Hz); one shot every 10 rdf was too oppressive.
+            The 168 ms three-pose Atk1 is unchanged and holds its last pose for the rest of the longer recovery.
+            */
+            var Policeman1Pistol1 = underlying[PbPrimitivesOverride.Policeman1Pistol1Id];
+            var Policeman1Pistol1Hit1 = Policeman1Pistol1.Hits[0];
+            Policeman1Pistol1Hit1.StartupFrames = 4;
+            Policeman1Pistol1Hit1.CooldownFrames = 6;
+            Policeman1Pistol1Hit1.CancellableStFrame = Policeman1Pistol1Hit1.StartupFrames + 3;
+            Policeman1Pistol1Hit1.CancellableEdFrame = Policeman1Pistol1Hit1.StartupFrames + Policeman1Pistol1Hit1.CooldownFrames + 1;
+            Policeman1Pistol1.RecoveryFrames = 50; // 5/6 second at 60 rdf/s
+            Policeman1Pistol1.RecoveryFramesOnBlock = Policeman1Pistol1.RecoveryFrames;
+            Policeman1Pistol1.RecoveryFramesOnHit = Policeman1Pistol1.RecoveryFrames;
+            Policeman1Pistol1Hit1.FireballEmitSfxName = "gen_00_compensated";
             // [BlackShooter2] The aiming ray is cast from the bullet's own muzzle offset, so this also sets where the line
             // starts on his sprite (canvas pixels: his arm hangs around y=18..24 with the feet at y=33).
             underlying[9001u].Hits[0].SetHitboxOffsets(16f, 18f);
@@ -971,6 +1309,22 @@ namespace JoltCSharp {
             var BlackShooter2PistolHit1 = BlackShooter2Pistol.Hits[0];
             BlackShooter2PistolHit1.HitboxHalfSizeX = 7f;
             BlackShooter2PistolHit1.HitboxHalfSizeY = 5f;
+            // [AdhocBomb/AdhocFreezerBomb] Both pickable bombs throw on the same timing: the projectile starts up
+            // in 15 rdf and the skill recovers in StartupFrames + CooldownFrames = 35 rdf.
+            var AdhocBomb = underlying[PbPrimitivesOverride.AdhocBombId];
+            var AdhocBombProjectile = AdhocBomb.Hits[0];
+            AdhocBombProjectile.StartupFrames = 15;
+            AdhocBombProjectile.CooldownFrames = 20;
+            AdhocBomb.RecoveryFrames = AdhocBombProjectile.StartupFrames + AdhocBombProjectile.CooldownFrames;
+            AdhocBomb.RecoveryFramesOnBlock = AdhocBomb.RecoveryFrames;
+            AdhocBomb.RecoveryFramesOnHit = AdhocBomb.RecoveryFrames;
+            var AdhocFreezerBomb = underlying[PbPrimitivesOverride.AdhocFreezerBombId];
+            var AdhocFreezerBombProjectile = AdhocFreezerBomb.Hits[0];
+            AdhocFreezerBombProjectile.StartupFrames = 15;
+            AdhocFreezerBombProjectile.CooldownFrames = 20;
+            AdhocFreezerBomb.RecoveryFrames = AdhocFreezerBombProjectile.StartupFrames + AdhocFreezerBombProjectile.CooldownFrames;
+            AdhocFreezerBomb.RecoveryFramesOnBlock = AdhocFreezerBomb.RecoveryFrames;
+            AdhocFreezerBomb.RecoveryFramesOnHit = AdhocFreezerBomb.RecoveryFrames;
             rectifyByPPU();
             _initialized = true;
             return _initialized;
@@ -1016,6 +1370,24 @@ namespace JoltCSharp {
                     }
                     if (b.HasMissileVisionBottomRadius) {
                         b.MissileVisionBottomRadius = b.MissileVisionBottomRadius / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasSpinPivotOffsetX) {
+                        b.SpinPivotOffsetX = b.SpinPivotOffsetX / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasSpinPivotOffsetY) {
+                        b.SpinPivotOffsetY = b.SpinPivotOffsetY / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasVisionOffsetX) {
+                        b.VisionOffsetX = b.VisionOffsetX / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasVisionOffsetY) {
+                        b.VisionOffsetY = b.VisionOffsetY / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasVisionSizeX) {
+                        b.VisionSizeX = b.VisionSizeX / DEFAULT_PIXELS_PER_UNIT;
+                    }
+                    if (b.HasVisionSizeY) {
+                        b.VisionSizeY = b.VisionSizeY / DEFAULT_PIXELS_PER_UNIT;
                     }
                     /*
                     [REMINDER] A summoned NPC is spawned at the carrier bullet's own "HitboxOffsetX/Y" (see "BaseBattle::summonNpc"), which is already rectified above -- "BulletConfig" no longer carries a separate summon offset list.

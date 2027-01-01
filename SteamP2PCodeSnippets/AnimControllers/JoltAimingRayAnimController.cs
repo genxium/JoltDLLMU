@@ -27,17 +27,7 @@ public class JoltAimingRayAnimController : AbstractCacheableAnimNode<AimingRay, 
         if (!lazyInit() || bulletTeamId == appliedBulletTeamId || null == meshRenderer) return;
         appliedBulletTeamId = bulletTeamId;
         meshRenderer.material = meshMaterial; // per-instance copy: rays of different teams must not share one tint
-        meshRenderer.material.SetColor("_Color", teamRayColor(bulletTeamId));
-    }
-    // Team 1 = bright red, 2 = bright blue, 3 = bright pink, 4 = bright purple; anything else stays the default hostile orange.
-    public static Color teamRayColor(uint bulletTeamId) {
-        switch (bulletTeamId) {
-            case 1u: return new Color(1.00f, 0.20f, 0.15f);
-            case 2u: return new Color(0.20f, 0.65f, 1.00f);
-            case 3u: return new Color(1.00f, 0.35f, 0.75f);
-            case 4u: return new Color(0.70f, 0.30f, 1.00f);
-            default: return new Color(1.00f, 0.55f, 0.25f);
-        }
+        meshRenderer.material.SetColor("_Color", TeamPalette.GetColor(bulletTeamId));
     }
     protected bool initialized = false;
     private MeshFilter meshFilter = null;

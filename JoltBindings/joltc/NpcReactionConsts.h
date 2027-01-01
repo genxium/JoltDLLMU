@@ -3,6 +3,7 @@
 
 #include "BlackSaber1NpcReaction.h"
 #include "BlackShooter1NpcReaction.h"
+#include "Acrobat1NpcReaction.h"
 #include "BlackThrower1NpcReaction.h"
 #include "BlackSaber2NpcReaction.h"
 #include "BlackShooter2NpcReaction.h"

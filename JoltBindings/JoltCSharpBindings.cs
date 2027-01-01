@@ -1,8 +1,30 @@
-﻿using System;
+using System;
 using System.Runtime.InteropServices;
 using jtshared;
 
 namespace JoltCSharp {
+    // C#-side definition table for the opaque uint32_t reasons stored natively; the native layer only
+    // stores/sets/clears the number and derives the inactive bit from it.
+    public static class PeerInactiveReason {
+        public const uint TransportDisconnected = 1u;
+        public const uint ResyncSettled = 2u;
+        public const uint Any = 0xFFFFFFFFu;
+    }
+
+    public static class PeerInactiveState {
+        public const ulong Invalid = ulong.MaxValue;
+        public const ulong ReasonMask = 0xFFFFFFFFUL;
+        public const ulong InactiveBit = 1UL << 32;
+
+        public static bool WasInactive(ulong packedState) {
+            return 0UL != (packedState & InactiveBit);
+        }
+
+        public static uint GetReason(ulong packedState) {
+            return (uint)(packedState & ReasonMask);
+        }
+    }
+
     public unsafe class Bindings {
         private const string JOLT_LIB = "joltc";
         /* All defined in 'joltc.h'*/
@@ -61,19 +83,33 @@ namespace JoltCSharp {
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.U1)]
+        public static extern bool APP_GetTrapConfigFromTiled(UIntPtr inBattle, uint trapId, char* outBytesPreallocatedStart, long* outBytesCntLimit);
+
+        [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int APP_AddTrapToRdf(UIntPtr inBattle, int inRdfId, uint tpt, float posX, float posY, float posZ, float velX, float velY, float boxHalfSizeX, float boxHalfSizeY, int hpOverride, int bulletTeamIdOverride);
+
+        [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        public static extern bool APP_SetTriggerSubCycleIndex(UIntPtr inBattle, int inRdfId, uint triggerId, int newSubCycleIndex);
+
+        [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool APP_GetStepResult(UIntPtr inBattle, int inRdfId, char* outBytesPreallocatedStart, long* outBytesCntLimit);
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        public static extern ulong APP_SetPlayerActive(UIntPtr inBattle, uint joinIndex);
+        public static extern ulong APP_GetPeerInactiveMask(UIntPtr inBattle);
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        public static extern ulong APP_SetPlayerInactive(UIntPtr inBattle, uint joinIndex);
+        public static extern ulong APP_GetPeerInactiveState(UIntPtr inBattle, uint joinIndex);
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        public static extern ulong APP_GetInactiveJoinMask(UIntPtr inBattle);
+        public static extern ulong APP_TrySetPeerInactive(UIntPtr inBattle, uint joinIndex, uint reason);
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        public static extern ulong APP_SetInactiveJoinMask(UIntPtr inBattle, ulong newValue);
+        public static extern ulong APP_TryClearPeerInactive(UIntPtr inBattle, uint joinIndex, uint expectedReasonMask);
+
+        [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern void APP_ClearAllPeerInactive(UIntPtr inBattle);
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern ulong APP_GetUDT(ulong ud);
@@ -124,7 +160,9 @@ namespace JoltCSharp {
         public static extern void APP_CalcChdShape(int inputFrameId);
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        public static extern UIntPtr FRONTEND_CreateBattle(int rdfBufferSize, [MarshalAs(UnmanagedType.U1)] bool isOnlineArenaMode);
+        // True for every online frontend (Steam Arena, OnlineMapController, any future online mode); false only for
+        // OfflineMapController.
+        public static extern UIntPtr FRONTEND_CreateBattle(int rdfBufferSize, [MarshalAs(UnmanagedType.U1)] bool isOnlineBattleMode);
 
         [DllImport(JOLT_LIB, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.U1)]
@@ -472,6 +510,7 @@ namespace JoltCSharp {
             chd.Def1BrokenRdfCountdown = 0;
             chd.LowerPartRdfCnt = 0;
             chd.SkillTreeState = 0;
+            chd.AttrPowerupState = 0;
 
             chd.ComboHitCnt = 0;
             chd.ComboFramesRemained = 0;
@@ -529,10 +568,12 @@ namespace JoltCSharp {
             rdf.NpcIdCounter = primitives.TerminatingCharacterId;
 
             rdf.DynamicTrapCount = 0;
+            rdf.TrapIdCounter = primitives.TerminatingTrapId;
 
             rdf.PickableCount = 0;
             rdf.PickableIdCounter = primitives.TerminatingPickableId;
 
+            rdf.TriggerCount = 0;
             rdf.CountdownNanos = 0;
         }
 
@@ -653,4 +694,3 @@ namespace JoltCSharp {
         }
     }
 }
-

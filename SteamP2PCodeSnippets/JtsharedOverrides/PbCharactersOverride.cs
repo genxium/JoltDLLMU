@@ -45,6 +45,11 @@ namespace JoltCSharp {
             // [M2-3] The perfect dodge is a deliberate last-moment read; after the reward is paid the i-frames
             // are 8 rdf (~133 ms) instead of 12 (~200 ms), so a dodge cannot also be a long safe reposition.
             BLADEGIRL.DodgedFramesInvincible = 8;
+            // Sliding/dashing through opponents is a per-character trait armed by BaseBattle::applySkillById from the
+            // bound Sliding/Dashing/InAirDashing state; the shared base dash/slide hits stay solid for BountyHunter.
+            BLADEGIRL.SlidingOmitSoftPushback = true;
+            BLADEGIRL.DashingOmitSoftPushback = true;
+            BLADEGIRL.AirDashingOmitSoftPushback = true;
             BLADEGIRL.LoopingChStates.Add((int)CharacterState.Walking, 12);
             BLADEGIRL.LayDownFramesToRecover = 18;
             BLADEGIRL.GetUpInvincibleFrames = 20;
@@ -155,6 +160,9 @@ namespace JoltCSharp {
             RED_RIDINGHOOD.CrouchingEnabled = true;
             RED_RIDINGHOOD.CrouchingAtkEnabled = false;
             RED_RIDINGHOOD.DodgedFramesInvincible = 8;
+            RED_RIDINGHOOD.SlidingOmitSoftPushback = true;
+            RED_RIDINGHOOD.DashingOmitSoftPushback = true;
+            RED_RIDINGHOOD.AirDashingOmitSoftPushback = true;
             // [RedRidinghood] Dodge inputs:
             // - standing/walking: PatternE / PatternFrontE -> Dashing, PatternDownE -> Sliding
             // - crouching: PatternE / PatternFrontE / PatternDownE -> Sliding
@@ -234,9 +242,16 @@ namespace JoltCSharp {
             RED_RIDINGHOOD.InitSkillTransit.Add(
                 PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false),
                 PbPrimitivesOverride.RedRidinghoodGroundPistol1Id);
+            // [RedRidinghood] "RedRidinghoodPistolAirId" is the single-shot "InAirAtk1" skill built in
+            // "PbSkillsOverride"; its B-cancel chains through "Atk4" -> "Atk5" -> "Atk6" there. The melee
+            // "InAirAtk2" skill is reached directly by in-air down+B below.
             RED_RIDINGHOOD.InitSkillTransit.Add(
                 PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false),
                 PbPrimitivesOverride.RedRidinghoodPistolAirId);
+            // [RedRidinghood] In-air down+B goes directly to the InAirAtk2 melee skill.
+            RED_RIDINGHOOD.InitSkillTransit.Add(
+                PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownB, true, false, false, false, false, false, false, false),
+                PbSkillsOverride.RedRidinghoodAirMeleeId);
 
             /*
             [RedRidinghood] Drop her "SuperAtkGauge" entirely (base config: "GaugedMagazineIv", quota 5, "GaugeRequired" 120).
@@ -300,6 +315,10 @@ namespace JoltCSharp {
             WOLF1.Hp = 30;
             WOLF1.Speed = BLACKSABER1.Speed * 1.2f;
             WOLF1.GaugeIncWhenExhausted = 10;
+            // [Wolf1] Halve the jump's peak height from the base profile. Over the fixed jump-startup thrust
+            // window the rise is proportional to k*(k+1) for JumpAccMagY = k*g (thrust 0.5*a*t^2 plus the
+            // ballistic (a*t)^2/(2g)); base k=4.9. Solving k'*(k'+1) = 0.5*4.9*5.9 gives k'=3.3347.
+            WOLF1.JumpAccMagY = 3.3347f * PbPrimitivesOverride.GRAVITY_Y_MAGNITUDE;
             // [Wolf1] He is the heaviest thing on four legs in this fight: density is what the physics engine turns
             // into mass, so raising it makes him shrug off pushback and stop dead on landing instead of skidding,
             // while the capsule keeps its size. Friction on the ground follows from the mass.
@@ -340,6 +359,10 @@ namespace JoltCSharp {
             WOLVERINE1.VisionTopRadius = (16.0f);
             WOLVERINE1.VisionBottomRadius = (49.0f);
             WOLVERINE1.HasAwakingAnim = true;
+            // [M2-4] AlwaysDef1 is the intended guard: normal hits are guarded (0.9 damage yield, 2 quota per hit;
+            // the 12-quota guard breaks into a 3 s Atked1 when exhausted). The gold shield under the boss bar
+            // advertises this guard. The super finisher's BlowUp hit (Atk4 hit4) bypasses the always-on guard at
+            // full damage and forces BlownUp1 in BaseBattle, so the armoured exam keeps its intended stagger.
             WOLVERINE1.AlwaysDef1 = true;
             WOLVERINE1.DefaultDef1Quota = 12;
             WOLVERINE1.Def1DamageYield = 0.9f;
@@ -409,39 +432,63 @@ namespace JoltCSharp {
             that "PbConstsWriter" serializes -- the same split as "WOLF1" above.
             */
             var DEFENSE_TOWER1 = underlying[PbPrimitivesOverride.SPECIES_DEFENSE_TOWER_1];
+            DEFENSE_TOWER1.AimingRayAtTarget = true;
+            DEFENSE_TOWER1.PseudoKinematicFactor = 1.0f;
+            DEFENSE_TOWER1.Hp = 150;
             DEFENSE_TOWER1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, false, false, false, false), PbSkillsOverride.DefenseTower1Beam1Id);
             DEFENSE_TOWER1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false), PbSkillsOverride.DefenseTower1Beam1Id);
             DEFENSE_TOWER1.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false), PbSkillsOverride.DefenseTower1Beam1Id);
 
             /*
-            [DemonFireSlime] DemonFireSlimeNpcReaction chooses the root button from range and HP, so each root
-            skill is bound for both the neutral and Walking encodings of the same pattern. The low-HP one-quota
-            "SuperAtkGauge" is the trigger for slot-C Inferno; Atk5 is the leap-slam clip (Atk2's frames under
-            its own tag so the airborne loop and post-impact tail do not alias the normal Smash state).
+            [DemonFireSlime] DemonFireSlimeNpcReaction picks each root from the live target/threat state, so every
+            root skill is bound for both the neutral and Walking encodings of the same pattern. Atk1 is the go-wild
+            super tornado: only below20% HP, costs the entire 1000-point MP pool, and reuses the Atk4 cast clip
+            through JoltCharacterAnimController. Cleave's blade clip moves to Atk6; the attached rotating FireBreath
+            at Atk3 is the 300-MP front-incoming DragonPunch response. LeapSlam is split into two skills: Atk5 is the Ascending
+            skill (frames138..144: wind-up/rise plus the upright apex pose) and the new Atk7 is the Descending
+            skill (frames145..155: four descending frames + the retimed landing tail). The Demon reaction cancels
+            Ascending into Descending when its active skill's vel_y <= 0. Atk7 uses a negative loop-state value19
+            for its descending prefix (79+79+79+80 ms =317 ms ≈19 rdf) and anchors the 667 ms tail at rdf19 once
+            GroundImpact stamps frames_in_ch_state. Opening-air falls longer than19 rdf loop the descent prefix.
+            Ascending is also selected for non-Melee/non-TerrainMelee/non-Summon hostile bullets in vision: approaching
+            ones while a live target is locked in front, plus any qualifying in-vision bullet regardless of heading or
+            target lock; it costs 200 MP. The old PatternE CastSpell timed-bomb action is no longer bound or selected. The Atk1
+            super is now the single DemonFireSlimeMagicTornado hit: non-colliding StartUp then Active GroundWave.
             */
             var DEMONFIRESLIME = underlying[PbPrimitivesOverride.SPECIES_DEMONFIRESLIME];
-            DEMONFIRESLIME.SuperAtkGauge = new InventorySlotConfig {
-                StockType = InventorySlotStockType.QuotaIv,
-                Quota = 1,
-                GaugeRequired = 1000000,
-                FramesToRecover = 0,
-            };
-            DEMONFIRESLIME.HpRatioThresholdToGoWild = 0.1f;
+            // The Dimmed clip is the small slime; its footprint is roughly half the standing demon's width and
+            // a bit taller than its own sprite (the reference uses 16x16 against a 32x60 standing body).
+            DEMONFIRESLIME.DimmedCapsuleRadius = 18.0f;
+            DEMONFIRESLIME.DimmedCapsuleHalfHeight = 18.0f;
+            DEMONFIRESLIME.HasAwakingAnim = true;
+            // "Dimmed" is 01_idle (6x100ms) and "Awaking" is 04_transform (32x100ms, 3.2s) in DemonFireSlime.aseprite;
+            // character state counters are rdfs at 60 FPS, so the state must last 3.2*60 = 192 rdfs (not 320).
+            DEMONFIRESLIME.AwakingFramesToRecover = 192;
+            DEMONFIRESLIME.AwakingFramesInvincible = 192;
+            // The Atk1 super spends the entire pool (MpDelta=1000). From zero, 120 MP every 75 rdf needs
+            // nine ticks: depending on the existing countdown phase that is 601..675 rdf (>= 10.0 seconds).
+            DEMONFIRESLIME.Mp = 1000;
+            DEMONFIRESLIME.MpRegenPerInterval = 120;
+            DEMONFIRESLIME.MpRegenInterval = 75;
+            DEMONFIRESLIME.Atk1UsesMagazine = false;
+            DEMONFIRESLIME.HpRatioThresholdToGoWild = 0.2f;
+            DEMONFIRESLIME.Hp = 360; // half the base 720
+            DEMONFIRESLIME.AlwaysDef1 = true;
+            DEMONFIRESLIME.DefaultDef1Quota = 18; // 1.5x WOLVERINE1's 12
+            DEMONFIRESLIME.Def1DamageYield = 0.9f; // match WOLVERINE1 so guarded hits still deal 90%
+            DEMONFIRESLIME.DefaultDef1BrokenFramesToRecover = 3 * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeCleave1Id);
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.DemonFireSlimeCleave1Id);
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeCleave1Id);
-            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternUpB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeSmash1Id);
-            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternUpB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.DemonFireSlimeSmash1Id);
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownB, false, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeFireBreath1Id);
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternDownB, false, false, false, false, true, false, false, false), PbPrimitivesOverride.DemonFireSlimeFireBreath1Id);
-            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, false, false, false, false, false, false, false, false), PbPrimitivesOverride.DemonFireSlimeCastSpell1Id);
-            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternE, false, false, false, false, true, false, false, false), PbPrimitivesOverride.DemonFireSlimeCastSpell1Id);
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternF, false, false, false, false, false, false, false, false), PbSkillsOverride.DemonFireSlimeLeapSlam1Id);
             DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternF, false, false, false, false, true, false, false, false), PbSkillsOverride.DemonFireSlimeLeapSlam1Id);
-            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, false, false, false, false), PbSkillsOverride.DemonFireSlimeInferno1Id);
-            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, true, false, false, false), PbSkillsOverride.DemonFireSlimeInferno1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, false, false, false, false), PbSkillsOverride.DemonFireSlimeMagicFormation1Id);
+            DEMONFIRESLIME.InitSkillTransit.Add(PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternInventorySlotC, false, false, false, false, true, false, false, false), PbSkillsOverride.DemonFireSlimeMagicFormation1Id);
             DEMONFIRESLIME.LoopingChStates.Add((int)CharacterState.Idle1, 0);
             DEMONFIRESLIME.LoopingChStates.Add((int)CharacterState.Walking, 0);
+            DEMONFIRESLIME.LoopingChStates.Add((int)CharacterState.Atk7, -19);
 
             /*
             [Dying SFX] "SFXSourceAnimPool.CalcSfxName" returns "DyingSfxName" while "chd.ChState == Dying" and
@@ -470,6 +517,11 @@ namespace JoltCSharp {
             - Wolverine1 and Golem are the two elites, and the chapter's only DragonCrystal sources;
             - Headquarter1 is a structure and always pays, split between coin and one crystal;
             - Police/ShieldGuard are mid-role chaff.
+            - every non-boss NPC also carries a FreezerBomb chance: the authored weights are scaled to total 100
+              and "(pkts.FreezerBomb, N)" is appended -- weight 1 (about 1%) for the general roster, weight 5
+              (exactly 5%) for the cheapest/most numerous mobs Bat1 and Wolf1. Acrobat1, which had no table,
+              gets a FreezerBomb/None table. Bosses, elites (Wolverine1, Golem, DemonFireSlime), structures
+              (Headquarter1, DefenseTower1) and the unused species stay without the bomb.
 
             [WARNING] Both peers resolve drops -- "calcDeterministicExhaustedDropPkt" runs client- and server-side and
             the resulting spawn lands in the rdf -- so this block MUST stay byte-identical to the copy of this file in
@@ -480,28 +532,33 @@ namespace JoltCSharp {
             // [M1-5] Fodder opener: BlackSaber1 is the first enemy and the first kill should be a one-hit
             // demonstration (Atk1 = 8). The 2-3-string / elite band is added separately in M2.
             BLACKSABER1.Hp = 8;
-            BLACKSABER1.DropOptions = PbDropTable((pkts.Coin, 3u), (pkts.None, 1u));
-            BLACKSABER2.DropOptions = PbDropTable((pkts.Coin, 3u), (pkts.None, 1u));
-            BLACKTHROWER1.DropOptions = PbDropTable((pkts.Coin, 3u), (pkts.None, 1u));
+            BLACKSABER1.DropOptions = PbDropTable((pkts.Coin, 75u), (pkts.None, 25u), (pkts.FreezerBomb, 1u));
+            BLACKSABER2.DropOptions = PbDropTable((pkts.Coin, 75u), (pkts.None, 25u), (pkts.FreezerBomb, 1u));
+            BLACKTHROWER1.DropOptions = PbDropTable((pkts.Coin, 75u), (pkts.None, 25u), (pkts.FreezerBomb, 1u));
 
-            BLACKSHOOTER1.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.MpSmall, 1u), (pkts.None, 3u));
-            BLACKSHOOTER2.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.MpSmall, 1u), (pkts.None, 3u));
+            BLACKSHOOTER1.DropOptions = PbDropTable((pkts.Coin, 50u), (pkts.None, 50u), (pkts.FreezerBomb, 1u));
+            BLACKSHOOTER2.DropOptions = PbDropTable((pkts.Coin, 50u), (pkts.None, 50u), (pkts.FreezerBomb, 1u));
 
-            BAT1.DropOptions = PbDropTable((pkts.Coin, 1u), (pkts.None, 2u));
+            BAT1.DropOptions = PbDropTable((pkts.Coin, 32u), (pkts.None, 63u), (pkts.FreezerBomb, 5u));
             // [M2-5] The shaft FireBats guard the climb before the roof exam and are easy to skip without a reward;
 // make clearing them a rest-beat choice: a heal (HpSmall effective = 15 via PbPickablesOverride) or a coin, never a dry kill.
-            underlying[PbPrimitivesOverride.SPECIES_FIRE_BAT1].DropOptions = PbDropTable((pkts.HpSmall, 1u), (pkts.Coin, 1u));
+            underlying[PbPrimitivesOverride.SPECIES_FIRE_BAT1].DropOptions = PbDropTable((pkts.HpSmall, 50u), (pkts.Coin, 50u), (pkts.FreezerBomb, 1u));
 
-            WOLF1.DropOptions = PbDropTable((pkts.HpSmall, 1u), (pkts.None, 3u));
+            WOLF1.DropOptions = PbDropTable((pkts.HpSmall, 24u), (pkts.None, 71u), (pkts.FreezerBomb, 5u));
 
-            SHIELDGUARD1.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.HpSmall, 1u), (pkts.None, 1u));
-            POLICEMAN1.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.MpSmall, 1u), (pkts.None, 1u));
-            POLICEMAN2.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.MpSmall, 1u), (pkts.None, 1u));
-            POLICEWOMAN1.DropOptions = PbDropTable((pkts.Coin, 2u), (pkts.HpSmall, 1u), (pkts.None, 1u));
+            SHIELDGUARD1.DropOptions = PbDropTable((pkts.Coin, 50u), (pkts.HpSmall, 25u), (pkts.None, 25u), (pkts.FreezerBomb, 1u));
+            POLICEMAN1.DropOptions = PbDropTable((pkts.Coin, 75u), (pkts.None, 25u), (pkts.FreezerBomb, 1u));
+            POLICEMAN2.DropOptions = PbDropTable((pkts.Coin, 75u), (pkts.None, 25u), (pkts.FreezerBomb, 1u));
+            POLICEWOMAN1.DropOptions = PbDropTable((pkts.Coin, 50u), (pkts.HpSmall, 25u), (pkts.None, 25u), (pkts.FreezerBomb, 1u));
+            underlying[PbPrimitivesOverride.SPECIES_ACROBAT1].DropOptions = PbDropTable((pkts.FreezerBomb, 1u), (pkts.None, 99u));
+            // Police pistol attacks do not telegraph an aiming ray.
+            POLICEMAN1.AimingRayAtTarget = false;
+            POLICEMAN2.AimingRayAtTarget = false;
+            POLICEWOMAN1.AimingRayAtTarget = false;
 
             WOLVERINE1.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 2u), (pkts.HpSmall, 1u), (pkts.None, 2u));
-            GOLEM.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 3u), (pkts.MpSmall, 1u), (pkts.None, 2u));
-            DEMONFIRESLIME.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 3u), (pkts.HpSmall, 1u), (pkts.MpSmall, 1u), (pkts.None, 2u));
+            GOLEM.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 4u), (pkts.None, 2u));
+            DEMONFIRESLIME.DropOptions = PbDropTable((pkts.DragonCrystal, 1u), (pkts.Coin, 4u), (pkts.HpSmall, 1u), (pkts.None, 2u));
 
    HEADQUARTER1.DropOptions = PbDropTable((pkts.Coin, 4u), (pkts.DragonCrystal, 1u));
    
@@ -523,6 +580,54 @@ namespace JoltCSharp {
             POLICEMAN2.DyingSfxName = "Death1";
             POLICEWOMAN1.DyingSfxName = "Death1";
             HEADQUARTER1.DyingSfxName = "Explosion1";
+
+            /*
+            [2026-12-27] Trash NPC vision-search cadence. The field is the "pow2 minus 1" mask tested against
+            "frames_in_ch_state" by the NPC reaction ("0 == (mask & frames)"): the base immediate value 0 searches
+            every rdf, while mask 1 searches every 2 rdf (33 ms at 60 Hz). Double that interval for every trash mob
+            so denser packs do not re-run the vision search / acquire on every single frame. Bosses and elites
+            (Wolverine1, DemonFireSlime, Golem), structures and story-only NPCs keep their existing cadence.
+            Both the unsigned and signed copies must be set: the config serializes the unsigned one and the
+            runtime reaction reads the signed one.
+            */
+            var trashVisionSearchSpecies = new uint[] {
+                PbPrimitivesOverride.SPECIES_BAT1,
+                PbPrimitivesOverride.SPECIES_FIRE_BAT1,
+                PbPrimitivesOverride.SPECIES_BLACKTHROWER1,
+                PbPrimitivesOverride.SPECIES_BLACKSABER1,
+                PbPrimitivesOverride.SPECIES_BLACKSABER2,
+                PbPrimitivesOverride.SPECIES_BLACKSHOOTER1,
+                PbPrimitivesOverride.SPECIES_BLACKSHOOTER2,
+                PbPrimitivesOverride.SPECIES_WOLF1,
+                PbPrimitivesOverride.SPECIES_SHIELDGUARD1,
+                PbPrimitivesOverride.SPECIES_POLICEMAN1,
+                PbPrimitivesOverride.SPECIES_POLICEMAN2,
+                PbPrimitivesOverride.SPECIES_POLICEWOMAN1,
+                PbPrimitivesOverride.SPECIES_ACROBAT1,
+            };
+            foreach (var trashSpeciesId in trashVisionSearchSpecies) {
+                var trashCh = underlying[trashSpeciesId];
+                trashCh.VisionSearchIntervalPow2Minus1U = 2u * PbPrimitivesOverride.VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1u; // 2 rdf
+                trashCh.VisionSearchIntervalPow2Minus1 = 2 * (int)PbPrimitivesOverride.VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1; // 2 rdf
+            }
+
+            var ACROBAT1 = underlying[PbPrimitivesOverride.SPECIES_ACROBAT1];
+            // Standing capsule half-height halved from 20.8 px to 10.4 px (still canvas pixels before rectifyByPPU).
+            ACROBAT1.CapsuleHalfHeight = 16.0f * 0.65f;
+            // "calcChdShapeByChState" uses the default capsule for grounded Atked1 and the shrinked capsule for
+            // airborne Atked1. Keep them equal (both 10.4) or every ground-contact flip resizes the capsule and
+            // the hit-stunned Acrobat jitters LAND<->AIRBORNE.
+            ACROBAT1.ShrinkedCapsuleHalfHeight = ACROBAT1.CapsuleHalfHeight;
+            // InAirIdle1ByJump/NoJump are looping clips in the FBX, but they are neither in LoopingChStates nor in
+            // INTERRUPT_WAIVE_SET. The controller clamps normalizedTime to 1 after one pass, so they would freeze
+            // after 0.375 s / 0.075 s in the air. Loop them modulo clip length (offset 0), like other species' holds.
+            ACROBAT1.LoopingChStates.Add((int)CharacterState.InAirIdle1ByJump, 0);
+            ACROBAT1.LoopingChStates.Add((int)CharacterState.InAirIdle1NoJump, 0);
+            // PatternB (Atk1) is Acrobat1's ThunderBolt three-hit super (Starter -> Striker -> Hopper); it is
+            // Acrobat-specific, so BlackShooter1 and RedRidinghood keep their shared rapid-fire skill.
+            ACROBAT1.InitSkillTransit[PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, false, false, false, false)] = PbPrimitivesOverride.ThunderBoltId;
+            ACROBAT1.InitSkillTransit[PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false)] = PbPrimitivesOverride.ThunderBoltId;
+            ACROBAT1.InitSkillTransit[PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false)] = PbPrimitivesOverride.ThunderBoltId;
 
             rectifyByPPU();
 

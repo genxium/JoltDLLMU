@@ -31,6 +31,11 @@ namespace JoltCSharp {
             base.lazyInit();
             underlying[PbPrimitivesOverride.TRT_INDI_WAVE_NPC_SPAWNER].Name = "IndiWaveDoor1";
             underlying[PbPrimitivesOverride.TRT_INDI_WAVE_PICKABLE_SPAWNER].Name = "IndiWavePickableChest1";
+            underlying[ReflectingPoolConsts.Trt] = new TriggerConfig {
+                Trt = ReflectingPoolConsts.Trt,
+                Name = "IndiWavePickableChest1",
+                Collidable = true
+            };
 
 
             if (underlying.ContainsKey(PbPrimitivesOverride.TRT_BY_ATTACK)) {

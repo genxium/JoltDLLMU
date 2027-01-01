@@ -1,4 +1,5 @@
 using Assets.Scripts.MapParser;
+using Google.Protobuf.Collections;
 using JoltCSharp;
 using jtshared;
 using UnityEngine;
@@ -7,6 +8,8 @@ public class TrapPlaceholder : MonoBehaviour {
 
     public uint id;
     public uint tpt;
+    // 0 leaves the trap on the global "default_trap_bullet_team_id" fallback.
+    public int bulletTeamId;
     public OptionalInt quota;
 
     public Vector3 initLinearVel;
@@ -105,6 +108,10 @@ public class TrapPlaceholder : MonoBehaviour {
 
             BarrierAttr = colliderAttr,
         };
+
+        if (0 < bulletTeamId) {
+            ret.BulletTeamId = bulletTeamId;
+        }
 
         if (pseudoKinematicFactor.configured) {
             ret.PseudoKinematicFactor = pseudoKinematicFactor.value;
@@ -210,11 +217,51 @@ public class TrapPlaceholder : MonoBehaviour {
             ret.CollidingSectionOverride = collidingSectionOverride;
         }
 
-        var damageSection = MapLayer.parseSerializableConvexPolygon(gameObject.transform.Find("DamageSection"));
-        if (null != damageSection) {
-            ret.DamageProvidingSections.Add(damageSection);
+        // Extra standable pieces (carousel base/dome) ride on the same dynamic trap body as the main collider.
+        foreach (Transform child in gameObject.transform) {
+            if (!child.name.StartsWith("CollidingSectionOverride_")) continue;
+            var extraCollidingSection = parseDamageSectionShape(child);
+            if (null != extraCollidingSection) {
+                ret.ExtraCollidingSections.Add(extraCollidingSection);
+            }
+        }
+
+        // A trap can own several blade boxes; keep the legacy singular name and accept suffixed siblings.
+        foreach (Transform child in gameObject.transform) {
+            if (child.name != "DamageSection" && !child.name.StartsWith("DamageSection_")) continue;
+            var damageSection = parseDamageSectionShape(child);
+            if (null != damageSection) {
+                ret.DamageProvidingSections.Add(damageSection);
+            }
         }
 
         return ret;
+    }
+
+    private static SerializableConvexPolygon parseDamageSectionShape(Transform shapeChild) {
+        var boxCollider2D = shapeChild.GetComponent<BoxCollider2D>();
+        if (null == boxCollider2D) {
+            return MapLayer.parseSerializableConvexPolygon(shapeChild);
+        }
+
+        // BoxCollider2D.bounds is a world AABB and collapses a blade box yawed around Y; the trap
+        // serializes the box in its own local frame instead, so use the collider's local size and rotation.
+        Vector3 scale = shapeChild.lossyScale;
+        float halfW = 0.5f * boxCollider2D.size.x * Mathf.Abs(scale.x);
+        float halfH = 0.5f * boxCollider2D.size.y * Mathf.Abs(scale.y);
+        Vector3 offsetInParent = shapeChild.localRotation * new Vector3(boxCollider2D.offset.x * scale.x, boxCollider2D.offset.y * scale.y, 0f);
+        float centerX = shapeChild.localPosition.x + offsetInParent.x;
+        float centerY = shapeChild.localPosition.y + offsetInParent.y;
+
+        float minX = centerX - halfW, maxX = centerX + halfW;
+        float minY = centerY - halfH, maxY = centerY + halfH;
+        RepeatedField<PbVec2> points = new RepeatedField<PbVec2> {
+            new PbVec2 { X = minX, Y = minY },
+            new PbVec2 { X = minX, Y = maxY },
+            new PbVec2 { X = maxX, Y = maxY },
+            new PbVec2 { X = maxX, Y = minY },
+        };
+        Quaternion localQ = shapeChild.localRotation;
+        return new SerializableConvexPolygon { }.AddPoints(points).SetBox(true, localQ.x, localQ.y, localQ.z, localQ.w);
     }
 }

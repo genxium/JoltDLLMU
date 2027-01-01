@@ -33,6 +33,11 @@ public class JoltDebugColliderAnimPool : AbstractCacheableAnimNodePool<IMessage,
                     return MeshType.Capsule;
                 }
                 return MeshType.None;
+            case Trap trap:
+                if (newTargetConfig is TrapConfigFromTiled) {
+                    return MeshType.Box;
+                }
+                return MeshType.None;
             default:
                 return MeshType.None;
         }

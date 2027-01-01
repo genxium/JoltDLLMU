@@ -1,3 +1,4 @@
+using jtshared;
 using TMPro;
 
 public class SteamRejoinPrompt : AbstractSingleSelectGroup.AbstractSingleSelectPanel {
@@ -36,13 +37,19 @@ public class SteamRejoinPrompt : AbstractSingleSelectGroup.AbstractSingleSelectP
 
     public override void ToggleUIInteractability(bool val) {
         base.ToggleUIInteractability(val);
-        if (val) {
-            hint.text = "You're disconnected, please choose an action";
-            yesOrNoSelectGroup.gameObject.SetActive(true);
-        } else {
-            hint.text = "Rejoining, please wait...";
-            yesOrNoSelectGroup.gameObject.SetActive(false);
+        RefreshLocalizedText();
+        if (null != yesOrNoSelectGroup) {
+            yesOrNoSelectGroup.gameObject.SetActive(val);
         }
+    }
+
+    public void RefreshLocalizedText() {
+        if (null == hint) {
+            return;
+        }
+        hint.text = UiText.Get(currentSelectPanelEnabled
+            ? "UI.PROMPT.DISCONNECTED_CHOOSE_ACTION"
+            : "UI.PROMPT.REJOINING");
     }
 
     /////////////////////////////////////////////////////////////////////////////////////////
@@ -58,13 +65,20 @@ public class SteamRejoinPrompt : AbstractSingleSelectGroup.AbstractSingleSelectP
 
     protected override void OnEnable() {
         base.OnEnable();
+        RefreshLocalizedText();
+        PlayerSettingsManager.Instance.LanguageChanged += handleLanguageChanged;
         if (null != sysBtnsHint) {
             sysBtnsHint.setForConfirmOrCancelSelect();
         }
     }
 
     protected override void OnDisable() {
+        PlayerSettingsManager.Instance.LanguageChanged -= handleLanguageChanged;
         base.OnDisable();
         map.DisposeRejoinTimer("SteamRejoinPrompt.OnDisable");
+    }
+
+    private void handleLanguageChanged(Language language) {
+        RefreshLocalizedText();
     }
 }

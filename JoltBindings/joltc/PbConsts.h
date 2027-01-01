@@ -11,6 +11,24 @@
 
 using namespace jtshared;
 
+// Run-scoped attribute powerup bits, shared with "AttrPowerupUtil.cs" (frontend). They live on
+// "CharacterDownsync.attr_powerup_state" and are seeded from "CharacterBattleSpecificConfig.attr_powerup_state".
+const uint64_t ATTR_POWERUP_MAX_HP_PLUS20 = 1ULL << 0;
+const uint64_t ATTR_POWERUP_SUPER_CHARGE_PLUS1 = 1ULL << 1;
+const uint64_t ATTR_POWERUP_HPSMALL_HEAL_PLUS10 = 1ULL << 2;
+
+// Reflecting Pool trading chest: a Pattern-F interaction whose window stays open for one choice/cancel.
+// Trigger types in maps use the runtime TRT ids from "PbPrimitives.cs" (ByPatternF is 4); 10 is the next free id.
+const uint32_t TRT_REFLECTING_POOL = 10;
+// Bits 12..14 of a 64-bit command carry the chosen option (1..3 -> option 0..2); bit 15 carries cancel.
+// Bits 0..11 are the existing direction/button layout, so the wire input frame is unchanged.
+const uint64_t SHOP_CMD_CHOICE_SHIFT = 12;
+const uint64_t SHOP_CMD_CHOICE_MASK = 7ULL << SHOP_CMD_CHOICE_SHIFT;
+const uint64_t SHOP_CMD_CANCEL_BIT = 1ULL << 15;
+// Fallback only: each injected shop TriggerConfigFromTiled carries its open-window timeout in RecoveryFrames
+// (OnlineArenaBattleConfig.ReflectingPoolOpenTimeoutSeconds = 30 s by default for Arena; Story 60 s, paused while open).
+const int REFLECTING_POOL_OPEN_TIMEOUT_FRAMES = 30 * 60;
+
 extern JOLTC_EXPORT const PrimitiveConsts* globalPrimitiveConsts;
 extern JOLTC_EXPORT const ConfigConsts* globalConfigConsts;
 extern JOLTC_EXPORT std::unordered_set<uint32_t> waivingConstraintHelperTpts;

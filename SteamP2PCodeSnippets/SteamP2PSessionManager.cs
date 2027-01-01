@@ -16,6 +16,11 @@ public class SteamP2PSessionManager {
     /////////////////////////////////////////////////////////////////////////////////////////
     public const int UPSYNC_SNAPSHOT_IO_CHANNEL = 0;
     public const int DOWNSYNC_SNAPSHOT_IO_CHANNEL = 1;
+    public const int DOWNSYNC_SNAPSHOT_BUFFER_BYTES = (1 << 18);
+    protected const int DOWNSYNC_SNAPSHOT_BUFFER_PREALLOCATE_COUNT = 4;
+    public const int UPSYNC_SNAPSHOT_BUFFER_BYTES = (1 << 14);
+    protected const int UPSYNC_SNAPSHOT_BUFFER_PREALLOCATE_COUNT = 8;
+    protected const int RECOVERY_PROBE_INTERVAL_MILLIS = 2000;
 
     public CSteamID GetCurrentLobbyId() {
         return m_currentLobbyId;
@@ -88,6 +93,7 @@ public class SteamP2PSessionManager {
         lastJoinTargetLobbyId = CSteamID.Nil;
         createLobbyPending = false;
         if (CSteamID.Nil == m_currentLobbyId) {
+            ResetPeerInactiveSnapshot();
             return;
         }
 
@@ -116,7 +122,7 @@ public class SteamP2PSessionManager {
 
     public void PunchPeers() {
         // [REMINDER] Helps avoid "effectively long blocking `SteamNetworkingMessages.ReceiveMessagesOnChannel`" described below due to "P2PICE". 
-        senderBuffer.Add(peerHolePuncher.ToByteArray());
+        EnqueSenderBuffer(peerHolePuncher.ToByteArray());
     }
 
     /**
@@ -148,24 +154,362 @@ public class SteamP2PSessionManager {
 
     Moreover as I use "Steamworks.Constants.k_nSteamNetworkingSend_Reliable" for most cases, it's quite possible that "SteamNetworkingMessages.ReceiveMessagesOnChannel" and "SteamNetworkingMessages.SendMessageToUser" might have a race-condition for flow-control if they're called from different threads.
     */
-    protected ConcurrentQueue<byte[]> localDownsyncSnapshotBytesBuffer;
-    public bool DequeLocalDownsyncSnapshotBytesBuffer(out byte[] recvBytes) {
-        return localDownsyncSnapshotBytesBuffer.TryDequeue(out recvBytes);
+    protected readonly struct BufferedSnapshot {
+        public readonly byte[] Bytes;
+        public readonly int BytesCnt;
+        public readonly uint FromJoinIndex;
+        public BufferedSnapshot(byte[] bytes, in int bytesCnt, in uint fromJoinIndex) {
+            Bytes = bytes;
+            BytesCnt = bytesCnt;
+            FromJoinIndex = fromJoinIndex;
+        }
     }
 
-    protected ConcurrentQueue<byte[]> localUpsyncSnapshotBytesBuffer;
-    public bool DequeLocalUpsyncSnapshotBytesBuffer(out byte[] recvBytes) {
-        return localUpsyncSnapshotBytesBuffer.TryDequeue(out recvBytes);
+    // Downsync snapshots outlive the producer call in the sender and the main-thread poll queue, so a single
+    // producer buffer cannot be reused directly. Slots are fixed-capacity arrays; callers carry the logical
+    // length separately, and an empty free list falls back to allocation rather than blocking or dropping data.
+    protected sealed class SnapshotBufferPool {
+        readonly ConcurrentQueue<byte[]> freeBuffers = new ConcurrentQueue<byte[]>();
+        readonly int capacity;
+
+        public SnapshotBufferPool(in int capacity, in int preallocateCount) {
+            this.capacity = capacity;
+            for (int i = 0; i < preallocateCount; i++) {
+                freeBuffers.Enqueue(new byte[capacity]);
+            }
+        }
+
+        public byte[] Rent(in int requiredBytes) {
+            if (0 >= requiredBytes) {
+                return Array.Empty<byte>();
+            }
+            if (requiredBytes > capacity) {
+                return new byte[requiredBytes];
+            }
+            if (freeBuffers.TryDequeue(out byte[] buffer)) {
+                return buffer;
+            }
+            return new byte[capacity];
+        }
+
+        public void Return(byte[] buffer) {
+            // Oversized fallback arrays and small lobby-chat copies are not slots of this pool.
+            if (null != buffer && capacity == buffer.Length) {
+                freeBuffers.Enqueue(buffer);
+            }
+        }
     }
 
-    protected BlockingCollection<byte[]> senderBuffer;
+    protected SnapshotBufferPool downsyncSnapshotBufferPool;
+    public byte[] RentDownsyncSnapshotBuffer(in int requiredBytes) {
+        if (null == downsyncSnapshotBufferPool) {
+            return new byte[requiredBytes];
+        }
+        return downsyncSnapshotBufferPool.Rent(requiredBytes);
+    }
+    public void ReturnDownsyncSnapshotBuffer(byte[] buffer) {
+        if (null != downsyncSnapshotBufferPool) {
+            downsyncSnapshotBufferPool.Return(buffer);
+        }
+    }
+    protected SnapshotBufferPool upsyncSnapshotBufferPool;
+    public byte[] RentUpsyncSnapshotBuffer(in int requiredBytes) {
+        if (null == upsyncSnapshotBufferPool) {
+            return new byte[requiredBytes];
+        }
+        return upsyncSnapshotBufferPool.Rent(requiredBytes);
+    }
+    public void ReturnUpsyncSnapshotBuffer(byte[] buffer) {
+        if (null != upsyncSnapshotBufferPool) {
+            upsyncSnapshotBufferPool.Return(buffer);
+        }
+    }
+
+    protected ConcurrentQueue<BufferedSnapshot> localDownsyncSnapshotBytesBuffer;
+    public bool DequeLocalDownsyncSnapshotBytesBuffer(out byte[] recvBytes, out int bytesCnt, out uint fromJoinIndex) {
+        if (localDownsyncSnapshotBytesBuffer.TryDequeue(out BufferedSnapshot snapshot)) {
+            recvBytes = snapshot.Bytes;
+            bytesCnt = snapshot.BytesCnt;
+            fromJoinIndex = snapshot.FromJoinIndex;
+            return true;
+        }
+        recvBytes = null;
+        bytesCnt = 0;
+        fromJoinIndex = 0u;
+        return false;
+    }
+    public void ClearLocalDownsyncSnapshotBytesBuffer() {
+        if (null == localDownsyncSnapshotBytesBuffer) {
+            return;
+        }
+        while (localDownsyncSnapshotBytesBuffer.TryDequeue(out BufferedSnapshot snapshot)) {
+            ReturnDownsyncSnapshotBuffer(snapshot.Bytes);
+        }
+    }
+    public void ClearLocalUpsyncSnapshotBytesBuffer() {
+        if (null == localUpsyncSnapshotBytesBuffer) {
+            return;
+        }
+        while (localUpsyncSnapshotBytesBuffer.TryDequeue(out BufferedSnapshot snapshot)) {
+            ReturnUpsyncSnapshotBuffer(snapshot.Bytes);
+        }
+    }
+    // Called at battle teardown so a late owner self-loopback or sender enqueue cannot survive into the next
+    // match on a reused MapController. Both snapshot queues and outbound send buffers are drained and returned.
+    public void ClearLocalBufferedSnapshots() {
+        ClearLocalDownsyncSnapshotBytesBuffer();
+        if (null != ownerSignalSenderBuffer) {
+            while (ownerSignalSenderBuffer.TryTake(out BufferedSnapshot pending)) {
+                ReturnDownsyncSnapshotBuffer(pending.Bytes);
+            }
+        }
+        if (null != senderBuffer) {
+            while (senderBuffer.TryTake(out BufferedSnapshot pending)) {
+                ReturnUpsyncSnapshotBuffer(pending.Bytes);
+            }
+        }
+        ClearLocalUpsyncSnapshotBytesBuffer();
+    }
+
+    protected ConcurrentQueue<BufferedSnapshot> localUpsyncSnapshotBytesBuffer;
+    public bool DequeLocalUpsyncSnapshotBytesBuffer(out byte[] recvBytes, out int bytesCnt, out uint fromJoinIndex) {
+        if (localUpsyncSnapshotBytesBuffer.TryDequeue(out BufferedSnapshot snapshot)) {
+            recvBytes = snapshot.Bytes;
+            bytesCnt = snapshot.BytesCnt;
+            fromJoinIndex = snapshot.FromJoinIndex;
+            return true;
+        }
+        recvBytes = null;
+        bytesCnt = 0;
+        fromJoinIndex = 0u;
+        return false;
+    }
+
+    // Candidates are armed only when a SessionFailure suspicion times out into TransportDisconnected. The
+    // set is main-thread only (sweeper/poll/callbacks) and does not replace native state; it only decides
+    // which TransportDisconnected peers get a low-rate AutoRestart probe.
+    protected readonly HashSet<uint> sessionFailureRecoveryCandidateJoinIndices = new HashSet<uint>();
+    // Read-only mirror for the background send task: one generation per candidate slot. Candidate writes
+    // (arm/disarm/clear) stay on the main thread; the send task only Volatile.Reads this array to discard a
+    // queued probe whose candidacy is gone.
+    protected const int MAX_RECOVERY_CANDIDATE_SLOTS = 64; // matches native MAX_PEER_INACTIVE_REASON_SLOTS
+    protected readonly int[] sessionFailureRecoveryCandidateGenerations = new int[MAX_RECOVERY_CANDIDATE_SLOTS + 1];
+    protected int sessionFailureRecoveryCandidateGenerationCounter = 0;
+    protected long lastRecoveryProbeEnqueuedAtMillis = 0;
+    protected int recoveryProbeEnqueuedCount = 0;
+    protected int recoveryProbeSentCount = 0;
+    protected int recoveryProbeReceivedCount = 0;
+    // The send task and main-thread receive poll own separate holders; sharing a WsReq across threads
+    // would race.
+    protected WsReq recoveryProbeSendHolder = new WsReq();
+    protected WsReq recoveryProbeReceiveHolder = new WsReq();
+
+    // Immutable copy of native peer-inactive state for background send/DEBUG jobs. The boundary is
+    // deliberate: cleanup joins p2pSessionTask for only 3 s, then destroys the battle, so background
+    // native reads would be a use-after-free. Deferring APP_DestroyBattle instead would also require a
+    // Jolt lifecycle epoch/refcount and per-session task isolation. Keep these jobs on the snapshot.
+    protected sealed class PeerInactiveSnapshot {
+        public static readonly PeerInactiveSnapshot Empty = new PeerInactiveSnapshot(Array.Empty<uint>(), 0);
+        readonly uint[] reasons;
+        public readonly int UnavailableCount;
+        internal PeerInactiveSnapshot(uint[] reasons, in int unavailableCount) {
+            this.reasons = reasons;
+            UnavailableCount = unavailableCount;
+        }
+        public uint GetReason(in uint joinIndex) {
+            return (joinIndex >= 1 && joinIndex < (uint)reasons.Length) ? reasons[joinIndex] : 0u;
+        }
+        public bool IsTransportDisconnected(in uint joinIndex) {
+            return PeerInactiveReason.TransportDisconnected == GetReason(joinIndex);
+        }
+        public bool IsSettled(in uint joinIndex) {
+            return PeerInactiveReason.ResyncSettled == GetReason(joinIndex);
+        }
+    }
+    protected PeerInactiveSnapshot peerInactiveSnapshot = PeerInactiveSnapshot.Empty;
+    protected PeerInactiveSnapshot CapturePeerInactiveSnapshot() {
+        return Volatile.Read(ref peerInactiveSnapshot);
+    }
+    public void ResetPeerInactiveSnapshot() {
+        Volatile.Write(ref peerInactiveSnapshot, PeerInactiveSnapshot.Empty);
+    }
+    protected void RefreshPeerInactiveSnapshot() {
+        if (null == map) {
+            ResetPeerInactiveSnapshot();
+            return;
+        }
+        int scanSlots = MAX_RECOVERY_CANDIDATE_SLOTS;
+        if (null != lockedMemberIdentities) {
+            scanSlots = Math.Min(scanSlots, lockedMemberIdentities.Length);
+        }
+        uint[] reasons = new uint[scanSlots + 1];
+        int unavailableCount = 0;
+        for (uint joinIndex = 1; joinIndex <= (uint)scanSlots; ++joinIndex) {
+            uint reason = map.GetPeerInactiveReason(joinIndex);
+            reasons[joinIndex] = reason;
+            if (0u != reason) {
+                ++unavailableCount;
+            }
+        }
+        Volatile.Write(ref peerInactiveSnapshot, new PeerInactiveSnapshot(reasons, unavailableCount));
+    }
+
+    protected void ArmSessionFailureRecoveryCandidate(in uint joinIndex) {
+        if (joinIndex < 1 || joinIndex > (uint)MAX_RECOVERY_CANDIDATE_SLOTS) {
+            return;
+        }
+        if (sessionFailureRecoveryCandidateJoinIndices.Add(joinIndex)) {
+            int newGeneration = ++sessionFailureRecoveryCandidateGenerationCounter;
+            if (0 == newGeneration) {
+                newGeneration = ++sessionFailureRecoveryCandidateGenerationCounter;
+            }
+            Volatile.Write(ref sessionFailureRecoveryCandidateGenerations[joinIndex], newGeneration);
+        }
+    }
+
+    protected bool DisarmSessionFailureRecoveryCandidate(in uint joinIndex) {
+        if (!sessionFailureRecoveryCandidateJoinIndices.Contains(joinIndex)) {
+            return false;
+        }
+        if (joinIndex >= 1 && joinIndex <= (uint)MAX_RECOVERY_CANDIDATE_SLOTS) {
+            Volatile.Write(ref sessionFailureRecoveryCandidateGenerations[joinIndex], 0);
+        }
+        sessionFailureRecoveryCandidateJoinIndices.Remove(joinIndex);
+        return true;
+    }
+
+    protected void ClearSessionFailureRecoveryCandidates() {
+        foreach (uint joinIndex in sessionFailureRecoveryCandidateJoinIndices) {
+            if (joinIndex >= 1 && joinIndex <= (uint)MAX_RECOVERY_CANDIDATE_SLOTS) {
+                Volatile.Write(ref sessionFailureRecoveryCandidateGenerations[joinIndex], 0);
+            }
+        }
+        sessionFailureRecoveryCandidateJoinIndices.Clear();
+    }
+
+    // Low-rate recovery attempt for peers whose SessionFailure suspicion timed out into TransportDisconnected.
+    // Main thread only: decide candidates/interval and enqueue serialized probes into the upsync send
+    // queue; the existing "send" task matches each probe's generation against its candidate mirror and
+    // sends on channel 0.
+    public void MaybeEnqueRecoveryProbes() {
+        if (0 == sessionFailureRecoveryCandidateJoinIndices.Count || null == lockedMemberIdentities || null == lockedLobbyMemberBindings) {
+            return;
+        }
+        long nowTick = NowMonotonicMillis();
+        if (nowTick - lastRecoveryProbeEnqueuedAtMillis < RECOVERY_PROBE_INTERVAL_MILLIS) {
+            return;
+        }
+        var candidates = new List<uint>(sessionFailureRecoveryCandidateJoinIndices);
+        bool enqueuedAny = false;
+        foreach (uint joinIndex in candidates) {
+            if (!IsPeerTransportDisconnected(joinIndex)) {
+                DisarmSessionFailureRecoveryCandidate(joinIndex);
+                continue;
+            }
+            if (joinIndex < 1 || joinIndex > lockedMemberIdentities.Length || joinIndex > (uint)MAX_RECOVERY_CANDIDATE_SLOTS) {
+                DisarmSessionFailureRecoveryCandidate(joinIndex);
+                continue;
+            }
+            int probeGeneration = Volatile.Read(ref sessionFailureRecoveryCandidateGenerations[joinIndex]);
+            if (0 == probeGeneration) {
+                DisarmSessionFailureRecoveryCandidate(joinIndex);
+                continue;
+            }
+            if (SteamUser.GetSteamID() == lockedMemberIdentities[joinIndex - 1].GetSteamID()) {
+                continue;
+            }
+            EnqueRecoveryProbe(probeGeneration);
+            ++recoveryProbeEnqueuedCount;
+            enqueuedAny = true;
+            Debug.Log($"[PROBE] enqueued recovery probe for peerJoinIndex={joinIndex}, generation={probeGeneration} (enqueuedCnt={recoveryProbeEnqueuedCount}, candidates={sessionFailureRecoveryCandidateJoinIndices.Count})");
+        }
+        if (enqueuedAny) {
+            lastRecoveryProbeEnqueuedAtMillis = nowTick;
+        }
+    }
+
+    // Recovery probes serialize a WsReq as [0x18, UA_RECOVERY_PROBE, 0x08, varint(seq_no)]. Protobuf
+    // field order is unconstrained, so writing Act first gives send/receive a fixed two-byte prefix
+    // that distinguishes probes from normal upsync payloads without parsing every WsReq. seq_no carries
+    // the sender-local candidate generation: send compares it with its candidate mirror, while the
+    // receiver only logs it.
+    protected const byte RECOVERY_PROBE_ACT_FIELD_TAG = 0x18; // field 3 (act), varint wire type
+    protected const byte RECOVERY_PROBE_SEQ_NO_FIELD_TAG = 0x08; // field 1 (seq_no), varint wire type
+
+    protected static bool IsRecoveryProbePayload(byte[] payload, in int bytesCnt) {
+        return null != payload
+            && bytesCnt >= 2
+            && RECOVERY_PROBE_ACT_FIELD_TAG == payload[0]
+            && (byte)UpsyncAct.UaRecoveryProbe == payload[1];
+    }
+
+    protected static int RecoveryProbeVarintSize(in uint value) {
+        int size = 1;
+        for (uint remaining = value >> 7; remaining > 0u; remaining >>= 7) {
+            ++size;
+        }
+        return size;
+    }
+
+    protected static byte[] BuildRecoveryProbePayload(in uint sequenceNo) {
+        int payloadLength = 3 + RecoveryProbeVarintSize(sequenceNo);
+        byte[] payload = new byte[payloadLength];
+        payload[0] = RECOVERY_PROBE_ACT_FIELD_TAG;
+        payload[1] = (byte)UpsyncAct.UaRecoveryProbe;
+        payload[2] = RECOVERY_PROBE_SEQ_NO_FIELD_TAG;
+        int writeIndex = 3;
+        uint value = sequenceNo;
+        while (value >= 0x80u) {
+            payload[writeIndex++] = (byte)(value | 0x80u);
+            value >>= 7;
+        }
+        payload[writeIndex] = (byte)value;
+        return payload;
+    }
+
+    protected static bool TryParseRecoveryProbeSeqNo(byte[] payload, in int bytesCnt, ref WsReq holder, out uint sequenceNo) {
+        sequenceNo = 0u;
+        if (!IsRecoveryProbePayload(payload, bytesCnt)) {
+            return false;
+        }
+        try {
+            holder.SeqNo = 0u;
+            holder.Act = UpsyncAct.UaNone;
+            holder.MergeFrom(payload, 0, bytesCnt);
+        } catch (InvalidProtocolBufferException) {
+            holder = new WsReq();
+            return false;
+        }
+        // The prefix fixes Act and the SeqNo tag; extra bytes are not a canonical probe, so reset the
+        // holder instead of carrying unknown fields into later parses.
+        if (UpsyncAct.UaRecoveryProbe != holder.Act
+            || 0u == holder.SeqNo
+            || bytesCnt != (3 + RecoveryProbeVarintSize(holder.SeqNo))) {
+            holder = new WsReq();
+            return false;
+        }
+        sequenceNo = holder.SeqNo;
+        return true;
+    }
+
+    protected BlockingCollection<BufferedSnapshot> senderBuffer;
     public void EnqueSenderBuffer(in byte[] bytes) {
-        senderBuffer.Add(bytes);
+        EnqueSenderBuffer(bytes, bytes.Length);
     }
 
-    protected BlockingCollection<byte[]> ownerSignalSenderBuffer;
-    public void EnqueOwnerSignalSenderBuffer(in byte[] bytes) {
-        ownerSignalSenderBuffer.Add(bytes);
+    public void EnqueSenderBuffer(in byte[] bytes, in int bytesCnt) {
+        senderBuffer.Add(new BufferedSnapshot(bytes, bytesCnt, 0u));
+    }
+
+    public void EnqueRecoveryProbe(in int probeGeneration) {
+        byte[] probePayload = BuildRecoveryProbePayload((uint)probeGeneration);
+        senderBuffer.Add(new BufferedSnapshot(probePayload, probePayload.Length, 0u));
+    }
+
+    protected BlockingCollection<BufferedSnapshot> ownerSignalSenderBuffer;
+
+    public void EnqueOwnerSignalSenderBuffer(in byte[] bytes, in int bytesCnt) {
+        ownerSignalSenderBuffer.Add(new BufferedSnapshot(bytes, bytesCnt, 0u));
     }
 
     protected int sendBufferReadTimeoutMillis = 512;
@@ -187,10 +531,16 @@ public class SteamP2PSessionManager {
         lockedMemberIdentities = null;
         lockedLobbyMemberUlSteamIdToJoinIndex = null;
 
-        localDownsyncSnapshotBytesBuffer.Clear();
-        localUpsyncSnapshotBytesBuffer.Clear();
-        disconnectedPeerJoinIndices.Clear();
+        ClearLocalBufferedSnapshots();
         suspectedDisconnectingSinceTick.Clear();
+        ClearSessionFailureRecoveryCandidates();
+        // A mid-battle rejoin does not run "ResetStartRdf"; clear the native bits and reasons together so the
+        // peer is not left inactive while the C# availability state says it is available.
+        if (null != map) {
+            map.ClearAllPeerInactive($"ResetP2PSession/{motivation}");
+        } else {
+            ResetPeerInactiveSnapshot();
+        }
 
         setPassiveCallbacks();
 
@@ -202,8 +552,8 @@ public class SteamP2PSessionManager {
             ++localSeqNo;
             Debug.Log($"OpenSession#1: thread ud={Thread.CurrentThread.ManagedThreadId}...");
             await Task.WhenAll(
-                Task.Run(async () => send(sessionCancellationToken))
-                , Task.Run(async () => ownerSignalSend(sessionCancellationToken))
+                Task.Run(async () => send(sessionCancellationToken, sessionCancellationTokenSource))
+                , Task.Run(async () => ownerSignalSend(sessionCancellationToken, sessionCancellationTokenSource))
                 , Task.Run(async () => downsyncSnapshotRecv(sessionCancellationToken, sessionCancellationTokenSource))
                 , Task.Run(async () => upsyncSnapshotRecv(sessionCancellationToken, sessionCancellationTokenSource))
             );
@@ -243,19 +593,53 @@ public class SteamP2PSessionManager {
     protected SteamBinding[] lockedLobbyMemberBindings;
     protected SteamNetworkingIdentity[] lockedMemberIdentities;
     protected Dictionary<ulong, uint> lockedLobbyMemberUlSteamIdToJoinIndex;
-    // Concurrent because "send"/"ownerSignalSend" read it on their own tasks while the main thread adds entries and the
-    // recv loops remove them.
-    protected readonly ConcurrentDictionary<uint, byte> disconnectedPeerJoinIndices = new ConcurrentDictionary<uint, byte>();
-    public int GetDisconnectedPeerJoinIndicesCount() {
-        return disconnectedPeerJoinIndices.Count;
+    public enum PeerDisconnectCause : byte {
+        LobbyChatUpdate = 1,
+        SessionFailure = 2,
+        ResyncNoAck = 3,
     }
 
-    // A session failure is not a peer leave. "disconnectedPeerJoinIndices" also silences sends (see the
-    // "disconnectedPeerJoinIndices.ContainsKey" guard in "send"), which would silence the "AutoRestartBrokenSession"
-    // retry that is supposed to re-run ICE. A failed session therefore lands here first: still transmitted to, and
-    // without an inactive mask, until it either answers or times out in "SteamOnlineMapController". Concurrent because
-    // the background recv loops clear it on inbound traffic while the main thread sweeps for expiry.
-    protected ConcurrentDictionary<uint, long> suspectedDisconnectingSinceTick = new ConcurrentDictionary<uint, long>();
+    // Availability state (inactive bit + opaque reason) lives natively; these helpers just decode the
+    // JoltCSharp.PeerInactiveReason table in JoltCSharpBindings.cs. No C# availability dictionaries or lock.
+    protected uint GetPeerInactiveReason(in uint joinIndex) {
+        return null != map ? map.GetPeerInactiveReason(joinIndex) : 0u;
+    }
+    protected bool IsPeerTransportDisconnected(in uint joinIndex) {
+        return PeerInactiveReason.TransportDisconnected == GetPeerInactiveReason(joinIndex);
+    }
+    public int GetDisconnectedPeerJoinIndicesCount() {
+        return null != map ? map.CountPeersWithInactiveReason(PeerInactiveReason.TransportDisconnected) : 0;
+    }
+    public bool IsPeerDisconnected(in uint joinIndex) {
+        return IsPeerTransportDisconnected(joinIndex);
+    }
+
+    public int GetSettledPeerJoinIndicesCount() {
+        return null != map ? map.CountPeersWithInactiveReason(PeerInactiveReason.ResyncSettled) : 0;
+    }
+    public int GetUnavailablePeerJoinIndicesCount() {
+        return null != map ? map.GetInactivePeerCount() : 0;
+    }
+    public bool IsPeerSettled(in uint joinIndex) {
+        return PeerInactiveReason.ResyncSettled == GetPeerInactiveReason(joinIndex);
+    }
+
+    protected readonly struct SuspectedDisconnectInfo {
+        public readonly long SinceTick;
+        public readonly PeerDisconnectCause Cause;
+        public SuspectedDisconnectInfo(in long sinceTick, in PeerDisconnectCause cause) {
+            SinceTick = sinceTick;
+            Cause = cause;
+        }
+    }
+
+    // A session failure is not a peer leave. The native "TransportDisconnected" reason also silences sends, which
+    // would silence the "AutoRestartBrokenSession" retry that is supposed to re-run ICE. A failed session therefore
+    // lands here first: still transmitted to, with no native inactive bit, until it either answers or times out in
+    // "SteamOnlineMapController"; the cause decides whether that timeout marks the peer ResyncSettled for free-run or
+    // TransportDisconnected. All mutation is main-thread now (sweeper, lobby callbacks, main-thread snapshot poll);
+    // kept concurrent because the DEBUG RESYNC-TRACE in downsyncSnapshotRecv reads it from the receive task.
+    protected ConcurrentDictionary<uint, SuspectedDisconnectInfo> suspectedDisconnectingSinceTick = new ConcurrentDictionary<uint, SuspectedDisconnectInfo>();
 
     // Monotonic millisecond clock for the suspicion window. "Environment.TickCount64" does not exist in Unity's
     // netstandard profile, and "System.Diagnostics" is spelled out because importing it would make "Debug" ambiguous.
@@ -263,32 +647,54 @@ public class SteamP2PSessionManager {
         return (long)(System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
     }
 
-    public bool MarkPeerSuspectedDisconnecting(in uint peerJoinIndex, in string motivation) {
-        if (suspectedDisconnectingSinceTick.TryAdd(peerJoinIndex, NowMonotonicMillis())) {
-            Debug.Log($"[SUSPECT] peerJoinIndex={peerJoinIndex} suspectedDisconnecting since={NowMonotonicMillis()}ms: {motivation}");
+    public bool MarkPeerSuspectedDisconnecting(in uint peerJoinIndex, in PeerDisconnectCause cause, in string motivation) {
+        long nowTick = NowMonotonicMillis();
+        if (suspectedDisconnectingSinceTick.TryAdd(peerJoinIndex, new SuspectedDisconnectInfo(nowTick, cause))) {
+            Debug.Log($"[SUSPECT] peerJoinIndex={peerJoinIndex} suspectedDisconnecting since={nowTick}ms, cause={cause}: {motivation}");
             return true;
+        }
+        // ResyncNoAck takes precedence when both signals fire: the dead-man switch runs every braked
+        // FixedUpdate, so a later SessionFailure must not demote the cause to the transport-disconnected
+        // + probe timeout path. This is delay-settlement, not a one-way trap: regular upsync
+        // (RemoveDisconnectedRecord) and regular downsync (ClearInBattleUnavailableOnInboundTraffic)
+        // both clear ResyncNoAck suspicion/ResyncSettled, while a recovery probe is candidate-gated and
+        // clears neither. The cause stays ResyncNoAck only until recovery or timeout settles it.
+        if (PeerDisconnectCause.ResyncNoAck == cause
+            && suspectedDisconnectingSinceTick.TryGetValue(peerJoinIndex, out SuspectedDisconnectInfo existing)
+            && PeerDisconnectCause.ResyncNoAck != existing.Cause) {
+            var upgraded = new SuspectedDisconnectInfo(existing.SinceTick, cause);
+            if (suspectedDisconnectingSinceTick.TryUpdate(peerJoinIndex, upgraded, existing)) {
+                Debug.Log($"[SUSPECT] peerJoinIndex={peerJoinIndex} suspicion cause upgraded from {existing.Cause} to {cause}: {motivation}");
+            }
         }
         return false;
     }
 
     public bool ClearSuspectedDisconnecting(in uint peerJoinIndex, in string motivation) {
-        if (suspectedDisconnectingSinceTick.TryRemove(peerJoinIndex, out long sinceTick)) {
-            long elapsedMillis = NowMonotonicMillis() - sinceTick;
-            Debug.Log($"[SUSPECT] peerJoinIndex={peerJoinIndex} suspectedDisconnecting cleared after {elapsedMillis}ms (since={sinceTick}ms): {motivation}");
+        if (suspectedDisconnectingSinceTick.TryRemove(peerJoinIndex, out SuspectedDisconnectInfo info)) {
+            long elapsedMillis = NowMonotonicMillis() - info.SinceTick;
+            Debug.Log($"[SUSPECT] peerJoinIndex={peerJoinIndex} suspectedDisconnecting cleared after {elapsedMillis}ms (since={info.SinceTick}ms, cause={info.Cause}): {motivation}");
             return true;
         }
         return false;
     }
 
-    // Atomic "take": the sweeper claims an entry before acting on it, so a background "ClearSuspectedDisconnecting"
-    // (inbound traffic) either wins the race outright or is left with nothing to clear -- it can never be overwritten by
-    // a forfeit that was decided from a stale snapshot.
-    public bool TryClaimSuspectedDisconnecting(in uint peerJoinIndex, out long sinceTick) {
-        return suspectedDisconnectingSinceTick.TryRemove(peerJoinIndex, out sinceTick);
+    // Atomic "take": the sweeper claims an entry before acting on it, so a "ClearSuspectedDisconnecting" from the
+    // main-thread snapshot poll/callbacks either wins the race outright or is left with nothing to clear -- it can
+    // never be overwritten by a forfeit that was decided from a stale snapshot.
+    public bool TryClaimSuspectedDisconnecting(in uint peerJoinIndex, out long sinceTick, out PeerDisconnectCause cause) {
+        if (suspectedDisconnectingSinceTick.TryRemove(peerJoinIndex, out SuspectedDisconnectInfo info)) {
+            sinceTick = info.SinceTick;
+            cause = info.Cause;
+            return true;
+        }
+        sinceTick = 0;
+        cause = PeerDisconnectCause.SessionFailure;
+        return false;
     }
 
-    public void RestoreSuspectedDisconnecting(in uint peerJoinIndex, in long sinceTick) {
-        suspectedDisconnectingSinceTick.TryAdd(peerJoinIndex, sinceTick);
+    public void RestoreSuspectedDisconnecting(in uint peerJoinIndex, in long sinceTick, in PeerDisconnectCause cause) {
+        suspectedDisconnectingSinceTick.TryAdd(peerJoinIndex, new SuspectedDisconnectInfo(sinceTick, cause));
     }
 
     public uint[] GetSuspectedDisconnectingPeerJoinIndices() {
@@ -303,39 +709,197 @@ public class SteamP2PSessionManager {
         return keys;
     }
 
-    public bool AddDisconnectedRecord(in uint peerJoinIndex, in string motivation) {
-        if (disconnectedPeerJoinIndices.TryAdd(peerJoinIndex, 0)) {
-            // Also reached from the "suspectedDisconnecting" timeout, where the member arrays can already be released.
-            if (null != lockedMemberIdentities && 1 <= peerJoinIndex && peerJoinIndex <= lockedMemberIdentities.Length) {
-                var single = lockedMemberIdentities[peerJoinIndex - 1];
-                SteamNetworkingMessages.CloseSessionWithUser(ref single);
-                Debug.Log($"Closed SteamNetworkingMessages session with {single.GetSteamID()}, peerJoinIndex={peerJoinIndex}: AddDisconnectedRecord/{motivation}");
-            }
-            if (null != map) {
-                map.AddInactiveJoinIndexMask(peerJoinIndex);
-            }
-            return true;
+    // An inbound packet can clear the native state between the transition and the close. Re-probe first so a
+    // recovered peer keeps its live session. A recovery landing after this probe can still close the session,
+    // but the resulting "active + closed" state is transient: sends are enabled and AutoRestart rebuilds it.
+    protected bool ClosePeerSessionIfStillInactive(in uint peerJoinIndex, in string motivation, out CSteamID closedSteamId) {
+        closedSteamId = CSteamID.Nil;
+        if (0u == GetPeerInactiveReason(peerJoinIndex)) {
+            Debug.Log($"Skipped closing SteamNetworkingMessages session for peerJoinIndex={peerJoinIndex}: peer became active before close: {motivation}");
+            return false;
         }
+        if (null == lockedMemberIdentities || peerJoinIndex < 1 || peerJoinIndex > lockedMemberIdentities.Length) {
+            return false;
+        }
+        var single = lockedMemberIdentities[peerJoinIndex - 1];
+        SteamNetworkingMessages.CloseSessionWithUser(ref single);
+        closedSteamId = single.GetSteamID();
+        return true;
+    }
 
-        return false;
+    public bool AddDisconnectedRecord(in uint peerJoinIndex, in PeerDisconnectCause cause, in string motivation) {
+        if (null == map) {
+            return false;
+        }
+        if (PeerDisconnectCause.SessionFailure != cause) {
+            DisarmSessionFailureRecoveryCandidate(peerJoinIndex);
+        }
+        ulong oldState = map.TrySetPeerInactive(peerJoinIndex, PeerInactiveReason.TransportDisconnected);
+        if (PeerInactiveState.Invalid == oldState) {
+            return false;
+        }
+        bool oldInactive = PeerInactiveState.WasInactive(oldState);
+        uint oldReason = PeerInactiveState.GetReason(oldState);
+        if (PeerInactiveReason.TransportDisconnected == oldReason) {
+            return false; // Already transport-disconnected.
+        }
+        RefreshPeerInactiveSnapshot();
+        bool replacedSettled = (PeerInactiveReason.ResyncSettled == oldReason);
+        if (PeerDisconnectCause.SessionFailure == cause) {
+            ArmSessionFailureRecoveryCandidate(peerJoinIndex);
+            Debug.LogWarning($"[PROBE] armed recovery probe for peerJoinIndex={peerJoinIndex} (cause={cause}): {motivation}");
+        }
+        ClearSuspectedDisconnecting(peerJoinIndex, $"AddDisconnectedRecord/{motivation}");
+        // Also reached from the "suspectedDisconnecting" timeout, where the member arrays can already be released.
+        bool closedSession = ClosePeerSessionIfStillInactive(peerJoinIndex, $"AddDisconnectedRecord/{motivation}", out CSteamID closedSteamId);
+        if (replacedSettled) {
+            Debug.LogWarning($"[SETTLE] peerJoinIndex={peerJoinIndex} replaced resync-settled state with transport-disconnected so sends are gated; {motivation}");
+        }
+        if (closedSession) {
+            Debug.Log($"Closed SteamNetworkingMessages session with {closedSteamId}, peerJoinIndex={peerJoinIndex}: AddDisconnectedRecord/{motivation} (cause={cause}, wasInactive={oldInactive}, oldReason={oldReason})");
+        }
+        return true;
+    }
+
+    public bool MarkPeerSettled(in uint peerJoinIndex, in PeerDisconnectCause cause, in string motivation) {
+        if (null == map) {
+            return false;
+        }
+        DisarmSessionFailureRecoveryCandidate(peerJoinIndex);
+        ulong oldState = map.TrySetPeerInactive(peerJoinIndex, PeerInactiveReason.ResyncSettled);
+        if (PeerInactiveState.Invalid == oldState) {
+            return false;
+        }
+        bool oldInactive = PeerInactiveState.WasInactive(oldState);
+        uint oldReason = PeerInactiveState.GetReason(oldState);
+        if (PeerInactiveReason.ResyncSettled == oldReason) {
+            return false; // Already resync-settled.
+        }
+        RefreshPeerInactiveSnapshot();
+        bool removedDisconnected = (PeerInactiveReason.TransportDisconnected == oldReason);
+        ClearSuspectedDisconnecting(peerJoinIndex, $"MarkPeerSettled/{motivation}");
+        // Also reached from the "suspectedDisconnecting" timeout, where the member arrays can already be released.
+        bool closedSession = ClosePeerSessionIfStillInactive(peerJoinIndex, $"MarkPeerSettled/{motivation}", out CSteamID closedSteamId);
+        if (removedDisconnected) {
+            Debug.LogWarning($"[SETTLE] peerJoinIndex={peerJoinIndex} replaced transport-disconnected state with resync-settled so sends stay enabled while settled");
+        }
+        if (closedSession) {
+            Debug.Log($"Closed stale SteamNetworkingMessages session with {closedSteamId}, peerJoinIndex={peerJoinIndex}: MarkPeerSettled/{motivation}");
+        }
+        Debug.LogWarning($"[SETTLE] peerJoinIndex={peerJoinIndex} cause={cause}: closed stale session, sends/AutoRestart stay enabled, inactive mask applied and peer counted as unavailable (wasInactive={oldInactive}, oldReason={oldReason}); {motivation}");
+#if DEBUG
+        int settledCount = GetSettledPeerJoinIndicesCount();
+        int disconnectedCount = GetDisconnectedPeerJoinIndicesCount();
+        int suspectedCount = suspectedDisconnectingSinceTick.Count;
+        long battleState = map.GetBattleState();
+        Debug.Log($"[RESYNC-TRACE] MarkPeerSettled peerJoinIndex={peerJoinIndex} cause={cause}: settled={settledCount}, disconnected={disconnectedCount}, suspected={suspectedCount}, battleState={battleState}");
+#endif
+        return true;
+    }
+
+    // Downsync is owner-gated, so a message arriving here only clears the in-battle unavailable state; a genuine
+    // lobby-leave reason (TransportDisconnected) stays until its own evidence rules clear it.
+    public bool ClearInBattleUnavailableOnInboundTraffic(in uint peerJoinIndex, in string motivation) {
+        bool hadSuspicion = ClearSuspectedDisconnecting(peerJoinIndex, motivation);
+        bool hadSettled = false;
+        bool oldInactive = false;
+        uint oldReason = 0u;
+        if (null != map) {
+            ulong oldState = map.TryClearPeerInactive(peerJoinIndex, PeerInactiveReason.ResyncSettled);
+            if (PeerInactiveState.Invalid != oldState) {
+                oldInactive = PeerInactiveState.WasInactive(oldState);
+                oldReason = PeerInactiveState.GetReason(oldState);
+                hadSettled = (PeerInactiveReason.ResyncSettled == oldReason);
+            }
+        }
+        if (hadSettled) {
+            RefreshPeerInactiveSnapshot();
+        }
+        if (!hadSettled && !hadSuspicion) {
+            return false;
+        }
+        Debug.Log($"Peer joinIndex={peerJoinIndex} in-battle unavailable state cleared (settled={hadSettled}, wasInactive={oldInactive}, reason={oldReason}, suspected={hadSuspicion}): {motivation}");
+        return true;
     }
 
     public bool RemoveDisconnectedRecord(in uint joinIndex, in string motivation) {
         // Any inbound traffic proves the link is back, so a suspicion left by an earlier session failure ends
-        // here too. Called from the background recv loops, hence the concurrent container.
-        ClearSuspectedDisconnecting(joinIndex, motivation);
-        if (disconnectedPeerJoinIndices.TryRemove(joinIndex, out _)) {
-            if (null != map) {
-                map.RemoveInactiveJoinIndexMask(joinIndex);
-            }
-            Debug.Log($"Peer joinIndex={joinIndex} is removed from disconnectedPeerJoinIndices: {motivation}");
-            return true;
+        // here too. Called from the main-thread snapshot poll and session/lobby callbacks.
+        bool hadSuspicion = ClearSuspectedDisconnecting(joinIndex, motivation);
+        DisarmSessionFailureRecoveryCandidate(joinIndex);
+        if (null == map) {
+            return false;
         }
-        return false;
+        ulong oldState = map.TryClearPeerInactive(joinIndex, PeerInactiveReason.Any);
+        if (PeerInactiveState.Invalid == oldState) {
+            return false;
+        }
+        bool oldInactive = PeerInactiveState.WasInactive(oldState);
+        uint oldReason = PeerInactiveState.GetReason(oldState);
+        if (0u == oldReason) {
+            return false;
+        }
+        RefreshPeerInactiveSnapshot();
+        if (PeerInactiveReason.TransportDisconnected == oldReason) {
+            Debug.Log($"Peer joinIndex={joinIndex} is removed from transport-disconnected state: {motivation} (wasInactive={oldInactive}, suspected={hadSuspicion})");
+        } else {
+            Debug.Log($"Peer joinIndex={joinIndex} settled in-battle state removed: {motivation} (wasInactive={oldInactive}, reason={oldReason}, suspected={hadSuspicion})");
+        }
+        return true;
     }
 
-    protected byte[] chatRecvBuff = new byte[PbPrimitivesOverride.Instance.getUnderlying().FrontendWsRecvBytelength];
+    // Probe receipt is recovery evidence only for a peer still in the SessionFailure candidate set. A probe
+    // sent just before that peer left the lobby must not clear the TransportDisconnected set by lobby-left;
+    // TransportDisconnected is shared by both causes, so the candidate set is the discriminator. Main thread only.
+    // ResyncNoAck/ResyncSettled peers are not candidates, so probes never clear them; regular
+    // upsync/downsync are their recovery paths.
+    public bool HandleRecoveryProbeInbound(in uint joinIndex, in string motivation) {
+        if (!DisarmSessionFailureRecoveryCandidate(joinIndex)) {
+            Debug.Log($"Ignored stale recovery probe from peerJoinIndex={joinIndex} (not a SessionFailure candidate): {motivation}");
+            return false;
+        }
+        bool hadSuspicion = ClearSuspectedDisconnecting(joinIndex, motivation);
+        if (null == map) {
+            return false;
+        }
+        ulong oldState = map.TryClearPeerInactive(joinIndex, PeerInactiveReason.TransportDisconnected);
+        if (PeerInactiveState.Invalid == oldState) {
+            return false;
+        }
+        bool oldInactive = PeerInactiveState.WasInactive(oldState);
+        uint oldReason = PeerInactiveState.GetReason(oldState);
+        if (PeerInactiveReason.TransportDisconnected != oldReason) {
+            return false;
+        }
+        RefreshPeerInactiveSnapshot();
+        Debug.Log($"Peer joinIndex={joinIndex} recovered from session-failure disconnect: {motivation} (wasInactive={oldInactive}, reason={oldReason}, suspected={hadSuspicion})");
+        return true;
+    }
 
+    // Probes are routed by their fixed prefix before the normal inbound path can clear transport state.
+    // True means the payload was a probe even when malformed or ignored, so it must never reach native.
+    public bool TryHandleRecoveryProbeInbound(byte[] payload, in int bytesCnt, in uint fromJoinIndex, in string motivation) {
+        if (!IsRecoveryProbePayload(payload, bytesCnt)) {
+            return false;
+        }
+        if (0u == fromJoinIndex) {
+            Debug.LogWarning("[PROBE] ignored recovery probe with invalid sender joinIndex");
+            return true;
+        }
+        if (!TryParseRecoveryProbeSeqNo(payload, bytesCnt, ref recoveryProbeReceiveHolder, out uint probeSeqNo)) {
+            Debug.LogWarning($"[PROBE] ignored malformed recovery probe from peerJoinIndex={fromJoinIndex}");
+            return true;
+        }
+        ++recoveryProbeReceivedCount;
+        Debug.Log($"[PROBE] received recovery probe from peerJoinIndex={fromJoinIndex}, generation={probeSeqNo} (receivedCnt={recoveryProbeReceivedCount})");
+        HandleRecoveryProbeInbound(fromJoinIndex, $"{motivation}/recoveryProbe");
+        return true;
+    }
+
+    // Receiving buffer for one raw lobby-chat message. Reference snapshots no longer travel over lobby chat
+    // (the 4 KiB limit was the original failure); they use the P2P "ownerSignalSend" channel instead.
+    protected const int MAX_DOWNSYNC_SNAPSHOT_BYTES = (1 << 14);
+    protected byte[] chatRecvBuff = new byte[MAX_DOWNSYNC_SNAPSHOT_BYTES];
     public void SetLockedLobbyMemberBindingsWhenWaiting(RepeatedField<SteamBinding> lockedLobbyMemberBindingsFromOwner) {
         int cap = (lockedLobbyMemberBindingsFromOwner.Count < lobbyCapacity ? lockedLobbyMemberBindingsFromOwner.Count : lobbyCapacity);
         lockedLobbyMemberBindings = new SteamBinding[cap];
@@ -442,8 +1006,13 @@ public class SteamP2PSessionManager {
             }
 
             SteamMatchmaking.SetLobbyMemberData(m_currentLobbyId, GDK_CH_SPECIES, JoltWsSessionManager.Instance.GetSpeciesId().ToString());
-            disconnectedPeerJoinIndices.Clear();
             suspectedDisconnectingSinceTick.Clear();
+            ClearSessionFailureRecoveryCandidates();
+            if (null != map) {
+                map.ClearAllPeerInactive($"onLobbyEntered/battleState={battleState}");
+            } else {
+                ResetPeerInactiveSnapshot();
+            }
             map.OnLobbyEntered();
         } else if (lastJoinTargetLobbyId != targetLobbyId) {
             // "LobbyEnter_t" carries no request id: a late failure for a join we no longer target must not end the
@@ -460,6 +1029,13 @@ public class SteamP2PSessionManager {
             // battle, where there is nothing else to fall back to.
             lastJoinTargetLobbyId = CSteamID.Nil;
             CreateLobby(ELobbyType.k_ELobbyTypePublic, lobbyCapacity, $"###Failed to enter targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}###");
+        } else if (PbPrimitivesOverride.ROOM_STATE_IN_BATTLE == battleState && targetLobbyId == m_currentLobbyId) {
+            // An auto-rejoin targets the lobby this client is still in. "FRONTEND_DirectSnatch" can restore
+            // IN_BATTLE from the old P2P session before the failed "LobbyEnter_t" arrives; that recovery is the
+            // current truth, so the obsolete failure must not prompt a fatal exit. Keep this after the
+            // FRONTEND_REJOINING branch so a genuine rejoin failure still reaches OnRejoinFailed.
+            lastJoinTargetLobbyId = CSteamID.Nil;
+            Debug.LogWarning($"###Ignoring obsolete failed LobbyEnter_t for current lobby targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}###");
         } else {
             lastJoinTargetLobbyId = CSteamID.Nil;
             map.OnLobbyEnterUnavailable(targetLobbyId, battleState, resp);
@@ -544,8 +1120,8 @@ public class SteamP2PSessionManager {
                 prepareSignal.PeerSteamBindingList.AddRange(lockedLobbyMemberBindings);
                 byte[] prepareSignalBytes = prepareSignal.ToByteArray();
 
-                SteamMatchmaking.SendLobbyChatMsg(m_currentLobbyId, prepareSignalBytes, prepareSignalBytes.Length);
-                Debug.Log($"[I am OWNER] LobbyDataUpdate_t sent via LobbyChat prepareSignalBytes.Length={prepareSignalBytes.Length}, prepareSignal.PeerSteamBindingList.Count={prepareSignal.PeerSteamBindingList.Count} to current lobby from incomingLobbyId={incomingLobbyId}");
+                bool prepareSignalSent = SteamMatchmaking.SendLobbyChatMsg(m_currentLobbyId, prepareSignalBytes, prepareSignalBytes.Length);
+                Debug.Log($"[I am OWNER] LobbyDataUpdate_t sent via LobbyChat prepareSignalBytes.Length={prepareSignalBytes.Length}, prepareSignal.PeerSteamBindingList.Count={prepareSignal.PeerSteamBindingList.Count}, sent={prepareSignalSent} to current lobby from incomingLobbyId={incomingLobbyId}");
             } else {
                 if (notFromLobby) {
                     string memberPersonaName = SteamFriends.GetFriendPersonaName(fromMemberSteamID);
@@ -632,8 +1208,9 @@ public class SteamP2PSessionManager {
             if (fromPeerJoinIndex == map.GetSelfJoinIndex()) {
                 map.OnLobbySelfLeft($"onLobbyChatUpdated/{memberStateChange}");
             } else {
-                if (AddDisconnectedRecord(fromPeerJoinIndex, $"onLobbyChatUpdated/{memberStateChange}")) {
-                    map.OnLobbyPeerLeft(fromPeerJoinIndex, $"onLobbyChatUpdated/{memberStateChange}");
+                string motivation = $"onLobbyChatUpdated/{memberStateChange}";
+                if (AddDisconnectedRecord(fromPeerJoinIndex, PeerDisconnectCause.LobbyChatUpdate, motivation)) {
+                    map.OnLobbyPeerLeft(fromPeerJoinIndex, motivation);
                 }
             }
         } else if (EChatMemberStateChange.k_EChatMemberStateChangeEntered == memberStateChange) {
@@ -655,13 +1232,21 @@ public class SteamP2PSessionManager {
             //Debug.Log($"Rejected LobbyChatMsg_t in incomingLobbyId={incomingLobbyId} of fromMemberSteamID={fromMemberSteamID}, chatID={callback.m_iChatID}");
             return;
         }
+        uint fromPeerJoinIndex = GetJoinIndexInLobby(fromUllSteamID);
+        if (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != fromPeerJoinIndex) {
+            ClearInBattleUnavailableOnInboundTraffic(fromPeerJoinIndex, "onLobbyChatMsg");
+        }
         EChatEntryType chatEntryType;
-        int nBytes = SteamMatchmaking.GetLobbyChatEntry(incomingLobbyId, (int)callback.m_iChatID, out CSteamID pSteamIDUser, chatRecvBuff, PbPrimitivesOverride.Instance.getUnderlying().FrontendWsRecvBytelength, out chatEntryType);
+        int nBytes = SteamMatchmaking.GetLobbyChatEntry(incomingLobbyId, (int)callback.m_iChatID, out CSteamID pSteamIDUser, chatRecvBuff, chatRecvBuff.Length, out chatEntryType);
+        if (nBytes <= 0) {
+            Debug.LogWarning($"Ignoring empty or invalid LobbyChatMsg_t in incomingLobbyId={incomingLobbyId} of fromMemberSteamID={fromMemberSteamID}, chatID={callback.m_iChatID}, nBytes={nBytes}");
+            return;
+        }
         byte[] copiedDownsyncSnapshot = new byte[nBytes];
         Buffer.BlockCopy(chatRecvBuff, 0, copiedDownsyncSnapshot, 0, copiedDownsyncSnapshot.Length);
 
         //Debug.Log($"Received LobbyChatMsg_t in incomingLobbyId={incomingLobbyId} of fromMemberSteamID={fromMemberSteamID}, chatID={callback.m_iChatID}, nBytes={nBytes}, chatEntryType={chatEntryType}");
-        localDownsyncSnapshotBytesBuffer.Enqueue(copiedDownsyncSnapshot);
+        localDownsyncSnapshotBytesBuffer.Enqueue(new BufferedSnapshot(copiedDownsyncSnapshot, nBytes, 0u));
     }
 
     protected void closeSessionsWithLockedLobbyMembers(in string motivation) {
@@ -754,10 +1339,12 @@ public class SteamP2PSessionManager {
             return;
         }
 
-        senderBuffer = new BlockingCollection<byte[]>();
-        ownerSignalSenderBuffer = new BlockingCollection<byte[]>();
-        localDownsyncSnapshotBytesBuffer = new ConcurrentQueue<byte[]>();
-        localUpsyncSnapshotBytesBuffer = new ConcurrentQueue<byte[]>();
+        senderBuffer = new BlockingCollection<BufferedSnapshot>();
+        ownerSignalSenderBuffer = new BlockingCollection<BufferedSnapshot>();
+        localDownsyncSnapshotBytesBuffer = new ConcurrentQueue<BufferedSnapshot>();
+        localUpsyncSnapshotBytesBuffer = new ConcurrentQueue<BufferedSnapshot>();
+        downsyncSnapshotBufferPool = new SnapshotBufferPool(DOWNSYNC_SNAPSHOT_BUFFER_BYTES, DOWNSYNC_SNAPSHOT_BUFFER_PREALLOCATE_COUNT);
+        upsyncSnapshotBufferPool = new SnapshotBufferPool(UPSYNC_SNAPSHOT_BUFFER_BYTES, UPSYNC_SNAPSHOT_BUFFER_PREALLOCATE_COUNT);
 
         m_LobbyMatchList = CallResult<LobbyMatchList_t>.Create(onLobbyMatchList);
 
@@ -888,16 +1475,38 @@ public class SteamP2PSessionManager {
 
                     if (0 < messageCount) {
                         for (int i = 0; i < messageCount; i++) {
-                            SteamNetworkingMessage_t netMessage = Marshal.PtrToStructure<SteamNetworkingMessage_t>(downsyncSnapshotMessagePointers[i]);
-                            CSteamID fromSteamID = netMessage.m_identityPeer.GetSteamID();
-                            if (fromSteamID == GetCurrentLobbyOwnerId()) {
-                                byte[] copiedDownsyncSnapshot = new byte[netMessage.m_cbSize];
-                                Marshal.Copy(netMessage.m_pData, copiedDownsyncSnapshot, 0, copiedDownsyncSnapshot.Length);
-                                localDownsyncSnapshotBytesBuffer.Enqueue(copiedDownsyncSnapshot);
-                                //Debug.Log($"localDownsyncSnapshotBytesBuffer.Enqueue called, now localDownsyncSnapshotBytesBuffer.Count={localDownsyncSnapshotBytesBuffer.Count}");
-                            } // else check why it's coming here
-                            SteamNetworkingMessage_t.Release(downsyncSnapshotMessagePointers[i]);
-                            downsyncSnapshotMessagePointers[i] = IntPtr.Zero;
+                            byte[] copiedDownsyncSnapshot = null;
+                            try {
+                                SteamNetworkingMessage_t netMessage = Marshal.PtrToStructure<SteamNetworkingMessage_t>(downsyncSnapshotMessagePointers[i]);
+                                CSteamID fromSteamID = netMessage.m_identityPeer.GetSteamID();
+                                if (fromSteamID == GetCurrentLobbyOwnerId()) {
+                                    ulong fromUllSteamID = netMessage.m_identityPeer.GetSteamID64();
+                                    uint fromJoinIndex = GetJoinIndexInLobby(fromUllSteamID);
+                                    if (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != fromJoinIndex) {
+#if DEBUG
+                                        PeerInactiveSnapshot inactiveSnapshot = CapturePeerInactiveSnapshot();
+                                        if (inactiveSnapshot.IsSettled(fromJoinIndex) || inactiveSnapshot.IsTransportDisconnected(fromJoinIndex) || suspectedDisconnectingSinceTick.ContainsKey(fromJoinIndex)) {
+                                            Debug.Log($"[RESYNC-TRACE] downsync from owner joinIndex={fromJoinIndex} while settled={inactiveSnapshot.IsSettled(fromJoinIndex)}, disconnected={inactiveSnapshot.IsTransportDisconnected(fromJoinIndex)}, suspected={suspectedDisconnectingSinceTick.ContainsKey(fromJoinIndex)}, bytes={netMessage.m_cbSize}");
+                                        }
+#endif
+                                    }
+                                    int messageByteCount = (int)netMessage.m_cbSize;
+                                    copiedDownsyncSnapshot = RentDownsyncSnapshotBuffer(messageByteCount);
+                                    if (0 < messageByteCount) {
+                                        Marshal.Copy(netMessage.m_pData, copiedDownsyncSnapshot, 0, messageByteCount);
+                                    }
+                                    uint inboundJoinIndex = (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != fromJoinIndex) ? fromJoinIndex : 0u;
+                                    localDownsyncSnapshotBytesBuffer.Enqueue(new BufferedSnapshot(copiedDownsyncSnapshot, messageByteCount, inboundJoinIndex));
+                                    copiedDownsyncSnapshot = null; // ownership moved to the main-thread poll queue
+                                    //Debug.Log($"localDownsyncSnapshotBytesBuffer.Enqueue called, now localDownsyncSnapshotBytesBuffer.Count={localDownsyncSnapshotBytesBuffer.Count}");
+                                } // else check why it's coming here
+                            } finally {
+                                if (null != copiedDownsyncSnapshot) {
+                                    ReturnDownsyncSnapshotBuffer(copiedDownsyncSnapshot);
+                                }
+                                SteamNetworkingMessage_t.Release(downsyncSnapshotMessagePointers[i]);
+                                downsyncSnapshotMessagePointers[i] = IntPtr.Zero;
+                            }
                         }
                     }
                 } while (messageCount >= MAX_MSG_COUNT_PER_POLL);
@@ -911,7 +1520,7 @@ public class SteamP2PSessionManager {
             }
         } finally {
             clearMessagePointers(false, true);
-            localDownsyncSnapshotBytesBuffer.Clear();
+            ClearLocalDownsyncSnapshotBytesBuffer();
             Debug.Log($"Ends p2pSession 'downsyncSnapshotRecv' loop @localSeqNo={localSeqNo}");
         }
     }
@@ -928,65 +1537,112 @@ public class SteamP2PSessionManager {
 
                     if (0 < messageCount) {
                         for (int i = 0; i < messageCount; i++) {
-                            SteamNetworkingMessage_t netMessage = Marshal.PtrToStructure<SteamNetworkingMessage_t>(upsyncSnapshotMessagePointers[i]);
-                            ulong fromUllSteamID = netMessage.m_identityPeer.GetSteamID64();
-                            uint fromJoinIndex = GetJoinIndexInLobby(fromUllSteamID);
-                            if (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != fromJoinIndex) {
-                                RemoveDisconnectedRecord(fromJoinIndex, "upsyncSnapshotRecv");
-                                byte[] copiedUpsyncSnapshot = new byte[netMessage.m_cbSize];
-                                Marshal.Copy(netMessage.m_pData, copiedUpsyncSnapshot, 0, copiedUpsyncSnapshot.Length);
-                                localUpsyncSnapshotBytesBuffer.Enqueue(copiedUpsyncSnapshot);
-                                //Debug.Log($"localUpsyncSnapshotBytesBuffer.Enqueue called, now localUpsyncSnapshotBytesBuffer.Count={localUpsyncSnapshotBytesBuffer}");
+                            byte[] copiedUpsyncSnapshot = null;
+                            try {
+                                SteamNetworkingMessage_t netMessage = Marshal.PtrToStructure<SteamNetworkingMessage_t>(upsyncSnapshotMessagePointers[i]);
+                                ulong fromUllSteamID = netMessage.m_identityPeer.GetSteamID64();
+                                uint fromJoinIndex = GetJoinIndexInLobby(fromUllSteamID);
+                                if (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != fromJoinIndex) {
+                                    int messageByteCount = (int)netMessage.m_cbSize;
+                                    copiedUpsyncSnapshot = RentUpsyncSnapshotBuffer(messageByteCount);
+                                    if (0 < messageByteCount) {
+                                        Marshal.Copy(netMessage.m_pData, copiedUpsyncSnapshot, 0, messageByteCount);
+                                    }
+                                    localUpsyncSnapshotBytesBuffer.Enqueue(new BufferedSnapshot(copiedUpsyncSnapshot, messageByteCount, fromJoinIndex));
+                                    copiedUpsyncSnapshot = null; // ownership moved to the main-thread poll queue
+                                    //Debug.Log($"localUpsyncSnapshotBytesBuffer.Enqueue called, now localUpsyncSnapshotBytesBuffer.Count={localUpsyncSnapshotBytesBuffer.Count}");
+                                }
+                            } finally {
+                                if (null != copiedUpsyncSnapshot) {
+                                    ReturnUpsyncSnapshotBuffer(copiedUpsyncSnapshot);
+                                }
+                                SteamNetworkingMessage_t.Release(upsyncSnapshotMessagePointers[i]);
+                                upsyncSnapshotMessagePointers[i] = IntPtr.Zero;
                             }
-                            SteamNetworkingMessage_t.Release(upsyncSnapshotMessagePointers[i]);
-                            upsyncSnapshotMessagePointers[i] = IntPtr.Zero;
                         }
                     }
+
                 } while (messageCount >= MAX_MSG_COUNT_PER_POLL);
             }
         } catch (ObjectDisposedException ex1) {
 
         } catch (Exception ex) {
             Debug.LogWarning($"p2pSession is stopping for 'upsyncSnapshotRecv' upon exception @localSeqNo={localSeqNo}; ex={ex}");
+            if (!sessionCancellationToken.IsCancellationRequested) {
+                sessionCancellationTokenSource.Cancel(); // A dead receive loop must end the other loops so the task can be restarted on rejoin.
+            }
         } finally {
             clearMessagePointers(true, false);
-            localUpsyncSnapshotBytesBuffer.Clear();
+            ClearLocalUpsyncSnapshotBytesBuffer();
             Debug.Log($"Ends p2pSession 'upsyncSnapshotRecv' loop @localSeqNo={localSeqNo}");
         }
     }
 
-    protected void ownerSignalSend(CancellationToken sessionCancellationToken) {
+#if DEBUG
+    protected long lastDebugSettledSendTraceTick = 0;
+    protected void DebugTraceSendToBlockedPeer(in uint joinIndex, in int bytes, in string channel) {
+        PeerInactiveSnapshot inactiveSnapshot = CapturePeerInactiveSnapshot();
+        bool settled = inactiveSnapshot.IsSettled(joinIndex);
+        bool disconnected = inactiveSnapshot.IsTransportDisconnected(joinIndex);
+        if (!settled && !disconnected) {
+            return;
+        }
+        long nowTick = NowMonotonicMillis();
+        if (nowTick - lastDebugSettledSendTraceTick < 1000) {
+            return;
+        }
+        lastDebugSettledSendTraceTick = nowTick;
+        Debug.Log($"[RESYNC-TRACE] {channel} send to settled/disconnected peerJoinIndex={joinIndex} (settled={settled}, disconnected={disconnected}), bytes={bytes}");
+    }
+#endif
+
+    protected void ownerSignalSend(CancellationToken sessionCancellationToken, CancellationTokenSource sessionCancellationTokenSource) {
         // [REMINDER] Only "lobby owner" in realtime manner will be using this task (i.e. respecting migration of "lobby owner").
         Debug.Log($"Starts p2pSession 'ownerSignalSend' loop, now ownerSignalSenderBuffer.Count={ownerSignalSenderBuffer.Count}, thread ud={Thread.CurrentThread.ManagedThreadId}.");
-        byte[] toSendBuffer;
         try {
             while (!sessionCancellationToken.IsCancellationRequested) {
-                if (ownerSignalSenderBuffer.TryTake(out toSendBuffer, sendBufferReadTimeoutMillis, sessionCancellationToken)) {
-                    unsafe {
-                        fixed (byte* pArray = toSendBuffer) {
-                            //Debug.Log($"In 'ownerSignalSend' loop, sending to {lockedLobbyMemberBindings.Length} recipients including self.");
-                            for (int i = lockedLobbyMemberBindings.Length - 1; i >= 0; i--) {
-                                SteamNetworkingIdentity memberSteamId = lockedMemberIdentities[i];
-                                if (SteamUser.GetSteamID() == memberSteamId.GetSteamID()) {
-                                    // [WARNING] DON'T apply "SteamNetworkingMessages.SendMessageToUser" to self, in practice I got the following exception and crashed (i.e. "src\steamnetworkingsockets\clientlib\steamnetworkingsockets_p2p_ice.cpp (823) : Assertion Failed: We gathered candidate type 0x400, but 0x202 is allowed").
-                                    localDownsyncSnapshotBytesBuffer.Enqueue(toSendBuffer);
-                                } else {
-                                    uint joinIndex = (uint)i + 1;
-                                    if (disconnectedPeerJoinIndices.ContainsKey(joinIndex)) {
-                                        continue;
-                                    }
-                                    //Debug.Log($"Sending DOWNSYNC_SNAPSHOT_IO_CHANNEL message from steamId={SteamUser.GetSteamID()}, to memberSteamId={memberSteamId.GetSteamID()}...");
-                                    SteamNetworkingMessages.SendMessageToUser(
-                                        ref memberSteamId,
-                                        (IntPtr)pArray,
-                                        (uint)toSendBuffer.Length,
-                                        (Steamworks.Constants.k_nSteamNetworkingSend_Reliable | Steamworks.Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession),
-                                        DOWNSYNC_SNAPSHOT_IO_CHANNEL
-                                    ); //  [WARNING] This is synchronous, hence we need wrap "ownerSignalSend" as "Task.Run(() => ownerSignalSend(...))"
+                if (ownerSignalSenderBuffer.TryTake(out BufferedSnapshot outbound, sendBufferReadTimeoutMillis, sessionCancellationToken)) {
+                    byte[] toSendBuffer = outbound.Bytes;
+                    int toSendBytesCnt = outbound.BytesCnt;
+                    bool selfLoopbackEnqueued = false;
+                    try {
+                        PeerInactiveSnapshot inactiveSnapshot = CapturePeerInactiveSnapshot();
+                        bool anyUnavailable = inactiveSnapshot.UnavailableCount > 0;
+                        unsafe {
+                            fixed (byte* pArray = toSendBuffer) {
+                                //Debug.Log($"In 'ownerSignalSend' loop, sending to {lockedLobbyMemberBindings.Length} recipients including self.");
+                                for (int i = lockedLobbyMemberBindings.Length - 1; i >= 0; i--) {
+                                    SteamNetworkingIdentity memberSteamId = lockedMemberIdentities[i];
+                                    if (SteamUser.GetSteamID() == memberSteamId.GetSteamID()) {
+                                        // [WARNING] DON'T apply "SteamNetworkingMessages.SendMessageToUser" to self, in practice I got the following exception and crashed (i.e. "src\steamnetworkingsockets\clientlib\steamnetworkingsockets_p2p_ice.cpp (823) : Assertion Failed: We gathered candidate type 0x400, but 0x202 is allowed").
+                                        localDownsyncSnapshotBytesBuffer.Enqueue(new BufferedSnapshot(toSendBuffer, toSendBytesCnt, 0u));
+                                        selfLoopbackEnqueued = true;
+                                    } else {
+                                        uint joinIndex = (uint)i + 1;
+#if DEBUG
+                                        DebugTraceSendToBlockedPeer(joinIndex, toSendBytesCnt, "DOWNSYNC");
+#endif
+                                        if (anyUnavailable && inactiveSnapshot.IsTransportDisconnected(joinIndex)) {
+                                            continue;
+                                        }
+                                        //Debug.Log($"Sending DOWNSYNC_SNAPSHOT_IO_CHANNEL message from steamId={SteamUser.GetSteamID()}, to memberSteamId={memberSteamId.GetSteamID()}...");
+                                        SteamNetworkingMessages.SendMessageToUser(
+                                            ref memberSteamId,
+                                            (IntPtr)pArray,
+                                            (uint)toSendBytesCnt,
+                                            (Steamworks.Constants.k_nSteamNetworkingSend_Reliable | Steamworks.Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession),
+                                            DOWNSYNC_SNAPSHOT_IO_CHANNEL
+                                        ); //  [WARNING] This is synchronous, hence we need wrap "ownerSignalSend" as "Task.Run(() => ownerSignalSend(...))"
 
-                                    //Debug.Log($"Sent DOWNSYNC_SNAPSHOT_IO_CHANNEL message from steamId={SteamUser.GetSteamID()}, to memberSteamId={memberSteamId.GetSteamID()}");
+                                        //Debug.Log($"Sent DOWNSYNC_SNAPSHOT_IO_CHANNEL message from steamId={SteamUser.GetSteamID()}, to memberSteamId={memberSteamId.GetSteamID()}");
+                                    }
                                 }
                             }
+                        }
+                    } finally {
+                        // The self-loopback queue now owns the slot; returning it here would hand it out while pending.
+                        if (!selfLoopbackEnqueued) {
+                            ReturnDownsyncSnapshotBuffer(toSendBuffer);
                         }
                     }
                 }
@@ -995,33 +1651,80 @@ public class SteamP2PSessionManager {
 
         } catch (Exception ex) {
             Debug.LogWarning($"p2pSession is stopping for 'ownerSignalSend' upon exception @localSeqNo={localSeqNo}; ex={ex}");
+            if (!sessionCancellationToken.IsCancellationRequested) {
+                sessionCancellationTokenSource.Cancel(); // A dead send loop must end the other loops so the task can be restarted on rejoin.
+            }
         } finally {
-            while (ownerSignalSenderBuffer.TryTake(out _, sendBufferReadTimeoutMillis, sessionCancellationToken)) { }
+            while (ownerSignalSenderBuffer.TryTake(out BufferedSnapshot pending)) {
+                ReturnDownsyncSnapshotBuffer(pending.Bytes);
+            }
             Debug.Log($"Ends p2pSession 'ownerSignalSend' loop @localSeqNo={localSeqNo}");
         }
     }
 
-    protected void send(CancellationToken sessionCancellationToken) {
+    protected void send(CancellationToken sessionCancellationToken, CancellationTokenSource sessionCancellationTokenSource) {
         Debug.Log($"Starts p2pSession 'send' loop, now senderBuffer.Count={senderBuffer.Count}, thread ud={Thread.CurrentThread.ManagedThreadId}.");
-        byte[] toSendBuffer;
         try {
             while (!sessionCancellationToken.IsCancellationRequested) {
-                if (senderBuffer.TryTake(out toSendBuffer, sendBufferReadTimeoutMillis, sessionCancellationToken)) {
-                    unsafe {
-                        fixed (byte* pArray = toSendBuffer) {
-                            for (int i = 0; i < lockedLobbyMemberBindings.Length; i++) {
-                                SteamNetworkingIdentity memberSteamId = lockedMemberIdentities[i];
-                                if (memberSteamId.GetSteamID() == SteamUser.GetSteamID()) {
-                                    localUpsyncSnapshotBytesBuffer.Enqueue(toSendBuffer);
-                                } else {
+                if (senderBuffer.TryTake(out BufferedSnapshot sendItem, sendBufferReadTimeoutMillis, sessionCancellationToken)) {
+                    byte[] toSendBuffer = sendItem.Bytes;
+                    int toSendBytesCnt = sendItem.BytesCnt;
+                    bool isRecoveryProbe = IsRecoveryProbePayload(toSendBuffer, toSendBytesCnt);
+                    uint recoveryProbeSeqNo = 0u;
+                    if (isRecoveryProbe && !TryParseRecoveryProbeSeqNo(toSendBuffer, toSendBytesCnt, ref recoveryProbeSendHolder, out recoveryProbeSeqNo)) {
+                        Debug.LogWarning($"[PROBE] dropped malformed queued recovery probe (bytesCnt={toSendBytesCnt})");
+                        ReturnUpsyncSnapshotBuffer(toSendBuffer);
+                        continue;
+                    }
+                    bool selfLoopbackEnqueued = false;
+                    bool recoveryProbeSent = false;
+                    try {
+                        PeerInactiveSnapshot inactiveSnapshot = CapturePeerInactiveSnapshot();
+                        bool anyUnavailable = !isRecoveryProbe && inactiveSnapshot.UnavailableCount > 0;
+                        unsafe {
+                            fixed (byte* pArray = toSendBuffer) {
+                                for (int i = 0; i < lockedLobbyMemberBindings.Length; i++) {
+                                    SteamNetworkingIdentity memberSteamId = lockedMemberIdentities[i];
                                     uint joinIndex = (uint)i + 1;
-                                    if (disconnectedPeerJoinIndices.ContainsKey(joinIndex)) {
+                                    bool isSelf = (memberSteamId.GetSteamID() == SteamUser.GetSteamID());
+                                    if (isRecoveryProbe) {
+                                        // Probes bypass the normal disconnected-peer gate and never self-loopback.
+                                        if (isSelf || 0u == recoveryProbeSeqNo || joinIndex > (uint)MAX_RECOVERY_CANDIDATE_SLOTS) {
+                                            continue;
+                                        }
+                                        if (!inactiveSnapshot.IsTransportDisconnected(joinIndex)) {
+                                            continue;
+                                        }
+                                        // Read the candidate mirror last so a disarm during the checks above is observed.
+                                        int currentGeneration = Volatile.Read(ref sessionFailureRecoveryCandidateGenerations[joinIndex]);
+                                        if ((uint)currentGeneration != recoveryProbeSeqNo) {
+                                            continue;
+                                        }
+                                        EResult sendResult = SteamNetworkingMessages.SendMessageToUser(
+                                            ref memberSteamId,
+                                            (IntPtr)pArray,
+                                            (uint)toSendBytesCnt,
+                                            (Steamworks.Constants.k_nSteamNetworkingSend_Reliable | Steamworks.Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession | Steamworks.Constants.k_nSteamNetworkingSend_NoNagle),
+                                            UPSYNC_SNAPSHOT_IO_CHANNEL);
+                                        ++recoveryProbeSentCount;
+                                        recoveryProbeSent = true;
+                                        Debug.Log($"[PROBE] sent recovery probe to peerJoinIndex={joinIndex}, generation={recoveryProbeSeqNo} (sentCnt={recoveryProbeSentCount}, sendResult={sendResult})");
                                         continue;
                                     }
-                                    SteamNetworkingMessages.SendMessageToUser(
-                                        ref memberSteamId,
-                                        (IntPtr)pArray,
-                                        (uint)toSendBuffer.Length,
+                                    if (isSelf) {
+                                        localUpsyncSnapshotBytesBuffer.Enqueue(new BufferedSnapshot(toSendBuffer, toSendBytesCnt, 0u));
+                                        selfLoopbackEnqueued = true;
+                                    } else {
+#if DEBUG
+                                        DebugTraceSendToBlockedPeer(joinIndex, toSendBytesCnt, "UPSYNC");
+#endif
+                                        if (anyUnavailable && inactiveSnapshot.IsTransportDisconnected(joinIndex)) {
+                                            continue;
+                                        }
+                                        SteamNetworkingMessages.SendMessageToUser(
+                                            ref memberSteamId,
+                                            (IntPtr)pArray,
+                                            (uint)toSendBytesCnt,
                                         /*
                                            [REMINDER]
 
@@ -1032,10 +1735,19 @@ public class SteamP2PSessionManager {
                                            Moreover, we're intentionally NOT using the "k_nSteamNetworkingSend_NoDelay" flag to improve success rate.
                                          */
                                         (Steamworks.Constants.k_nSteamNetworkingSend_Reliable | Steamworks.Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession | Steamworks.Constants.k_nSteamNetworkingSend_NoNagle),
-                                        UPSYNC_SNAPSHOT_IO_CHANNEL
-                                    ); // [WARNING] This is synchronous, hence we need wrap "send" as "Task.Run(() => send(...))"
+                                            UPSYNC_SNAPSHOT_IO_CHANNEL
+                                        ); // [WARNING] This is synchronous, hence we need wrap "send" as "Task.Run(() => send(...))"
+                                    }
                                 }
                             }
+                        }
+                        if (isRecoveryProbe && !recoveryProbeSent) {
+                            Debug.Log($"[PROBE] dropped queued recovery probe generation={recoveryProbeSeqNo} (no matching TransportDisconnected candidate)");
+                        }
+                    } finally {
+                        // The self-loopback queue now owns the slot; returning it here would hand it out while pending.
+                        if (!selfLoopbackEnqueued) {
+                            ReturnUpsyncSnapshotBuffer(toSendBuffer);
                         }
                     }
                 }
@@ -1044,8 +1756,13 @@ public class SteamP2PSessionManager {
 
         } catch (Exception ex) {
             Debug.LogWarning($"p2pSession is stopping for 'send' upon exception @localSeqNo={localSeqNo}; ex={ex}");
+            if (!sessionCancellationToken.IsCancellationRequested) {
+                sessionCancellationTokenSource.Cancel(); // A dead send loop must end the other loops so the task can be restarted on rejoin.
+            }
         } finally {
-            while (senderBuffer.TryTake(out _, sendBufferReadTimeoutMillis, sessionCancellationToken)) { }
+            while (senderBuffer.TryTake(out BufferedSnapshot pending)) {
+                ReturnUpsyncSnapshotBuffer(pending.Bytes);
+            }
             Debug.Log($"Ends p2pSession 'send' loop @localSeqNo={localSeqNo}");
         }
     }
