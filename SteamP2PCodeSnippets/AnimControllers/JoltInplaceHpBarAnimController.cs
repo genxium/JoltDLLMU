@@ -33,6 +33,9 @@ public class JoltInplaceHpBarAnimController : AbstractCacheableAnimNode<Characte
     public SpriteRenderer overflowHpFiller;
     public SpriteRenderer hpHolder;
 
+    private const float DEF1_SHIELD_GAP_WORLD = 0.06f;
+    private InplaceDef1ShieldView def1ShieldView;
+
     public void updateHpByValsAndCaps(int hp, int hpCap) {
         float newHolderWidth = (HP_PER_SECTION >= hpCap ? DEFAULT_HP100_WIDTH * (hpCap / HP_PER_SECTION_F) : DEFAULT_HP100_WIDTH);
         newSizeHolder.Set(newHolderWidth, DEFAULT_HP100_HEIGHT);
@@ -82,7 +85,47 @@ public class JoltInplaceHpBarAnimController : AbstractCacheableAnimNode<Characte
 
     protected override bool updateAnimUnderlying(in int rdfId, in CharacterDownsync rdfCharacter, in CharacterState newCharacterState, in CharacterConfig chConfig, in int framesInNewState) {
         updateHpByValsAndCaps(rdfCharacter.Hp, AttrPowerupUtil.EffectiveMaxHp(chConfig, rdfCharacter));
+        updateDef1Shield(in rdfCharacter, in chConfig, in newCharacterState);
         return true;
+    }
+
+    /// <summary>
+    /// Keeps the Def1 guard badge beside the bar in sync with the same "Def1ShieldCue" the boss heading uses: the
+    /// liquid meter while the guard is up (AlwaysDef1, or HasDef1 in Def1) and the standby symbol while a HasDef1
+    /// species is not in Def1. A badge object is created only for Def1-capable species once they take damage.
+    /// </summary>
+    private void updateDef1Shield(in CharacterDownsync rdfCharacter, in CharacterConfig chConfig, in CharacterState chState) {
+        if (!Def1ShieldCue.ShowsOnSpecies(chConfig.HasDef1, chConfig.AlwaysDef1)) {
+            if (null != def1ShieldView) def1ShieldView.Hide();
+            return;
+        }
+        var cue = Def1ShieldCue.Resolve(
+            chConfig.HasDef1,
+            chConfig.AlwaysDef1,
+            (int)chState,
+            CharacterState.Dying == rdfCharacter.ChState,
+            rdfCharacter.Hp,
+            (int)rdfCharacter.RemainingDef1Quota,
+            (int)chConfig.DefaultDef1Quota,
+            rdfCharacter.Def1BrokenRdfCountdown,
+            chConfig.DefaultDef1BrokenFramesToRecover
+        );
+        if (Def1ShieldVisual.Hidden == cue.Visual || null == hpHolder) {
+            if (null != def1ShieldView) def1ShieldView.Hide();
+            return;
+        }
+        if (null == def1ShieldView) {
+            var shieldGo = new GameObject("Def1Shield");
+            shieldGo.transform.SetParent(transform, false);
+            def1ShieldView = shieldGo.AddComponent<InplaceDef1ShieldView>();
+            def1ShieldView.Initialize(hpHolder);
+        }
+        // Anchor on the holder's real right edge so the badge clears the bar at any max-HP length; the badge is
+        // centred on the bar's vertical middle (the holder sits at local y = 0 in the prefab).
+        float holderRightWorld = hpHolder.bounds.max.x;
+        Vector3 holderRightLocal = transform.InverseTransformPoint(new Vector3(holderRightWorld, transform.position.y, transform.position.z));
+        float shieldCenterX = holderRightLocal.x + DEF1_SHIELD_GAP_WORLD + InplaceDef1ShieldView.SHIELD_SIZE_WORLD * 0.5f;
+        def1ShieldView.SetCue(cue, shieldCenterX);
     }
 
     protected override bool lazyInit() {

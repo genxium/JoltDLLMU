@@ -170,6 +170,11 @@ namespace jtshared {
             return this;
         }
 
+        public BulletConfig SetDodgeableEdFrame(int val) {
+            this.DodgeableEdFrame = val;
+            return this;
+        }
+
         public BulletConfig SetActiveFrames(int val) {
             this.ActiveFrames = val;
             return this;

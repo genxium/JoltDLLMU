@@ -112,6 +112,7 @@ namespace JoltCSharp {
                 MhType = MultiHitType.None,
                 GroundImpactMeleeCollision = false,
                 RemainsUponHit = false,
+                NoHitAnim = true, // No hit-confirm sprite for the shockwave; it only deals damage.
                 MeleeHitSelfStunFrames = 0,
                 EmissionInduced = false,
                 SimultaneousMultiHitCnt = 0,
@@ -388,9 +389,12 @@ namespace JoltCSharp {
                 PbBuilders.EncodePatternForCancelTransit(PbPrimitivesOverride.Instance.getUnderlying().PatternDownE, false, false, false, false, false),
                 PbPrimitivesOverride.BladeGirlSlidingId);
             // "Sliding" is the CANCELLER, so this opens every ground slash's dash-cancel window 8 frames before that
-            // slash's own "CancellableStFrame" (Slash1 10 -> 2, Slash2 11 -> 3, Slash3 18 -> 10, Atk4 12 -> 4); tuned in-game.
+            // slash's own "CancellableStFrame", but the engine clamps the compensation so the window never opens before
+            // the bullet is Active (startup_frames + 1): Slash1 10 -> 6, Slash2 11 -> 7, Slash3 18 -> 16, Atk4 12 -> 12
+            // (its CancellableStFrame == startup_frames, so the compensation is fully clamped and adds nothing); tuned in-game.
             var BladeGirlSliding = underlying[PbPrimitivesOverride.BladeGirlSlidingId];
             BladeGirlSliding.CancellableStFramesCompensation = 8;
+            BladeGirlSliding.Hits[0].DodgeableEdFrame = 8; // dodge window [0, 8) = startup 4 + first 4 active frames
             // "CrouchAtk1" -> currCrouching == true.
             BladeGirlCrouchSlash1Hit1.CancellableEdFrame = BladeGirlCrouchSlash1Hit1.StartupFrames + BladeGirlCrouchSlash1Hit1.ActiveFrames + BladeGirlCrouchSlash1Hit1.CooldownFrames + 1; // 5 + 12 + 4 + 1
             BladeGirlCrouchSlash1Hit1.UpsertCancelTransit(
@@ -757,7 +761,7 @@ namespace JoltCSharp {
                 HitStunFrames = PbPrimitivesOverride.MAGIC_RDF_CNT_INFINITE,
                 HitInvincibleFrames = 90,
                 BlockStunFrames = 60,
-                Damage = 30,
+                Damage = 60,
                 PushbackVelX = 4.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 PushbackVelY = 8.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 SelfLockVelX = noLockVel,
@@ -820,7 +824,7 @@ namespace JoltCSharp {
                 CooldownFrames = 0,
                 HitStunFrames = 24,
                 BlockStunFrames = 20,
-                Damage = 32,
+                Damage = 20,
                 PushbackVelX = 2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 PushbackVelY = 2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 SelfLockVelX = 0.8f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
@@ -871,7 +875,7 @@ namespace JoltCSharp {
               encoded with currEffInAir=false even though the Demon is physically off the ground.
               Atk5 frames138..143 are its wind-up/rise animation; frame144 is the held apex pose.
             - Descending (1055, Atk7): starts on that apex transition. Startup0 and infinite Active, body
-              hitbox 44x42 at +22 px, 30 damage, downward SelfLockVel applied immediately. GroundImpact stamp
+              hitbox 44x42 at +22 px, 20 damage, downward SelfLockVel applied immediately. GroundImpact stamp
               is now its own hits[0] timeline; CooldownFrames40 ends on frames149..155 (667ms retimed tail).
               It retires and chains hits[1] LeapWave on landing. Atk7 frames144..155 are the descent+impact
               clip; frame144 (apex) is reused at the transition start.
@@ -890,7 +894,10 @@ namespace JoltCSharp {
             };
             var DemonFireSlimeLeapSlamAscendingHit = new BulletConfig(DemonFireSlimeLeapSlamBaseHit) {
                 StartupFrames = 36,
-                StartupInvincibleFrames = 36 + PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
+                // Startup-only i-frames. The old "36 + 1 second" grant turned every anti-bullet leap into a
+                // 1.6 s invulnerable window; because the leap is re-triggered whenever a bullet is in vision,
+                // the boss stayed invulnerable through the whole fight (damage was zeroed before HP/quota).
+                StartupInvincibleFrames = 36,
                 ActiveFrames = PbPrimitivesOverride.Instance.getUnderlying().MagicRdfCntInfinite,
                 CooldownFrames = 0,
                 HitStunFrames = 0,
@@ -930,7 +937,7 @@ namespace JoltCSharp {
                 CooldownFrames = 40,
                 HitStunFrames = 42,
                 BlockStunFrames = 30,
-                Damage = 60,
+                Damage = 20,
                 PushbackVelX = 2.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 PushbackVelY = 4.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS,
                 SelfLockVelX = 0f,
@@ -985,6 +992,7 @@ namespace JoltCSharp {
             RedRidinghood clips are longer, so their tail is not reached before the state ends.
             */
             var BladeGirlAirDashing = underlying[PbPrimitivesOverride.BladeGirlAirDashingId];
+            BladeGirlAirDashing.Hits[0].DodgeableEdFrame = 8; // dodge window [0, 8) = startup 4 + first 4 active frames
             var RedRidinghoodSliding = new Skill(BladeGirlSliding) {
                 Id = RedRidinghoodSlidingId,
                 RecoveryFrames = 21,
@@ -993,6 +1001,7 @@ namespace JoltCSharp {
                 CancellableStFramesCompensation = 0,
             };
             RedRidinghoodSliding.Hits[0].CancelTransit.Clear();
+            RedRidinghoodSliding.Hits[0].DodgeableEdFrame = 8; // inherited from BladeGirlSliding; explicit for clarity
             underlying.Add(RedRidinghoodSliding.Id, RedRidinghoodSliding);
             var RedRidinghoodInAirDashing = new Skill(BladeGirlAirDashing) {
                 Id = RedRidinghoodInAirDashingId,
@@ -1000,6 +1009,7 @@ namespace JoltCSharp {
                 RecoveryFramesOnBlock = 21,
                 RecoveryFramesOnHit = 21,
             };
+            RedRidinghoodInAirDashing.Hits[0].DodgeableEdFrame = 8; // inherited from BladeGirlAirDashing; explicit for clarity
             underlying.Add(RedRidinghoodInAirDashing.Id, RedRidinghoodInAirDashing);
             var RedRidinghoodDashing = new Skill(BladeGirlAirDashing) {
                 Id = RedRidinghoodDashingId,
@@ -1010,6 +1020,7 @@ namespace JoltCSharp {
                 AirDashQuotaDelta = 0,
             };
             var RedRidinghoodDashingHit1 = RedRidinghoodDashing.Hits[0];
+            RedRidinghoodDashingHit1.DodgeableEdFrame = 8; // inherited from BladeGirlAirDashing; explicit for clarity
             RedRidinghoodDashingHit1.SelfLockVelX = 4.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             RedRidinghoodDashingHit1.SelfLockVelY = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel;
             RedRidinghoodDashingHit1.SelfLockVelYWhenFlying = PbPrimitivesOverride.Instance.getUnderlying().NoLockVel;
@@ -1081,11 +1092,13 @@ namespace JoltCSharp {
             // One plain assignment per skill: each of these five bullets is its own "BulletConfig" (they only inherit the
             // base values by value-copy in "PbSkills"), so chaining through "HunterPistolHit1.FireballEmitSfxName" here
             // would be an extra indirection, not a shared field.
-            HunterPistolHit1.FireballEmitSfxName = "gen_00_compensated";
-            HunterPistolAirHit1.FireballEmitSfxName = "gen_00_compensated";
-            HunterPistolWallHit1.FireballEmitSfxName = "gen_00_compensated";
-            HunterPistolWalkingHit1.FireballEmitSfxName = "gen_00_compensated";
-            HunterPistolCrouchHit1.FireballEmitSfxName = "gen_00_compensated";
+            // Play the raw gen_00 asset: the "_compensated" copy strips 1.5-8 kHz for a bright endpoint and
+            // audibly dulls the shot on the current path.
+            HunterPistolHit1.FireballEmitSfxName = "gen_00";
+            HunterPistolAirHit1.FireballEmitSfxName = "gen_00";
+            HunterPistolWallHit1.FireballEmitSfxName = "gen_00";
+            HunterPistolWalkingHit1.FireballEmitSfxName = "gen_00";
+            HunterPistolCrouchHit1.FireballEmitSfxName = "gen_00";
             // [NOTE] "HunterChargedPistol*" is deliberately untouched here: the charged skill and its bullet keep
             RedRidinghoodGroundPistol1Hit1.Speed = 9.0f * PbPrimitivesOverride.BATTLE_DYNAMICS_FPS;
             RedRidinghoodGroundPistol1Hit1.AirLinearDamping = 0.5f;
@@ -1285,6 +1298,10 @@ namespace JoltCSharp {
             HunterPistolCrouch.RecoveryFrames = HunterPistolCrouchHit1.StartupFrames + HunterPistolCrouchHit1.CooldownFrames;
             HunterPistolCrouch.RecoveryFramesOnBlock = HunterPistolCrouch.RecoveryFrames;
             HunterPistolCrouch.RecoveryFramesOnHit = HunterPistolCrouch.RecoveryFrames;
+            // [BountyHunter] Slide through enemies: omit soft pushback during the slide (single-hit Melee).
+            var BountyhunterSliding = underlying[PbPrimitivesOverride.HunterSlidingId];
+            BountyhunterSliding.Hits[0].OmitSoftPushback = true;
+            BountyhunterSliding.Hits[0].DodgeableEdFrame = 8; // dodge window [0, 8) = startup 4 + first 4 active frames
             /*
             [Policeman1] Keep HunterPistol's quick 4-rdf draw and 6-rdf round tail, but hold the officer in
             recovery for 50 rdf from cast (5/6 second at 60 Hz); one shot every 10 rdf was too oppressive.

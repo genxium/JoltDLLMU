@@ -17931,6 +17931,7 @@ bool runTestCase84(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
     const int expectedExplosionDamage = skillConfigIt->second.hits(1).damage();
     const TrapConfig& powderBucketConfig = trapConfigIt->second;
     ok = powderBucketConfig.destructible()
+        && 30 == powderBucketConfig.hp()
         && powderBucketConfig.blow_up()
         && explosionSkillId == powderBucketConfig.death_explosion_skill_id()
         && 2 == powderBucketConfig.death_explosion_skill_hit()
@@ -18050,7 +18051,103 @@ bool runTestCase84(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
                   << std::endl;
         exit(1);
     }
-    std::cout << "Passed TestCase84: destroyable PowderBucket emits BlackThrower1TimedBomb hit 2 once at its death pose" << std::endl << std::endl;
+
+    /*
+    A sustained piercing bullet must not permanently fill the trap's five BulletImmuneRecord slots.
+    Trap immune records have to age and compact like a character's; otherwise the next piercing
+    bullet is rejected by the capacity guard and the bucket can never take the remaining damage.
+    */
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    Skill* timedBombSkill = nullptr;
+    for (auto& kv : *mutableConfigs->mutable_skill_configs()) {
+        if (1027 == kv.first) {
+            timedBombSkill = &kv.second;
+            break;
+        }
+    }
+    BulletConfig savedHit2;
+    if (nullptr != timedBombSkill && 2 <= timedBombSkill->hits_size()) {
+        savedHit2 = timedBombSkill->hits(1);
+        BulletConfig* mutableHit2 = timedBombSkill->mutable_hits(1);
+        mutableHit2->set_damage(10);
+        mutableHit2->set_remains_upon_hit(true);
+        mutableHit2->set_active_frames(200);
+        mutableHit2->set_hit_stun_frames(20);
+    } else {
+        ok = false;
+    }
+
+    if (ok) {
+        WsReq* secondMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        auto* secondStartRdf = mockPowderBucketTestStartRdf(theAllocator);
+        TestHelper::AddHullsToWsReq(secondMapData, hulls, std::vector<bool>(hulls.size(), true), std::vector<bool>(hulls.size(), false));
+        secondMapData->set_allocated_self_parsed_rdf(secondStartRdf);
+        auto* secondTrapConfig = secondMapData->add_trap_config_from_tile_list();
+        secondTrapConfig->set_id(secondStartRdf->dynamic_traps(0).id());
+        secondTrapConfig->set_tpt(powderBucketTpt);
+        secondTrapConfig->set_box_half_size_x(16.f);
+        secondTrapConfig->set_box_half_size_y(16.f);
+        secondTrapConfig->set_init_x(secondStartRdf->dynamic_traps(0).x());
+        secondTrapConfig->set_init_y(secondStartRdf->dynamic_traps(0).y());
+        secondTrapConfig->set_init_q_w(1);
+
+        reusedBattle->ResetStartRdf(secondMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+        const int secondStartRdfId = globalPrimitiveConsts->starting_render_frame_id();
+        bool sawHp20 = false, sawHp10 = false, sawHp0 = false;
+        int deathRdfId = -1;
+        int maxBirCount = 0;
+        for (int step = 0; step < 90 && ok; ++step) {
+            const int rdfId = secondStartRdfId + step;
+            int newChaserRdfId = 0;
+            if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) {
+                ok = false;
+                break;
+            }
+            FRONTEND_Step(reusedBattle);
+            auto* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+            if (nullptr == rdf) {
+                ok = false;
+                break;
+            }
+            bool bucketStillAlive = false;
+            for (int i = 0; i < rdf->dynamic_trap_count(); ++i) {
+                const auto& tp = rdf->dynamic_traps(i);
+                if (tp.id() != trapId) continue;
+                if (0 == tp.hp()) sawHp0 = true;
+                if (TrapState::TpDead == tp.trap_state()) {
+                    if (0 > deathRdfId) deathRdfId = rdfId;
+                } else {
+                    bucketStillAlive = true;
+                    if (20 == tp.hp()) sawHp20 = true;
+                    if (10 == tp.hp()) sawHp10 = true;
+                    if (0 < tp.bir_count() && tp.bir_count() > maxBirCount) maxBirCount = tp.bir_count();
+                }
+            }
+            if (!bucketStillAlive && 0 > deathRdfId) {
+                // The bucket can disappear only after living out TpDead; its hp==0 frame was still alive
+                // in the returned frames above, so this branch is just a conservative state fallback.
+                deathRdfId = rdfId;
+            }
+        }
+        ok = ok && sawHp20 && sawHp10 && sawHp0 && 0 <= deathRdfId;
+        if (!ok) {
+            std::cerr << "Failed TestCase84 piercingHit: sawHp20=" << sawHp20
+                      << " sawHp10=" << sawHp10
+                      << " sawHp0=" << sawHp0
+                      << " deathRdfId=" << deathRdfId
+                      << " maxBirCount=" << maxBirCount << std::endl;
+        }
+    }
+
+    if (nullptr != timedBombSkill && 2 <= timedBombSkill->hits_size()) {
+        timedBombSkill->mutable_hits(1)->CopyFrom(savedHit2);
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!ok) {
+        exit(1);
+    }
+    std::cout << "Passed TestCase84: destroyable PowderBucket (hp 30) emits BlackThrower1TimedBomb hit 2 once at death, and trap immune records expire" << std::endl << std::endl;
     return true;
 }
 
@@ -19573,7 +19670,7 @@ static void installDemonFireSlimeTestConfig() {
     ascending.clear_hits();
     BulletConfig* ascHit = ascending.add_hits();
     ascHit->set_startup_frames(36);
-    ascHit->set_startup_invincible_frames(36 + battleFps);
+    ascHit->set_startup_invincible_frames(36); // matches the shipped config: startup-only, no extra 1 s grant
     ascHit->set_active_frames(magicInfinite);
     ascHit->set_cooldown_frames(0);
     ascHit->set_hit_stun_frames(0);
@@ -19627,7 +19724,7 @@ static void installDemonFireSlimeTestConfig() {
     descHit->set_b_type(BulletType::Melee);
     descHit->set_mh_type(MultiHitType::None); // The test skips the GroundImpact -> LeapWave chain.
     descHit->set_remains_upon_hit(true);
-    descHit->set_ground_impact_melee_collision(false);
+    descHit->set_ground_impact_melee_collision(true); // landing hands over to the 40-rdf cooldown and returns to Idle1
     descHit->set_delay_self_vel_to_active(true);
     descHit->set_no_hit_anim(false);
     descHit->set_hit_anim_rdf_cnt(45);
@@ -19738,6 +19835,9 @@ struct DemonBulletVisionResult {
     bool sawTestBullet = false;
     float bulletXAtFirstStep = 0.0f;
     float bulletYAtFirstStep = 0.0f;
+    bool sawFacingLeftAfterLeap = false;
+    bool sawChaseLeftCueAfterLeap = false;
+    float finalNpcX = 0.0f;
 };
 
 static DemonBulletVisionResult runDemonBulletVisionCase(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator, const float playerX, const uint32_t bulletSkillId, const float bulletX, const float bulletVelX) {
@@ -19749,7 +19849,7 @@ static DemonBulletVisionResult runDemonBulletVisionCase(FrontendBattle* reusedBa
     reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
 
     const int startRdfId = globalPrimitiveConsts->starting_render_frame_id();
-    const int maxStep = 120;
+    const int maxStep = 160;
     int newChaserRdfId = 0;
     for (int step = 0; step <= maxStep; step++) {
         if (!FRONTEND_UpsertSelfCmd(reusedBattle, 0, &newChaserRdfId)) {
@@ -19799,9 +19899,16 @@ static DemonBulletVisionResult runDemonBulletVisionCase(FrontendBattle* reusedBa
         if (0 > res.firstAtk7Step && CharacterState::Atk7 == chd.ch_state()) {
             res.firstAtk7Step = step;
         }
-        if (0 <= res.firstAtk5Step && 0 <= res.firstAtk7Step) {
-            break;
+        if (0 <= res.firstAtk5Step) {
+            // After the counter leap starts, the bullet's offender is remembered as the revenge target:
+            // the demon should face it and walk toward it (left here, since every offender sits at x < 0).
+            Quat facingQ;
+            Vec3 facingV;
+            BaseBattleCollisionFilter::calcChdFacing(chd, facingQ, facingV);
+            if (0 > facingV.GetX()) res.sawFacingLeftAfterLeap = true;
+            if (0 > decoded.dx()) res.sawChaseLeftCueAfterLeap = true;
         }
+        res.finalNpcX = chd.x();
     }
     return res;
 }
@@ -19819,22 +19926,24 @@ bool runTestCase100(FrontendBattle* reusedBattle, std::vector<std::vector<float>
         bool expectLeap;
         bool expectDescend;
         bool expectLockOn;
+        bool expectTurnLeftAfterLeap;
     };
     const Phase phases[] = {
-        // No target at all (player outside vision), receding projectile in vision: only the new path can trigger.
-        { "inVisionRecedingNoTarget", -400.0f, kDemonTestProjectileSkillId, 40.0f, +360.0f, true, true, false },
+        // No target at all (player outside vision), receding projectile in vision: the new path triggers the
+        // leap and remembers the bullet's offender as the revenge target, so the demon locks on/faces it.
+        { "inVisionRecedingNoTarget", -400.0f, kDemonTestProjectileSkillId, 40.0f, +360.0f, true, true, true, true },
         // Target behind the facing direction, approaching projectile in vision: the old path needs a front target.
-        { "inVisionApproachingTargetBehind", -100.0f, kDemonTestProjectileSkillId, 40.0f, -360.0f, true, true, true },
+        { "inVisionApproachingTargetBehind", -100.0f, kDemonTestProjectileSkillId, 40.0f, -360.0f, true, true, true, true },
         // Projectile out of the boss's forward vision cone (the cone reaches about x=-112 behind the boss).
-        { "outsideVisionNoTrigger", -100.0f, kDemonTestProjectileSkillId, -300.0f, -360.0f, false, false, true },
+        { "outsideVisionNoTrigger", -100.0f, kDemonTestProjectileSkillId, -300.0f, -360.0f, false, false, true, false },
         // TerrainMelee bullets are excluded even when they sit inside the vision cone.
-        { "terrainMeleeExcluded", 40.0f, kDemonTestTerrainSkillId, 40.0f, +360.0f, false, false, true },
+        { "terrainMeleeExcluded", 40.0f, kDemonTestTerrainSkillId, 40.0f, +360.0f, false, false, true, false },
         // Melee swings are excluded; the player stands in front so the attached melee body stays in vision.
-        { "meleeExcluded", 40.0f, kDemonTestMeleeSkillId, 40.0f, +360.0f, false, false, true },
+        { "meleeExcluded", 40.0f, kDemonTestMeleeSkillId, 40.0f, +360.0f, false, false, true, false },
         // Summon carriers never register a body or qualify as counterable bullets.
-        { "summonExcluded", -100.0f, kDemonTestSummonSkillId, 40.0f, +360.0f, false, false, true },
+        { "summonExcluded", -100.0f, kDemonTestSummonSkillId, 40.0f, +360.0f, false, false, true, false },
         // Live target locked in front plus an approaching projectile: the original path plus apex cancel still work.
-        { "frontTargetApproaching", 40.0f, kDemonTestProjectileSkillId, 80.0f, -360.0f, true, true, true },
+        { "frontTargetApproaching", 40.0f, kDemonTestProjectileSkillId, 80.0f, -360.0f, true, true, true, false },
     };
     for (const Phase& phase : phases) {
         DemonBulletVisionResult res = runDemonBulletVisionCase(reusedBattle, hulls, inSingleJoinIndex, theAllocator, phase.playerX, phase.bulletSkillId, phase.bulletX, phase.bulletVelX);
@@ -19844,12 +19953,16 @@ bool runTestCase100(FrontendBattle* reusedBattle, std::vector<std::vector<float>
         const bool phasePassed = (phase.expectLeap == leaped) && (phase.expectDescend == descended)
             && res.sawTestBullet
             && (phase.expectLockOn == res.sawLockOn)
+            && (phase.expectTurnLeftAfterLeap == (res.sawFacingLeftAfterLeap && res.sawChaseLeftCueAfterLeap))
             && (!phase.expectLeap || ((0.0f < res.launchVelY && res.launchVelY <= 5.4f * globalPrimitiveConsts->battle_dynamics_fps() + 1.0f) && bulletHeadingMatched));
         std::cout << "TestCase100/" << phase.name
                   << ": leapCueStep=" << res.firstLeapCueStep << ", atk5Step=" << res.firstAtk5Step
                   << ", atk7Step=" << res.firstAtk7Step << ", launchVelY=" << res.launchVelY
                   << ", bulletVelXAtLeapCue=" << res.bulletVelXAtLeapCue << ", sawLockOn=" << res.sawLockOn
                   << ", sawTestBullet=" << res.sawTestBullet
+                  << ", sawFacingLeftAfterLeap=" << res.sawFacingLeftAfterLeap
+                  << ", sawChaseLeftCueAfterLeap=" << res.sawChaseLeftCueAfterLeap
+                  << ", finalNpcX=" << res.finalNpcX
                   << ", bulletAtStep1=(" << res.bulletXAtFirstStep << "," << res.bulletYAtFirstStep << ")"
                   << ", RESULT=" << (phasePassed ? "PASS" : "FAIL") << std::endl;
         allPassed = allPassed && phasePassed;
@@ -20293,6 +20406,1155 @@ bool runPeerInactiveStateApiTestCase(void* battle) {
     std::cout << "Passed TestCase104: peer inactive mask/reason transitions, invalid inputs, ClearAll and Clear() reset" << std::endl << std::endl;
     return true;
 }
+
+RenderFrame* mockAdhocPickupStartRdf(google::protobuf::Arena* theAllocator, const uint32_t pickupType, const int pickupCnt) {
+    auto* startRdf = mockAdhocBombStartRdf(theAllocator);
+    const float playerX = 0.0f;
+    const float playerY = 110.0f;
+    for (int i = 0; i < pickupCnt; i++) {
+        auto* pk = startRdf->mutable_pickables(i);
+        pk->Clear();
+        pk->set_id(static_cast<uint32_t>(i + 1));
+        pk->set_pickup_type(pickupType);
+        pk->set_pk_state(PickableState::PIdle);
+        pk->set_frames_in_pk_state(0);
+        pk->set_x(playerX);
+        pk->set_y(playerY);
+        pk->set_z(0);
+        pk->set_vel_x(0);
+        pk->set_vel_y(0);
+        pk->set_vel_z(0);
+        pk->set_remaining_lifetime_rdf_count(globalPrimitiveConsts->magic_rdf_cnt_infinite());
+        pk->set_remaining_recur_quota(1);
+        pk->set_picker_ud(0);
+    }
+    startRdf->set_pickable_count(pickupCnt);
+    startRdf->set_pickable_id_counter(static_cast<uint32_t>(pickupCnt + 1));
+    return startRdf;
+}
+
+bool runTestCase105(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    /*
+    [TESTCASE] Adhoc pickup inventory (Bomb/FreezerBomb in slot 0) is run-scoped progress: the respawn refill must keep
+    the stack, its adhoc skill id and its "ivs_count" coverage across one or more deaths, while still resetting the
+    configured magazine/super gauge and keeping the skill-tree claims (double jump) intact. A fresh run
+    ("ResetStartRdf") must wipe the adhoc inventory again, so a level restart/save never carries it.
+    */
+    reloadNativeConfigBaseline();
+    bool ok = true;
+    auto check = [&ok](const bool cond, const std::string& what) {
+        if (!cond) {
+            std::cerr << "TestCase105/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+    // [REMINDER] Scan by iteration (like the Bomb lookup in TestCase54): a "find" on the DLL-owned
+    // "globalConfigConsts->pickable_configs()" map from the test exe is unreliable across the DLL boundary.
+    auto pickableAdhocSkillId = [](const uint32_t pickupType) -> uint32_t {
+        for (const auto& kv : globalConfigConsts->pickable_configs()) {
+            if (pickupType == kv.first) {
+                return (kv.second.has_grants_adhoc_skill_id() ? kv.second.grants_adhoc_skill_id() : 0u);
+            }
+        }
+        return 0u;
+    };
+    const uint32_t bombPickupType = globalPrimitiveConsts->pkts().bomb();
+    const uint32_t freezerPickupType = globalPrimitiveConsts->pkts().freezer_bomb();
+    const uint32_t bombSkillId = pickableAdhocSkillId(bombPickupType);
+    const uint32_t freezerSkillId = pickableAdhocSkillId(freezerPickupType);
+    const uint32_t noSkillId = globalPrimitiveConsts->no_skill();
+    const uint64_t airJumpClaimMask = globalPrimitiveConsts->air_jump_quota_claim_mask();
+    // Local copy for the test-exe-side config read: direct map lookups on the DLL-owned global config are unreliable.
+    const auto characterConfigsCopy = globalConfigConsts->character_configs();
+    if (0 == bombSkillId || 0 == freezerSkillId || bombSkillId == freezerSkillId || 0 == airJumpClaimMask) {
+        std::cerr << "TestCase105/CANNOT RUN: bombSkillId=" << bombSkillId << ", freezerSkillId=" << freezerSkillId
+                  << ", airJumpClaimMask=" << airJumpClaimMask << std::endl;
+        exit(1);
+    }
+    const int fps = globalPrimitiveConsts->battle_dynamics_fps();
+    const int dyingFrames = globalPrimitiveConsts->dying_frames_to_recover();
+    const uint64_t cBtnDOnly = 128; // "encodeInput(0, 0, 0,0,0, 1, 0,0,0,0)": BtnD level only
+    std::vector<std::vector<float>> wideFloor = {
+        { -2000, 0, -2000, 100, 2000, 100, 2000, 0 }
+    };
+
+    int newChaserRdfId = 0;
+    auto stepFrame = [&](const uint64_t inSingleInput) -> RenderFrame* {
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, inSingleInput, &newChaserRdfId)) {
+            std::cerr << "TestCase105/Failed to inject cmd" << std::endl;
+            exit(1);
+        }
+        FRONTEND_Step(reusedBattle);
+        RenderFrame* rdf = reusedBattle->rdfBuffer.GetLast();
+        if (nullptr == rdf || 0 >= rdf->players_size()) {
+            std::cerr << "TestCase105/Missing latest render frame" << std::endl;
+            exit(1);
+        }
+        return rdf;
+    };
+    auto resetRun = [&](const uint32_t pickupType, const int pickupCnt, const bool staleAdhocOnStart) -> RenderFrame* {
+        // [REMINDER] Tear down the previous phase in the order every multi-phase test uses:
+        // "theAllocator->Reset()" BEFORE "reusedBattle->Clear()".
+        theAllocator->Reset();
+        reusedBattle->Clear();
+        WsReq* mapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        RenderFrame* startRdf = mockAdhocPickupStartRdf(theAllocator, pickupType, pickupCnt);
+        if (staleAdhocOnStart) {
+            // Simulates a start rdf/save that still carries an adhoc slot: "ResetStartRdf" must rebuild from config.
+            auto* startChd = startRdf->mutable_players(0)->mutable_chd();
+            while (startChd->inventory_slots_size() < 1) startChd->add_inventory_slots();
+            startChd->set_ivs_count(1);
+            InventorySlot* startSlot = startChd->mutable_inventory_slots(0);
+            startSlot->set_stock_type(InventorySlotStockType::QuotaIv);
+            startSlot->set_quota(99);
+            startSlot->set_adhoc_skill_id(bombSkillId);
+        }
+        TestHelper::AddHullsToWsReq(mapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+        mapData->set_allocated_self_parsed_rdf(startRdf);
+        seedAirMobilityClaims(mapData, /*airJump=*/true, /*airDash=*/false);
+        reusedBattle->ResetStartRdf(mapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+        newChaserRdfId = 0;
+        return reusedBattle->rdfBuffer.GetLast();
+    };
+    auto settleOnGround = [&](const char* what) {
+        bool grounded = false;
+        for (int i = 0; i < 2 * fps && !grounded; i++) {
+            grounded = (0 != stepFrame(0)->players(0).chd().ground_ud());
+        }
+        check(grounded, what);
+        for (int i = 0; i < 8; i++) stepFrame(0);
+    };
+    auto castAdhocAndWait = [&](const uint32_t expectedSkillId, const int expectedQuotaAfter, const uint32_t expectedAdhocAfter, const std::string& what) {
+        // Hold BtnD across render frames until the cast registers; a one-render-frame pulse can be swallowed.
+        int castRdfId = -1;
+        for (int i = 0; i < 2 * fps && 0 > castRdfId; i++) {
+            RenderFrame* rdf = stepFrame(cBtnDOnly);
+            const CharacterDownsync& chd = rdf->players(0).chd();
+            if (expectedSkillId == chd.active_skill_id() && CharacterState::AdhocBomb == chd.ch_state()) {
+                castRdfId = rdf->id();
+                check(expectedQuotaAfter == static_cast<int>(chd.inventory_slots(0).quota()), what + ": the cast decrements the restored adhoc stack");
+                check(expectedAdhocAfter == chd.inventory_slots(0).adhoc_skill_id(), what + ": the adhoc id stays until the stack is empty");
+            }
+        }
+        check(0 < castRdfId, what + ": the restored slot starts its AdhocBomb cast");
+        for (int i = 0; i < 3 * fps; i++) {
+            RenderFrame* rdf = stepFrame(0);
+            const CharacterDownsync& chd = rdf->players(0).chd();
+            if (CharacterState::AdhocBomb != chd.ch_state() && 0 == chd.frames_to_recover() && 0 != chd.ground_ud()) break;
+        }
+    };
+    auto dieAndRevive = [&](const int expectedQuota, const uint32_t expectedAdhocSkill, const int spentMagQuota, const int spentGaugeQuota, const int baseMagQuota, const int baseGaugeQuota, const std::string& what, int& outDyingRdfId, int& outRevivedRdfId) {
+        RenderFrame* latest = reusedBattle->rdfBuffer.GetLast();
+        auto* latestChd = latest->mutable_players(0)->mutable_chd();
+        latestChd->set_hp(0);
+        latestChd->set_ch_state(CharacterState::Idle1);
+        latestChd->set_frames_in_ch_state(0);
+        latestChd->set_frames_to_recover(0);
+        latestChd->set_frames_invincible(0);
+        latestChd->set_vel_x(0);
+        latestChd->set_vel_y(0);
+        if (latestChd->has_atk1_magazine()) latestChd->mutable_atk1_magazine()->set_quota(spentMagQuota);
+        if (latestChd->has_super_atk_gauge()) latestChd->mutable_super_atk_gauge()->set_quota(spentGaugeQuota);
+        outDyingRdfId = -1;
+        outRevivedRdfId = -1;
+        const int maxWait = 3 * (dyingFrames + 2) + 60;
+        for (int i = 0; i < maxWait && 0 > outRevivedRdfId; i++) {
+            RenderFrame* rdf = stepFrame(0);
+            const CharacterDownsync& chd = rdf->players(0).chd();
+            if (0 > outDyingRdfId) {
+                if (CharacterState::Dying == chd.ch_state()) {
+                    outDyingRdfId = rdf->id();
+                    check(0 == chd.hp(), what + ": Dying carries hp 0");
+                    check(0 < chd.inventory_slots_size() && expectedAdhocSkill == chd.inventory_slots(0).adhoc_skill_id() && expectedQuota == static_cast<int>(chd.inventory_slots(0).quota()), what + ": the adhoc stack is intact while Dying");
+                }
+                continue;
+            }
+            if (CharacterState::Dying != chd.ch_state() && 0 < chd.hp()) {
+                outRevivedRdfId = rdf->id();
+                check(CharacterState::Idle1 == chd.ch_state(), what + ": revival enters Idle1");
+                check(1 == chd.ivs_count(), what + ": revival keeps the logical slot count at 1");
+                check(0 < chd.inventory_slots_size() && InventorySlotStockType::QuotaIv == chd.inventory_slots(0).stock_type(), what + ": the revived slot keeps its configured QuotaIv shape");
+                check(expectedAdhocSkill == chd.inventory_slots(0).adhoc_skill_id(), what + ": the adhoc skill id survives death/revival");
+                check(expectedQuota == static_cast<int>(chd.inventory_slots(0).quota()), what + ": the adhoc quota survives death/revival");
+                check(baseMagQuota == static_cast<int>(chd.atk1_magazine().quota()), what + ": revival still resets atk1_magazine to its configured quota");
+                check(baseGaugeQuota == static_cast<int>(chd.super_atk_gauge().quota()), what + ": revival still resets super_atk_gauge to its configured quota");
+                check((chd.skill_tree_state() & airJumpClaimMask) == airJumpClaimMask, what + ": the double-jump skill-tree claim survives death/revival");
+                auto ccIt = characterConfigsCopy.find(chd.species_id());
+                check(ccIt != characterConfigsCopy.end() && 1 == BaseBattle::resolveAirJumpQuotaCap(&ccIt->second, chd.skill_tree_state()), what + ": the double-jump quota cap still resolves after revival");
+            }
+        }
+        check(0 < outDyingRdfId, what + ": observed the Dying state");
+        check(0 < outRevivedRdfId, what + ": observed revival");
+    };
+
+    /*
+    Phase A: three Bomb pickups stack to quota 3; four deaths; the restored stack is consumed one cast at a time
+    (3 -> 2 -> 1 -> 0) between deaths. The spent magazine/gauge values are written just before each death so the
+    revival frame proves they reset to the configured baseline while the adhoc stack survives.
+    */
+    {
+        RenderFrame* startFrame = resetRun(bombPickupType, 3, false);
+        const CharacterDownsync& startChd = startFrame->players(0).chd();
+        check(startChd.has_atk1_magazine() && 0 < startChd.atk1_magazine().quota(), "BountyHunter starts with a configured atk1 magazine");
+        check(startChd.has_super_atk_gauge(), "BountyHunter starts with a configured super gauge");
+        check(1 == startChd.ivs_count(), "a fresh run has exactly the configured bomb slot");
+        check(0 < startChd.inventory_slots_size() && noSkillId == startChd.inventory_slots(0).adhoc_skill_id(), "a fresh run starts without an adhoc item");
+        const int baseMagQuota = static_cast<int>(startChd.atk1_magazine().quota());
+        const int baseGaugeQuota = static_cast<int>(startChd.super_atk_gauge().quota());
+        const int spentMagQuota = (baseMagQuota > 3 ? baseMagQuota - 3 : 0);
+        // A "GaugedMagazineIv" gauge is filled during play and starts at 0, so any quota away from the baseline
+        // proves the revival reset (a nonzero spent value when the configured baseline is 0, and vice versa).
+        const int spentGaugeQuota = (baseGaugeQuota > 1 ? baseGaugeQuota - 1 : baseGaugeQuota + 2);
+
+        int pickRdfId = -1;
+        for (int i = 0; i < 2 * fps && 0 > pickRdfId; i++) {
+            const RenderFrame* rdf = stepFrame(0);
+            const CharacterDownsync& chd = rdf->players(0).chd();
+            if (0 < chd.inventory_slots_size() && bombSkillId == chd.inventory_slots(0).adhoc_skill_id() && 3 == static_cast<int>(chd.inventory_slots(0).quota())) {
+                pickRdfId = rdf->id();
+                check(InventorySlotStockType::QuotaIv == chd.inventory_slots(0).stock_type(), "the stacked Bomb slot is QuotaIv");
+                check(1 == chd.ivs_count(), "granting Bombs keeps the logical slot count at 1");
+            }
+        }
+        check(0 < pickRdfId, "three simultaneous Bomb pickups stack to quota 3 in slot 0");
+        settleOnGround("the player lands before the first death");
+
+        int dyingRdfId = -1, revivedRdfId = -1;
+        dieAndRevive(3, bombSkillId, spentMagQuota, spentGaugeQuota, baseMagQuota, baseGaugeQuota, "first death", dyingRdfId, revivedRdfId);
+        std::cout << "TestCase105/first respawn at rdfId=" << revivedRdfId << " (Dying @" << dyingRdfId << "): bomb quota=3, magazine " << spentMagQuota << "->" << baseMagQuota << ", gauge " << spentGaugeQuota << "->" << baseGaugeQuota << std::endl;
+        settleOnGround("the player lands after the first revival");
+        castAdhocAndWait(bombSkillId, 2, bombSkillId, "first post-revival Bomb cast");
+        settleOnGround("the player lands after the first post-revival cast");
+
+        dieAndRevive(2, bombSkillId, spentMagQuota, spentGaugeQuota, baseMagQuota, baseGaugeQuota, "second death", dyingRdfId, revivedRdfId);
+        std::cout << "TestCase105/second respawn at rdfId=" << revivedRdfId << ": bomb quota=2" << std::endl;
+        settleOnGround("the player lands after the second revival");
+        castAdhocAndWait(bombSkillId, 1, bombSkillId, "second post-revival Bomb cast");
+        settleOnGround("the player lands after the second post-revival cast");
+
+        dieAndRevive(1, bombSkillId, spentMagQuota, spentGaugeQuota, baseMagQuota, baseGaugeQuota, "third death", dyingRdfId, revivedRdfId);
+        std::cout << "TestCase105/third respawn at rdfId=" << revivedRdfId << ": bomb quota=1" << std::endl;
+        settleOnGround("the player lands after the third revival");
+        castAdhocAndWait(bombSkillId, 0, noSkillId, "third post-revival Bomb cast");
+        settleOnGround("the player lands after the last Bomb was consumed");
+
+        dieAndRevive(0, noSkillId, spentMagQuota, spentGaugeQuota, baseMagQuota, baseGaugeQuota, "fourth death (empty slot)", dyingRdfId, revivedRdfId);
+        std::cout << "TestCase105/fourth respawn at rdfId=" << revivedRdfId << ": empty slot stays empty" << std::endl;
+    }
+
+    /*
+    Phase B: a different adhoc skill (FreezerBomb) picked up in the same run survives its own death and can still be
+    cast after revival.
+    */
+    {
+        RenderFrame* startFrame = resetRun(freezerPickupType, 1, false);
+        const CharacterDownsync& startChd = startFrame->players(0).chd();
+        const int baseMagQuota = static_cast<int>(startChd.atk1_magazine().quota());
+        const int baseGaugeQuota = static_cast<int>(startChd.super_atk_gauge().quota());
+        const int spentMagQuota = (baseMagQuota > 3 ? baseMagQuota - 3 : 0);
+        const int spentGaugeQuota = (baseGaugeQuota > 1 ? baseGaugeQuota - 1 : baseGaugeQuota + 2);
+
+        int pickRdfId = -1;
+        for (int i = 0; i < 2 * fps && 0 > pickRdfId; i++) {
+            const RenderFrame* rdf = stepFrame(0);
+            const CharacterDownsync& chd = rdf->players(0).chd();
+            if (0 < chd.inventory_slots_size() && freezerSkillId == chd.inventory_slots(0).adhoc_skill_id() && 1 == static_cast<int>(chd.inventory_slots(0).quota())) {
+                pickRdfId = rdf->id();
+            }
+        }
+        check(0 < pickRdfId, "a FreezerBomb pickup grants its own adhoc skill with quota 1");
+        settleOnGround("the player lands before the FreezerBomb death");
+
+        int dyingRdfId = -1, revivedRdfId = -1;
+        dieAndRevive(1, freezerSkillId, spentMagQuota, spentGaugeQuota, baseMagQuota, baseGaugeQuota, "FreezerBomb death", dyingRdfId, revivedRdfId);
+        std::cout << "TestCase105/FreezerBomb respawn at rdfId=" << revivedRdfId << ": adhoc skill=" << freezerSkillId << " quota=1" << std::endl;
+        settleOnGround("the player lands after the FreezerBomb revival");
+        castAdhocAndWait(freezerSkillId, 0, noSkillId, "post-revival FreezerBomb cast");
+    }
+
+    /*
+    Phase C: a new run must wipe any adhoc inventory even when the start rdf/save still carries one.
+    */
+    {
+        RenderFrame* startFrame = resetRun(bombPickupType, 0, true);
+        const CharacterDownsync& startChd = startFrame->players(0).chd();
+        check(1 == startChd.ivs_count(), "a new run keeps the configured slot count (a stale adhoc slot does not extend ivs_count)");
+        check(0 < startChd.inventory_slots_size() && InventorySlotStockType::QuotaIv == startChd.inventory_slots(0).stock_type(), "a new run restores the configured QuotaIv slot");
+        check(0 == static_cast<int>(startChd.inventory_slots(0).quota()), "a new run resets the stack quota to the configured 0");
+        check(noSkillId == startChd.inventory_slots(0).adhoc_skill_id(), "a new run wipes a stale adhoc item (level restart/save does not carry it)");
+    }
+
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    if (!ok) {
+        std::cerr << "Failed TestCase105: run-scoped adhoc inventory survival across death/revival" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase105: adhoc inventory (Bomb stacks + FreezerBomb) survives repeated death/revival in the same run; magazine/gauge reset and double-jump claim remain intact; a new run wipes it" << std::endl << std::endl;
+    return true;
+}
+
+static void installComboContractSkill(uint32_t skillId, const Skill& baseSkill, BulletType hit0Type, MultiHitType hit0Mh, BulletType hit1Type, MultiHitType hit1Mh, int hit0ActiveFrames, float hit0Speed, float hit0OffsetX) {
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    Skill skill(baseSkill);
+    skill.set_id(skillId);
+    skill.set_mp_delta(0);
+    JPH_ASSERT(2 <= skill.hits_size());
+    BulletConfig& hit0 = *skill.mutable_hits(0);
+    hit0.set_b_type(hit0Type);
+    hit0.set_mh_type(hit0Mh);
+    hit0.set_startup_frames(0);
+    hit0.set_active_frames(hit0ActiveFrames);
+    hit0.set_cooldown_frames(30);
+    hit0.set_damage(10);
+    hit0.set_hit_stun_frames(10);
+    hit0.set_block_stun_frames(5);
+    hit0.set_hardness(10);
+    hit0.set_remains_upon_hit(false);
+    hit0.set_speed(hit0Speed);
+    hit0.set_simultaneous_multi_hit_cnt(0);
+    hit0.set_blow_up(false);
+    hit0.set_hitbox_half_size_x(10.0f);
+    hit0.set_hitbox_half_size_y(10.0f);
+    hit0.set_hitbox_offset_x(hit0OffsetX);
+    hit0.set_hitbox_offset_y(0.0f);
+    hit0.set_gravity_factor(0.0f);
+    hit0.clear_buff_config();
+
+    BulletConfig& hit1 = *skill.mutable_hits(1);
+    hit1.set_b_type(hit1Type);
+    hit1.set_mh_type(hit1Mh);
+    hit1.set_startup_frames(0);
+    hit1.set_active_frames(30);
+    hit1.set_cooldown_frames(0);
+    hit1.set_damage(1);
+    hit1.set_speed(0.0f);
+    hit1.set_simultaneous_multi_hit_cnt(0);
+    hit1.set_blow_up(false);
+    hit1.set_hitbox_half_size_x(10.0f);
+    hit1.set_hitbox_half_size_y(10.0f);
+    hit1.set_hitbox_offset_x(0.0f);
+    hit1.set_hitbox_offset_y(0.0f);
+    hit1.set_gravity_factor(0.0f);
+    hit1.clear_buff_config();
+
+    bool replaced = false;
+    for (auto& kv : *mutableConfigs->mutable_skill_configs()) {
+        if (kv.first == skillId) {
+            kv.second.CopyFrom(skill);
+            replaced = true;
+            break;
+        }
+    }
+    JPH_ASSERT(replaced);
+}
+
+static int countBulletsWithHit(const RenderFrame* rdf, uint32_t skillId, int activeSkillHit) {
+    int cnt = 0;
+    for (int i = 0; i < rdf->bullet_count(); ++i) {
+        const Bullet& bl = rdf->bullets(i);
+        if (bl.skill_id() == skillId && bl.active_skill_hit() == activeSkillHit) ++cnt;
+    }
+    return cnt;
+}
+
+bool runTestCase106(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase106/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // Acrobat1's PatternB already fires the ThunderBolt skill id; repoint that id to a two-hit combo
+    // so the exact same cast drives the bullet-chaining contract under test.
+    uint32_t comboSkillId = 0;
+    Skill baseSkill;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        const Skill& cand = kv.second;
+        if (3 == cand.hits_size()
+            && MultiHitType::FromVisionSeekOrDefault == cand.hits(0).mh_type()
+            && MultiHitType::FromPrevHitActual == cand.hits(1).mh_type()
+            && cand.hits(2).hopper_missile()) {
+            comboSkillId = kv.first;
+            baseSkill = cand;
+            break;
+        }
+    }
+    if (0 == comboSkillId) {
+        std::cerr << "TestCase106: ThunderBolt skill not found" << std::endl;
+        exit(1);
+    }
+
+    const uint64_t btnBCmd = APP_EncodeInput(0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    const int startingRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int castRdfId = startingRdfId + 10;
+    const std::vector<std::vector<float>> wideFloorStorage = { { -2000, 0, -2000, 100, 2000, 100, 2000, 0 } };
+    std::vector<std::vector<float>> wideFloor = wideFloorStorage;
+
+    auto runScenario = [&](BulletType hit0Type, MultiHitType mh, int activeFrames, float hit0OffsetX, bool expectSuccessor, const char* label) -> bool {
+        reloadNativeConfigBaseline();
+        installComboContractSkill(comboSkillId, baseSkill, hit0Type, mh, BulletType::MagicalFireball, MultiHitType::None, activeFrames, 360.0f, hit0OffsetX);
+        WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        RenderFrame* startRdf = mockThunderBoltStartRdf(theAllocator, true);
+        TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+        initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+        reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+        int newChaserRdfId = 0;
+        bool sawSuccessor = false;
+        for (int rdfId = startingRdfId; rdfId < castRdfId + 240; ++rdfId) {
+            const uint64_t input = (castRdfId == rdfId ? btnBCmd : 0);
+            if (!FRONTEND_UpsertSelfCmd(reusedBattle, input, &newChaserRdfId)) {
+                std::cerr << "TestCase106/" << label << ": UpsertSelfCmd failed at rdf=" << rdfId << std::endl;
+                exit(1);
+            }
+            FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+            FRONTEND_Step(reusedBattle);
+            const RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+            if (0 < countBulletsWithHit(rdf, comboSkillId, 2)) {
+                sawSuccessor = true;
+                break;
+            }
+        }
+        theAllocator->Reset();
+        reusedBattle->Clear();
+        return sawSuccessor == expectSuccessor;
+    };
+
+    check(runScenario(BulletType::MagicalFireball, MultiHitType::FromPrevHitAnyway, 120, 0.0f, true, "FireballAnyway"), "MagicalFireball x FromPrevHitAnyway spawns the successor on contact");
+    check(runScenario(BulletType::MagicalFireball, MultiHitType::None, 120, 0.0f, false, "FireballNone"), "MagicalFireball x None does not spawn a successor on contact");
+    check(runScenario(BulletType::MagicalFireball, MultiHitType::FromPrevHitActualOrActiveTimeUp, 3, 0.0f, true, "FireballActiveTimeUp"), "MagicalFireball x FromPrevHitActualOrActiveTimeUp spawns the successor on Active expiry");
+
+    check(runScenario(BulletType::MechanicalCartridge, MultiHitType::FromPrevHitAnyway, 120, 0.0f, true, "CartridgeAnyway"), "MechanicalCartridge x FromPrevHitAnyway spawns the successor on contact");
+    check(runScenario(BulletType::MechanicalCartridge, MultiHitType::None, 120, 0.0f, false, "CartridgeNone"), "MechanicalCartridge x None does not spawn a successor on contact");
+    check(runScenario(BulletType::MechanicalCartridge, MultiHitType::FromPrevHitActualOrActiveTimeUp, 3, 0.0f, true, "CartridgeActiveTimeUp"), "MechanicalCartridge x FromPrevHitActualOrActiveTimeUp spawns the successor on Active expiry");
+
+    check(runScenario(BulletType::MechanicalBouncerSpherical, MultiHitType::FromPrevHitAnyway, 120, 0.0f, true, "BouncerAnyway"), "MechanicalBouncerSpherical x FromPrevHitAnyway spawns the successor on character contact");
+    check(runScenario(BulletType::MechanicalBouncerSpherical, MultiHitType::None, 120, 0.0f, false, "BouncerNone"), "MechanicalBouncerSpherical x None does not spawn a successor on character contact");
+
+    check(runScenario(BulletType::Melee, MultiHitType::FromPrevHitActualOrActiveTimeUp, 120, 30.0f, true, "MeleeActiveTimeUpHit"), "Melee x FromPrevHitActualOrActiveTimeUp spawns the successor on contact");
+    check(runScenario(BulletType::Melee, MultiHitType::FromPrevHitActualOrActiveTimeUp, 3, 0.0f, true, "MeleeActiveTimeUpTimeout"), "Melee x FromPrevHitActualOrActiveTimeUp spawns the successor on Active expiry");
+
+    reloadNativeConfigBaseline();
+    if (!ok) {
+        std::cerr << "Failed TestCase106: projectile chaining contracts" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase106: MagicalFireball / MechanicalCartridge / MechanicalBouncerSpherical chain on contact (Anyway), do not chain without a trigger (None), and chain on Active expiry (ActualOrActiveTimeUp); Melee chains on contact and on Active expiry (ActualOrActiveTimeUp)" << std::endl << std::endl;
+    return true;
+}
+
+static void installElementalContractSkill(uint32_t skillId, const Skill& baseSkill, uint32_t elementalAttrs, int damage) {
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    Skill skill(baseSkill);
+    skill.set_id(skillId);
+    skill.set_mp_delta(0);
+    JPH_ASSERT(1 <= skill.hits_size());
+    BulletConfig& hit0 = *skill.mutable_hits(0);
+    hit0.set_b_type(BulletType::MagicalFireball);
+    hit0.set_mh_type(MultiHitType::None);
+    hit0.set_startup_frames(0);
+    hit0.set_active_frames(120);
+    hit0.set_cooldown_frames(30);
+    hit0.set_damage(damage);
+    hit0.set_hit_stun_frames(10);
+    hit0.set_block_stun_frames(5);
+    hit0.set_hardness(10);
+    hit0.set_remains_upon_hit(false);
+    hit0.set_speed(360.0f);
+    hit0.set_simultaneous_multi_hit_cnt(0);
+    hit0.set_blow_up(false);
+    hit0.set_elemental_attrs(elementalAttrs);
+    hit0.set_hitbox_half_size_x(10.0f);
+    hit0.set_hitbox_half_size_y(10.0f);
+    hit0.set_hitbox_offset_x(0.0f);
+    hit0.set_hitbox_offset_y(0.0f);
+    hit0.set_gravity_factor(0.0f);
+    hit0.clear_buff_config();
+    bool replaced = false;
+    for (auto& kv : *mutableConfigs->mutable_skill_configs()) {
+        if (kv.first == skillId) {
+            kv.second.CopyFrom(skill);
+            replaced = true;
+            break;
+        }
+    }
+    JPH_ASSERT(replaced);
+}
+
+bool runTestCase107(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase107/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    uint32_t comboSkillId = 0;
+    Skill baseSkill;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        const Skill& cand = kv.second;
+        if (3 == cand.hits_size()
+            && MultiHitType::FromVisionSeekOrDefault == cand.hits(0).mh_type()
+            && MultiHitType::FromPrevHitActual == cand.hits(1).mh_type()
+            && cand.hits(2).hopper_missile()) {
+            comboSkillId = kv.first;
+            baseSkill = cand;
+            break;
+        }
+    }
+    if (0 == comboSkillId) {
+        std::cerr << "TestCase107: ThunderBolt skill not found" << std::endl;
+        exit(1);
+    }
+
+    const uint32_t victimSpecies = globalPrimitiveConsts->ch_species().blacksaber1_test_no_vision();
+    const uint64_t btnBCmd = APP_EncodeInput(0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    const int startingRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int castRdfId = startingRdfId + 10;
+    const std::vector<std::vector<float>> wideFloorStorage = { { -2000, 0, -2000, 100, 2000, 100, 2000, 0 } };
+    std::vector<std::vector<float>> wideFloor = wideFloorStorage;
+
+    auto runElemental = [&](uint32_t weakness, uint32_t resistance, int expectedDamage, const char* label) -> bool {
+        reloadNativeConfigBaseline();
+        auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+        CharacterConfig* victimCc = nullptr;
+        for (auto& kv : *mutableConfigs->mutable_character_configs()) {
+            if (kv.first == victimSpecies) {
+                victimCc = &kv.second;
+                break;
+            }
+        }
+        JPH_ASSERT(nullptr != victimCc);
+        victimCc->set_ele_weakness(weakness);
+        victimCc->set_ele_resistance(resistance);
+        installElementalContractSkill(comboSkillId, baseSkill, 4 /*thunder*/, 20 /*damage*/);
+
+        WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+        RenderFrame* startRdf = mockThunderBoltStartRdf(theAllocator, true);
+        startRdf->mutable_npcs(0)->mutable_chd()->set_hp(200);
+        const int beforeHp = startRdf->npcs(0).chd().hp();
+        TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+        initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+        reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+        int newChaserRdfId = 0;
+        int afterHp = beforeHp;
+        for (int rdfId = startingRdfId; rdfId < castRdfId + 60; ++rdfId) {
+            const uint64_t input = (castRdfId == rdfId ? btnBCmd : 0);
+            if (!FRONTEND_UpsertSelfCmd(reusedBattle, input, &newChaserRdfId)) {
+                std::cerr << "TestCase107/" << label << ": UpsertSelfCmd failed at rdf=" << rdfId << std::endl;
+                exit(1);
+            }
+            FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+            FRONTEND_Step(reusedBattle);
+            const RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+            afterHp = rdf->npcs(0).chd().hp();
+        }
+        theAllocator->Reset();
+        reusedBattle->Clear();
+        return (beforeHp - afterHp) == expectedDamage;
+    };
+
+    check(runElemental(0, 0, 20, "baseline"), "ElementalAttrs with no weakness/resistance deals 1x damage");
+    check(runElemental(4, 0, 28, "weakness"), "ElementalAttrs against a weakness deals 1.4x damage");
+    check(runElemental(0, 4, 14, "resistance"), "ElementalAttrs against a resistance deals 0.7x damage");
+
+    reloadNativeConfigBaseline();
+    if (!ok) {
+        std::cerr << "Failed TestCase107: elemental weakness/resistance damage layer" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase107: ElementalAttrs deals 1.0x / 1.4x / 0.7x damage through the real hit path" << std::endl << std::endl;
+    return true;
+}
+
+static void installClusterContractSkill(uint32_t skillId, const Skill& baseSkill) {
+    auto* mutableConfigs = const_cast<ConfigConsts*>(globalConfigConsts);
+    Skill skill(baseSkill);
+    skill.set_id(skillId);
+    skill.set_mp_delta(0);
+    while (skill.hits_size() < 4) skill.add_hits();
+
+    BulletConfig& hit0 = *skill.mutable_hits(0);
+    hit0.set_b_type(BulletType::MechanicalBouncerSpherical);
+    hit0.set_mh_type(MultiHitType::FromPrevHitActualOrActiveTimeUp);
+    hit0.set_startup_frames(0);
+    hit0.set_active_frames(120);
+    hit0.set_cooldown_frames(30);
+    hit0.set_damage(1);
+    hit0.set_speed(360.0f);
+    hit0.set_simultaneous_multi_hit_cnt(0);
+    hit0.set_remains_upon_hit(false);
+    hit0.set_emission_induced(false);
+    hit0.set_hitbox_half_size_x(10.0f);
+    hit0.set_hitbox_half_size_y(10.0f);
+    hit0.set_gravity_factor(0.0f);
+
+    for (int i = 1; i <= 3; ++i) {
+        BulletConfig& h = *skill.mutable_hits(i);
+        h.set_b_type(BulletType::MagicalFireball);
+        h.set_mh_type(MultiHitType::None);
+        h.set_startup_frames(0);
+        h.set_active_frames(30);
+        h.set_cooldown_frames(30);
+        h.set_damage(1);
+        h.set_speed(0.0f);
+        h.set_simultaneous_multi_hit_cnt((i == 1 ? 2 : (i == 2 ? 1 : 0)));
+        h.set_emission_induced(true);
+        h.set_remains_upon_hit(false);
+        h.set_hitbox_half_size_x(10.0f);
+        h.set_hitbox_half_size_y(10.0f);
+        h.set_hitbox_offset_x((i == 2 ? -20.0f : (i == 3 ? 20.0f : 0.0f)));
+        h.set_hitbox_offset_y(0.0f);
+        h.set_gravity_factor(0.0f);
+    }
+
+    bool replaced = false;
+    for (auto& kv : *mutableConfigs->mutable_skill_configs()) {
+        if (kv.first == skillId) {
+            kv.second.CopyFrom(skill);
+            replaced = true;
+            break;
+        }
+    }
+    JPH_ASSERT(replaced);
+}
+
+bool runTestCase108(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    reloadNativeConfigBaseline();
+
+    uint32_t comboSkillId = 0;
+    Skill baseSkill;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        const Skill& cand = kv.second;
+        if (3 == cand.hits_size()
+            && MultiHitType::FromVisionSeekOrDefault == cand.hits(0).mh_type()
+            && MultiHitType::FromPrevHitActual == cand.hits(1).mh_type()
+            && cand.hits(2).hopper_missile()) {
+            comboSkillId = kv.first;
+            baseSkill = cand;
+            break;
+        }
+    }
+    if (0 == comboSkillId) {
+        std::cerr << "TestCase108: ThunderBolt skill not found" << std::endl;
+        exit(1);
+    }
+
+    installClusterContractSkill(comboSkillId, baseSkill);
+
+    const uint64_t btnBCmd = APP_EncodeInput(0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    const int startingRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int castRdfId = startingRdfId + 10;
+    const std::vector<std::vector<float>> wideFloorStorage = { { -2000, 0, -2000, 100, 2000, 100, 2000, 0 } };
+    std::vector<std::vector<float>> wideFloor = wideFloorStorage;
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    RenderFrame* startRdf = mockThunderBoltStartRdf(theAllocator, true);
+    startRdf->mutable_npcs(0)->mutable_chd()->set_hp(200);
+    TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    int newChaserRdfId = 0;
+    int maxBlastCount = 0;
+    for (int rdfId = startingRdfId; rdfId < castRdfId + 90; ++rdfId) {
+        const uint64_t input = (castRdfId == rdfId ? btnBCmd : 0);
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, input, &newChaserRdfId)) {
+            std::cerr << "TestCase108: UpsertSelfCmd failed at rdf=" << rdfId << std::endl;
+            exit(1);
+        }
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+        const RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        int blastCount = 0;
+        for (int bi = 0; bi < rdf->bullet_count(); ++bi) {
+            const Bullet& b = rdf->bullets(bi);
+            if (b.skill_id() == comboSkillId && b.active_skill_hit() >= 2 && b.active_skill_hit() <= 4) ++blastCount;
+        }
+        maxBlastCount = std::max(maxBlastCount, blastCount);
+    }
+
+    theAllocator->Reset();
+    reusedBattle->Clear();
+    reloadNativeConfigBaseline();
+    if (3 != maxBlastCount) {
+        std::cerr << "Failed TestCase108: SMC cluster burst (expected 3 simultaneous explosion hits, saw " << maxBlastCount << ")" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase108: a single bouncer detonates into 3 simultaneous SMC-staged explosion hits without a branching engine change" << std::endl << std::endl;
+    return true;
+}
+
+/*
+[Commented out 2027-01-02 per request — new character/bullet backlog tests (109-118).]
+bool runTestCase109(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase109/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // CB-06: AutoTwoStageMeleeLashId = 1062, authored in PbSkills.cs and regenerated into ConfigConsts.pb.
+    const uint32_t autoTwoStageMeleeLashId = 1062;
+    bool found = false;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        if (kv.first != autoTwoStageMeleeLashId) continue;
+        found = true;
+        const Skill& sk = kv.second;
+        check(2 == sk.hits_size(), "AutoTwoStageMeleeLash has exactly 2 hits");
+        if (2 == sk.hits_size()) {
+            const BulletConfig& h0 = sk.hits(0);
+            const BulletConfig& h1 = sk.hits(1);
+            check(BulletType::Melee == h0.b_type(), "hit 0 is Melee");
+            check(MultiHitType::FromPrevHitActualOrActiveTimeUp == h0.mh_type(), "hit 0 chains on hit-or-Active-expiry");
+            check(0 < h0.cooldown_frames(), "hit 0 cooldown_frames is non-zero (timeout branch survival)");
+            check(!h0.remains_upon_hit(), "hit 0 does not remain upon hit (single hit-confirm)");
+            check(BulletType::Melee == h1.b_type(), "hit 1 is Melee");
+            check(MultiHitType::None == h1.mh_type(), "hit 1 is terminal (None)");
+            check(h1.remains_upon_hit(), "hit 1 remains upon hit");
+        }
+        break;
+    }
+    check(found, "AutoTwoStageMeleeLash (id 1062) is present in ConfigConsts.pb");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase109: CB-06 auto two-stage melee lash" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase109: CB-06 AutoTwoStageMeleeLash (1062) is in ConfigConsts.pb as Melee x FromPrevHitActualOrActiveTimeUp -> Melee x None" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase110(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase110/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // CB-07: ContactFusedBombId = 1063.
+    const uint32_t contactFusedBombId = 1063;
+    bool found = false;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        if (kv.first != contactFusedBombId) continue;
+        found = true;
+        const Skill& sk = kv.second;
+        check(2 == sk.hits_size(), "ContactFusedBomb has exactly 2 hits");
+        if (2 == sk.hits_size()) {
+            const BulletConfig& h0 = sk.hits(0);
+            const BulletConfig& h1 = sk.hits(1);
+            check(BulletType::MechanicalBouncerSpherical == h0.b_type(), "hit 0 is a bouncing bomb");
+            check(MultiHitType::FromPrevHitAnyway == h0.mh_type(), "hit 0 detonates on contact (Anyway)");
+            check(h0.has_gravity_factor(), "hit 0 has bounce gravity");
+            check(0 == h0.anim_name().compare("GoblinBomb"), "hit 0 uses GoblinBomb art");
+            check(BulletType::MagicalFireball == h1.b_type(), "hit 1 is the explosion child");
+            check(MultiHitType::None == h1.mh_type(), "hit 1 is terminal (None)");
+            check(h1.blow_up(), "hit 1 blows up");
+        }
+        break;
+    }
+    check(found, "ContactFusedBomb (id 1063) is present in ConfigConsts.pb");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase110: CB-07 contact-fused bouncing bomb" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase110: CB-07 ContactFusedBomb (1063) is in ConfigConsts.pb as MechanicalBouncerSpherical x FromPrevHitAnyway -> MagicalFireball blow-up" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase111(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase111/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // CB-08: BallisticArrowId = 1064.
+    const uint32_t ballisticArrowId = 1064;
+    bool found = false;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        if (kv.first != ballisticArrowId) continue;
+        found = true;
+        const Skill& sk = kv.second;
+        check(1 == sk.hits_size(), "BallisticArrow has exactly 1 hit");
+        if (1 == sk.hits_size()) {
+            const BulletConfig& h0 = sk.hits(0);
+            check(BulletType::MechanicalCartridge == h0.b_type(), "hit 0 is a hard cartridge");
+            check(MultiHitType::None == h0.mh_type(), "hit 0 is terminal (None)");
+            check(h0.has_gravity_factor(), "hit 0 arcs under gravity");
+            check(h0.has_init_q(), "hit 0 has an upward launch angle");
+            check(h0.render_rotation_along_velocity(), "hit 0 rotates to follow velocity");
+            check(0 == h0.anim_name().compare("BoltHead"), "hit 0 uses BoltHead art");
+        }
+        break;
+    }
+    check(found, "BallisticArrow (id 1064) is present in ConfigConsts.pb");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase111: CB-08 ballistic arrow" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase111: CB-08 BallisticArrow (1064) is in ConfigConsts.pb as a gravity-arc'd, velocity-rotating MechanicalCartridge" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase112(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase112/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // CB-09: ImpactFanArrowId = 1065.
+    const uint32_t impactFanArrowId = 1065;
+    bool found = false;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        if (kv.first != impactFanArrowId) continue;
+        found = true;
+        const Skill& sk = kv.second;
+        check(4 == sk.hits_size(), "ImpactFanArrow has exactly 4 hits");
+        if (4 == sk.hits_size()) {
+            const BulletConfig& h0 = sk.hits(0);
+            const BulletConfig& h1 = sk.hits(1);
+            const BulletConfig& h2 = sk.hits(2);
+            const BulletConfig& h3 = sk.hits(3);
+            check(BulletType::MechanicalCartridge == h0.b_type(), "hit 0 is the arrow");
+            check(MultiHitType::FromPrevHitAnyway == h0.mh_type(), "hit 0 fans on impact (Anyway)");
+            check(BulletType::MechanicalCartridge == h1.b_type() && MultiHitType::None == h1.mh_type(), "hit 1 is a terminal cartridge");
+            check(2 == h1.simultaneous_multi_hit_cnt(), "hit 1 SMC=2 stages the fan");
+            check(h1.has_init_q(), "hit 1 fans downward (-15 deg)");
+            check(1 == h2.simultaneous_multi_hit_cnt(), "hit 2 SMC=1");
+            check(!h2.has_init_q(), "hit 2 is straight (no InitQ)");
+            check(0 == h3.simultaneous_multi_hit_cnt(), "hit 3 SMC=0");
+            check(h3.has_init_q(), "hit 3 fans upward (+15 deg)");
+        }
+        break;
+    }
+    check(found, "ImpactFanArrow (id 1065) is present in ConfigConsts.pb");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase112: CB-09 impact-fan arrow" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase112: CB-09 ImpactFanArrow (1065) is in ConfigConsts.pb as arrow -> 3-arrow SMC fan at -15/0/+15 degrees" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase113(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase113/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    const uint32_t contactBurstFireballId = 1066;
+    const uint32_t bombArrowId = 1067;
+
+    auto findSkill = [&](uint32_t id, Skill* out) -> bool {
+        for (const auto& kv : globalConfigConsts->skill_configs()) {
+            if (kv.first == id) { out->CopyFrom(kv.second); return true; }
+        }
+        return false;
+    };
+
+    Skill cbf, bombArrow;
+    bool cbfFound = findSkill(contactBurstFireballId, &cbf);
+    bool bombArrowFound = findSkill(bombArrowId, &bombArrow);
+    check(cbfFound, "ContactBurstFireball (1066) is present in ConfigConsts.pb");
+    check(bombArrowFound, "BombArrow (1067) is present in ConfigConsts.pb");
+
+    if (cbfFound && 2 == cbf.hits_size()) {
+        const BulletConfig& h0 = cbf.hits(0);
+        const BulletConfig& h1 = cbf.hits(1);
+        check(BulletType::MagicalFireball == h0.b_type(), "fireball hit 0 is MagicalFireball");
+        check(MultiHitType::FromPrevHitAnyway == h0.mh_type(), "fireball bursts on contact (Anyway)");
+        check(0 == h0.anim_name().compare("FireBullet"), "fireball uses FireBullet art");
+        check(BulletType::MagicalFireball == h1.b_type() && MultiHitType::None == h1.mh_type(), "burst child is terminal MagicalFireball");
+        check(0 == h1.speed(), "burst child is zero-speed");
+        check(0 == h1.anim_name().compare("Explosion31"), "burst child uses Explosion31 art");
+    } else {
+        check(false, "ContactBurstFireball has exactly 2 hits");
+    }
+
+    if (bombArrowFound && 2 == bombArrow.hits_size()) {
+        const BulletConfig& h0 = bombArrow.hits(0);
+        const BulletConfig& h1 = bombArrow.hits(1);
+        check(BulletType::MechanicalCartridge == h0.b_type(), "bomb-arrow hit 0 is MechanicalCartridge");
+        check(MultiHitType::FromPrevHitActualOrActiveTimeUp == h0.mh_type(), "bomb-arrow bursts on hit or end-of-flight");
+        check(0 < h0.cooldown_frames(), "bomb-arrow cooldown non-zero (timeout survival)");
+        check(0 == h0.anim_name().compare("BoltHead"), "bomb-arrow uses BoltHead art");
+        check(0 == h1.speed(), "burst child is zero-speed");
+    } else {
+        check(false, "BombArrow has exactly 2 hits");
+    }
+
+    if (!ok) {
+        std::cerr << "Failed TestCase113: CB-10 contact-burst fireball / bomb arrow" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase113: CB-10 ContactBurstFireball (1066) and BombArrow (1067) burst into a shared zero-speed Explosion31 child" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase114(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase114/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // CB-14: IcePickFreezeId = 1068.
+    const uint32_t icePickFreezeId = 1068;
+    bool found = false;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        if (kv.first != icePickFreezeId) continue;
+        found = true;
+        const Skill& sk = kv.second;
+        check(1 == sk.hits_size(), "IcePickFreeze has exactly 1 hit");
+        if (1 == sk.hits_size()) {
+            const BulletConfig& h0 = sk.hits(0);
+            check(BulletType::MechanicalCartridge == h0.b_type(), "hit 0 is a hard projectile");
+            check(MultiHitType::None == h0.mh_type(), "hit 0 is terminal (None)");
+            check(2 == h0.elemental_attrs(), "hit 0 carries ice elemental attrs (bit 1)");
+            check(h0.has_buff_config(), "hit 0 carries a BuffConfig");
+            if (h0.has_buff_config()) {
+                check(0 < h0.buff_config().associated_debuffs_size(), "BuffConfig applies a freeze debuff");
+            }
+            check(0 == h0.anim_name().compare("IcePick"), "hit 0 uses IcePick art");
+        }
+        break;
+    }
+    check(found, "IcePickFreeze (id 1068) is present in ConfigConsts.pb");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase114: CB-14 ice freeze carrier" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase114: CB-14 IcePickFreeze (1068) is in ConfigConsts.pb as an ice-attr'd ShortFreezer projectile" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase115(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase115/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // CB-05/CB-19: SalamandarWitch species id 35, starter skill IcePickFreeze (1068).
+    const uint32_t species = 35;
+    bool found = false;
+    for (const auto& kv : globalConfigConsts->character_configs()) {
+        if (kv.first != species) continue;
+        found = true;
+        const CharacterConfig& cc = kv.second;
+        check(0 == cc.species_name().compare("SalamandarWitch"), "species name is SalamandarWitch");
+        check(cc.capsule_half_height() > 8.9f && cc.capsule_half_height() < 9.1f, "capsule half-height is 9");
+        check(0 < cc.init_skill_transit().size(), "has a starter skill transit");
+        bool skillFound = false;
+        for (const auto& st : cc.init_skill_transit()) {
+            if (1068 == st.second) { skillFound = true; break; }
+        }
+        check(skillFound, "starter transit resolves to IcePickFreeze (1068)");
+        break;
+    }
+    check(found, "SalamandarWitch (35) is present in ConfigConsts.pb");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase115: CB-05 SalamandarWitch character skeleton" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase115: CB-05 SalamandarWitch (35) is in ConfigConsts.pb with the IcePickFreeze (1068) starter skill" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase116(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase116/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    reloadNativeConfigBaseline();
+    const uint32_t witchSpecies = 35;
+    const CharacterConfig* witchCc = nullptr;
+    for (const auto& kv : globalConfigConsts->character_configs()) {
+        if (kv.first == witchSpecies) { witchCc = &kv.second; break; }
+    }
+    JPH_ASSERT(nullptr != witchCc);
+
+    const uint64_t btnBCmd = APP_EncodeInput(0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    const int startingRdfId = globalPrimitiveConsts->starting_render_frame_id();
+    const int castRdfId = startingRdfId + 10;
+    const std::vector<std::vector<float>> wideFloorStorage = { { -2000, 0, -2000, 100, 2000, 100, 2000, 0 } };
+    std::vector<std::vector<float>> wideFloor = wideFloorStorage;
+
+    WsReq* initializerMapData = google::protobuf::Arena::Create<WsReq>(theAllocator);
+    RenderFrame* startRdf = mockThunderBoltStartRdf(theAllocator, false);
+    auto* playerChd = startRdf->mutable_players(0)->mutable_chd();
+    playerChd->set_species_id(witchSpecies);
+    playerChd->set_hp(witchCc->hp());
+    playerChd->set_mp(witchCc->mp());
+    playerChd->set_speed(witchCc->speed());
+
+    TestHelper::AddHullsToWsReq(initializerMapData, wideFloor, std::vector<bool>(wideFloor.size(), true), std::vector<bool>(wideFloor.size(), false));
+    initializerMapData->set_allocated_self_parsed_rdf(startRdf);
+    reusedBattle->ResetStartRdf(initializerMapData, inSingleJoinIndex, selfPlayerId, selfCmdAuthKey);
+
+    int newChaserRdfId = 0;
+    bool sawIcePick = false;
+    for (int rdfId = startingRdfId; rdfId < castRdfId + 240; ++rdfId) {
+        const uint64_t input = (castRdfId == rdfId ? btnBCmd : 0);
+        if (!FRONTEND_UpsertSelfCmd(reusedBattle, input, &newChaserRdfId)) {
+            std::cerr << "TestCase116: UpsertSelfCmd failed at rdf=" << rdfId << std::endl;
+            exit(1);
+        }
+        FRONTEND_ChaseRolledBackRdfs(reusedBattle, &newChaserRdfId, true);
+        FRONTEND_Step(reusedBattle);
+        const RenderFrame* rdf = reusedBattle->rdfBuffer.GetByFrameId(rdfId);
+        for (int i = 0; i < rdf->bullet_count(); ++i) {
+            if (1068 == rdf->bullets(i).skill_id()) { sawIcePick = true; break; }
+        }
+        if (sawIcePick) break;
+    }
+    theAllocator->Reset();
+    reusedBattle->Clear();
+
+    check(sawIcePick, "witch casts B and IcePickFreeze (1068) spawns");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase116: CB-05 SalamandarWitch play smoke test" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase116: SalamandarWitch fires IcePickFreeze (1068) through her starter skill transit" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase117(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase117/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // CB-19: BoltHeadParalyze (1069) + witch carries both ice (1068) and thunder (1069).
+    const uint32_t boltHeadParalyzeId = 1069;
+    bool foundSkill = false;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        if (kv.first != boltHeadParalyzeId) continue;
+        foundSkill = true;
+        const Skill& sk = kv.second;
+        check(1 == sk.hits_size(), "BoltHeadParalyze has 1 hit");
+        if (1 == sk.hits_size()) {
+            const BulletConfig& h0 = sk.hits(0);
+            check(BulletType::MechanicalCartridge == h0.b_type() && MultiHitType::None == h0.mh_type(), "thunder carrier is a terminal cartridge");
+            check(4 == h0.elemental_attrs(), "thunder attrs (bit 2)");
+            check(h0.has_buff_config() && 0 < h0.buff_config().associated_debuffs_size(), "carries a paralyze buff");
+            check(0 == h0.anim_name().compare("BoltHead"), "BoltHead art");
+        }
+        break;
+    }
+    check(foundSkill, "BoltHeadParalyze (1069) is present in ConfigConsts.pb");
+
+    const uint32_t witchSpecies = 35;
+    bool foundChar = false;
+    for (const auto& kv : globalConfigConsts->character_configs()) {
+        if (kv.first != witchSpecies) continue;
+        foundChar = true;
+        const CharacterConfig& cc = kv.second;
+        bool hasIce = false, hasThunder = false;
+        for (const auto& st : cc.init_skill_transit()) {
+            if (1068 == st.second) hasIce = true;
+            if (1069 == st.second) hasThunder = true;
+        }
+        check(hasIce, "witch transit includes IcePickFreeze (1068)");
+        check(hasThunder, "witch transit includes BoltHeadParalyze (1069)");
+        break;
+    }
+    check(foundChar, "SalamandarWitch (35) is present");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase117: CB-19 thunder carrier" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase117: CB-19 BoltHeadParalyze (1069) exists and the witch carries both ice (1068) and thunder (1069)" << std::endl << std::endl;
+    return true;
+}
+
+bool runTestCase118(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& inUnusedHulls, const int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
+    bool ok = true;
+    auto check = [&ok](const bool cond, const char* what) {
+        if (!cond) {
+            std::cerr << "TestCase118/FAILED: " << what << std::endl;
+            ok = false;
+        }
+    };
+
+    // CB-19: FireBall (1070) completes the elemental triad; witch transit includes all three.
+    bool foundSkill = false;
+    for (const auto& kv : globalConfigConsts->skill_configs()) {
+        if (kv.first != 1070) continue;
+        foundSkill = true;
+        const Skill& sk = kv.second;
+        check(1 == sk.hits_size(), "FireBall has 1 hit");
+        if (1 == sk.hits_size()) {
+            const BulletConfig& h0 = sk.hits(0);
+            check(BulletType::MagicalFireball == h0.b_type() && MultiHitType::None == h0.mh_type(), "fire carrier is a terminal MagicalFireball");
+            check(1 == h0.elemental_attrs(), "fire attrs (bit 0)");
+            check(0 == h0.anim_name().compare("FireBullet"), "FireBullet art");
+        }
+        break;
+    }
+    check(foundSkill, "FireBall (1070) is present in ConfigConsts.pb");
+
+    bool foundChar = false;
+    for (const auto& kv : globalConfigConsts->character_configs()) {
+        if (kv.first != 35) continue;
+        foundChar = true;
+        const CharacterConfig& cc = kv.second;
+        bool hasIce = false, hasThunder = false, hasFire = false;
+        for (const auto& st : cc.init_skill_transit()) {
+            if (1068 == st.second) hasIce = true;
+            if (1069 == st.second) hasThunder = true;
+            if (1070 == st.second) hasFire = true;
+        }
+        check(hasIce && hasThunder && hasFire, "witch transit includes ice (1068) + thunder (1069) + fire (1070)");
+        break;
+    }
+    check(foundChar, "SalamandarWitch (35) is present");
+
+    if (!ok) {
+        std::cerr << "Failed TestCase118: CB-19 fire carrier" << std::endl;
+        exit(1);
+    }
+    std::cout << "Passed TestCase118: CB-19 FireBall (1070) completes the fire/ice/thunder triad on the witch" << std::endl << std::endl;
+    return true;
+}
+*/
+
 
 int main(int argc, char** argv)
 {
@@ -20852,6 +22114,32 @@ int main(int argc, char** argv)
     runTestCase101(battle, wideMapHulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase102(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
     runTestCase103(hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    {
+        /*
+        The shared "battle" object's ring cells were grown to the 2-player room capacity by earlier cases, and
+        "CopyRdf" copies "from->players_size()" while "preallocateRdfArrays" only grows to the current battle's
+        "playersCnt"; this case runs long enough on a 1-player room to hit a ring cell of the smaller capacity.
+        Give it its own battle so every ring cell is provisioned to the same 1-player capacity (like TestCase103).
+        */
+        FrontendBattle* adhocRespawnBattle = static_cast<FrontendBattle*>(FRONTEND_CreateBattle(512, true));
+        runTestCase105(adhocRespawnBattle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+        APP_DestroyBattle(adhocRespawnBattle);
+    }
+    runTestCase106(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase107(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase108(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    /* [Commented out 2027-01-02 per request.]
+    runTestCase109(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase110(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase111(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase112(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase113(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase114(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase115(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase116(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase117(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    runTestCase118(battle, hulls, selfJoinIndex, pbTestCaseDataAllocator);
+    */
     if (!runPeerInactiveStateApiTestCase(battle)) {
         std::cerr << "Aborting: TestCase104 reported a failure" << std::endl;
         APP_DestroyBattle(battle);
@@ -21058,7 +22346,7 @@ RenderFrame* mockDodgeAnnihilateStartRdf(const bool inDodgingState, google::prot
     playerCh1->set_speed(cc1.speed());
     const CharacterState dodgeState = (inAirDashing ? CharacterState::InAirDashing : CharacterState::Sliding);
     playerCh1->set_ch_state(inDodgingState ? dodgeState : CharacterState::Idle1);
-    playerCh1->set_frames_in_ch_state(inFramesInChState); // "shouldGrantDodgeByBulletHit" allows only "startup_frames <= frames_in_ch_state < startup_frames + active_frames/2" of the active skill's hit
+    playerCh1->set_frames_in_ch_state(inFramesInChState); // "shouldGrantDodgeByBulletHit" allows "frames_in_ch_state < startup_frames + active_frames/2" of the active skill's hit (startup included)
     playerCh1->set_frames_to_recover(inAirDashing ? 21 : 0); // keeps the airborne state through the scenario's 12 observed rdfs
     if (inAirDashing) {
         // No foothold: the air dash floats with its own gravity override, and the active skill supplies the dodge's velocity boost.
@@ -21167,7 +22455,7 @@ bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::v
         scenarioOk = false;
     }
     if (!inDodgeWindow && sawDodgeFrames) {
-        std::cerr << "DodgeAnnihilate(" << label << ")/dodge frames were granted outside the first half of the active frames (frames_in_ch_state=" << inFramesInChState << ")" << std::endl;
+        std::cerr << "DodgeAnnihilate(" << label << ")/dodge frames were granted outside the startup + first half of the active frames (frames_in_ch_state=" << inFramesInChState << ")" << std::endl;
         scenarioOk = false;
     }
     if (!inDodgeWindow && 0 != maxDodgeGaugeCharged) {
@@ -21187,7 +22475,9 @@ bool runDodgeAnnihilateScenario(FrontendBattle* reusedBattle, std::vector<std::v
 bool runTestCase61(FrontendBattle* reusedBattle, std::vector<std::vector<float>>& hulls, int inSingleJoinIndex, google::protobuf::Arena* theAllocator) {
     bool ok = runDodgeAnnihilateScenario(reusedBattle, hulls, true, "dodging", inSingleJoinIndex, theAllocator);
     ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "airDodging", inSingleJoinIndex, theAllocator, true);
-    // The dodge window is the first half of the active frames ("startup_frames <= frames_in_ch_state < startup_frames + active_frames/2", i.e. [4, 9] for the 4/12 dash and slide hits): frame 9 still dodges, frame 10 must take the hit.
+    // The dodge window covers the startup and the first half of the active frames ("frames_in_ch_state < startup_frames + active_frames/2", i.e. [0, 9] for the 4/12 dash and slide hits): frame 9 still dodges, frame 10 must take the hit, and a startup frame (2) dodges too.
+    ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "startupGround", inSingleJoinIndex, theAllocator, false, 2);
+    ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "startupAir", inSingleJoinIndex, theAllocator, true, 2);
     ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "lastFirstHalfGround", inSingleJoinIndex, theAllocator, false, 9);
     ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "firstSecondHalfGround", inSingleJoinIndex, theAllocator, false, 10, false);
     ok &= runDodgeAnnihilateScenario(reusedBattle, hulls, true, "firstSecondHalfAir", inSingleJoinIndex, theAllocator, true, 10, false);
@@ -21196,7 +22486,7 @@ bool runTestCase61(FrontendBattle* reusedBattle, std::vector<std::vector<float>>
         std::cerr << "Failed TestCase61: dodge annihilate-all" << std::endl;
         exit(1);
     }
-    std::cout << "Passed TestCase61: dodge (ground slide and air dash) annihilates ALL bullet damage/stun/pushback within the first half of the active frames; hits in the second half still land" << std::endl << std::endl;
+    std::cout << "Passed TestCase61: dodge (ground slide and air dash) annihilates ALL bullet damage/stun/pushback during startup and the first half of the active frames; hits in the second half still land" << std::endl << std::endl;
     return true;
 }
 

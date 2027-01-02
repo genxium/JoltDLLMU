@@ -1485,7 +1485,9 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
 
                     bool ivOverriddenByBattleSpecificConfigs = false; 
                     auto* ccOverride = getChOverride(ud);
-                    FillInventoryFromConfig(cc, nextChd, ccOverride);
+                    // Picked-up adhoc inventory (Bomb/FreezerBomb) is run-scoped progress: rebuild the configured
+                    // slots/magazines/gauges as before, then put the adhoc stacks back so death does not erase them.
+                    refillInventoryFromConfigPreservingAdhoc(cc, nextChd, ccOverride);
                     fillKinematicKnobsFromConfig(cc, nextChd);
                     // A run-scoped "super charge +1" seed survives death/revive: the inventory refill above
                     // resets the gauge, so re-apply the purchased start bonus from the surviving attr state.
@@ -1616,6 +1618,15 @@ RenderFrame* BaseBattle::CalcSingleStep(const int currRdfId, int delayedIfdId, I
                                 // i.e. "shouldHunt" was set to false in "postStepDeriveNpcVisionReaction"
                                 nextNpc->set_to_revenge_ud(0);
                                 nextNpc->set_revenge_rdf_countdown(0);
+                            }
+                            // A species reaction that just committed to countering a hostile bullet can name the
+                            // bullet's offender as the revenge target. Applied after the clear above so the fresh
+                            // request survives the frame the base pass ran without a target; next frame's base pass
+                            // re-acquires the offender from "to_revenge_ud" even when it is out of the vision cone.
+                            const NpcVisionBulletResult* postStepVisionBulletResult = mutableNpcVisionBulletResult(ud);
+                            if (nullptr != postStepVisionBulletResult && 0 != postStepVisionBulletResult->counterRevengeOppoUd) {
+                                nextNpc->set_to_revenge_ud(postStepVisionBulletResult->counterRevengeOppoUd);
+                                nextNpc->set_revenge_rdf_countdown(globalPrimitiveConsts->default_revenge_rdf_countdown());
                             }
                         }
                     }
@@ -3619,10 +3630,16 @@ bool BaseBattle::shouldGrantDodgeByBulletHit(const CharacterDownsync& currChd, c
     const BulletConfig* bc = nullptr;
     FindBulletConfig(currChd.active_skill_id(), currChd.active_skill_hit(), skill, bc, globalConfigConsts->skill_configs());
     if (nullptr == skill || nullptr == bc) return false;
-    // The dodge window is the first half of the active frames: startup must have elapsed, and the
-    // state must not have moved into the second half of its active window yet.
-    const int framesSinceStartup = currChd.frames_in_ch_state() - bc->startup_frames();
-    if (0 > framesSinceStartup || framesSinceStartup >= bc->active_frames() / 2) return false;
+    // The dodge window covers the dash/slide startup and the first half of its active frames: the
+    // state must not have moved into the second half of the active window yet. Startup is included
+    // so the dash can still dodge a bullet after its StartupInvincibleFrames protection has elapsed
+    // but before the active frames begin (the "0 < frames_invincible" guard above already skips the
+    // grant while the startup i-frames are still active). The window's end frame is configurable via
+    // "BulletConfig.dodgeable_ed_frame" (absolute, exclusive); unset (0) keeps the legacy default of
+    // "startup_frames + active_frames / 2".
+    const int defaultDodgeableEdFrame = bc->startup_frames() + bc->active_frames() / 2;
+    const int dodgeableEdFrame = (0 < bc->dodgeable_ed_frame() ? bc->dodgeable_ed_frame() : defaultDodgeableEdFrame);
+    if (currChd.frames_in_ch_state() >= dodgeableEdFrame) return false;
     if (nullptr != outDodgeBulletConfig) *outDodgeBulletConfig = bc;
     return true;
 }
@@ -5288,6 +5305,43 @@ int BaseBattle::resolveTrapBulletTeamId(const Trap& currTp, const TrapConfigFrom
     return globalPrimitiveConsts->default_trap_bullet_team_id();
 }
 
+template <typename OwnerT>
+void BaseBattle::leftShiftDeadBlImmuneRecords(int currRdfId, OwnerT* nextOwner) {
+    int aliveI = 0, candI = 0;
+    while (candI < nextOwner->bir_count()) {
+        const BulletImmuneRecord* cand = &(nextOwner->bullet_immune_records(candI));
+        if (globalPrimitiveConsts->terminating_bullet_id() == cand->bullet_id()) {
+            break;
+        }
+
+        while (globalPrimitiveConsts->terminating_bullet_id() != cand->bullet_id() && 0 >= cand->remaining_lifetime_rdf_count()) {
+            // meets a dead "BulletImmuneRecord", moves to next
+            candI++;
+            if (candI >= nextOwner->bir_count()) break;
+            cand = &(nextOwner->bullet_immune_records(candI));
+        }
+
+        if (candI >= nextOwner->bir_count() || globalPrimitiveConsts->terminating_bullet_id() == nextOwner->bullet_immune_records(candI).bullet_id()) {
+            break;
+        }
+
+        if (candI != aliveI) {
+            const BulletImmuneRecord& src = nextOwner->bullet_immune_records(candI);
+            auto dst = nextOwner->mutable_bullet_immune_records(aliveI);
+            dst->CopyFrom(src); // Cheap because all fields of "BulletImmuneRecord" are primitive types
+        }
+
+        candI++;
+        aliveI++;
+    }
+
+    if (aliveI < nextOwner->bullet_immune_records_size()) {
+        auto* terminatingCand = nextOwner->mutable_bullet_immune_records(aliveI);
+        ClearBulletImmuneRecord(terminatingCand);
+    }
+    nextOwner->set_bir_count(aliveI);
+}
+
 void BaseBattle::elapse1RdfForRdf(const int currRdfId, RenderFrame* nextRdf) {
     for (int i = 0; i < playersCnt; i++) {
         auto player = nextRdf->mutable_players(i);
@@ -5317,7 +5371,7 @@ void BaseBattle::elapse1RdfForRdf(const int currRdfId, RenderFrame* nextRdf) {
     for (int i = 0; i < nextRdf->dynamic_trap_count(); i++) {
         auto tp = nextRdf->mutable_dynamic_traps(i);
         if (globalPrimitiveConsts->terminating_trap_id() == tp->id()) break;
-        elapse1RdfForTrap(tp);
+        elapse1RdfForTrap(currRdfId, tp);
     }
 
     for (int i = 0; i < nextRdf->trigger_count(); i++) {
@@ -5554,7 +5608,7 @@ void BaseBattle::elapse1RdfForBl(const int currRdfId, Bullet* bl, const Skill* s
     bl->set_frames_in_bl_state(newFramesInBlState);
 }
 
-void BaseBattle::elapse1RdfForTrap(Trap* tp) {
+void BaseBattle::elapse1RdfForTrap(const int currRdfId, Trap* tp) {
     int newFramesInState = tp->frames_in_trap_state() + 1;
     if (globalPrimitiveConsts->magic_rdf_cnt_infinite() < newFramesInState) {
         newFramesInState = 0;
@@ -5565,6 +5619,14 @@ void BaseBattle::elapse1RdfForTrap(Trap* tp) {
     if (0 >= tp->damaged_hint_rdf_countdown()) {
         tp->set_damaged_elemental_attrs(0);
     }
+
+    for (int i = 0; i < tp->bir_count(); ++i) {
+        auto cand = tp->mutable_bullet_immune_records(i);
+        if (globalPrimitiveConsts->terminating_bullet_id() == cand->bullet_id()) break;
+        if (0 >= cand->remaining_lifetime_rdf_count()) continue;
+        cand->set_remaining_lifetime_rdf_count(cand->remaining_lifetime_rdf_count() - 1);
+    }
+    leftShiftDeadBlImmuneRecords(currRdfId, tp);
 }
 
 void BaseBattle::elapse1RdfForTrigger(Trigger* tr) {
@@ -5819,6 +5881,7 @@ void BaseBattle::batchPutIntoPhySysFromCache(const int currRdfId, const RenderFr
         auto& visionBulletResult = transientUdToNpcVisionBulletResult[ud];
         visionBulletResult.oppoBulletUd = 0;
         visionBulletResult.oppoAnyBulletUd = 0;
+        visionBulletResult.counterRevengeOppoUd = 0;
         transientUdToCollisionUdHolder[ud] = collisionUdHolderStockCache.Take_ThreadSafe();
         transientUdToInputInducedMotion[ud] = inputInducedMotionStockCache.Take_ThreadSafe();
         transientOffenderUdToSuperAtkGaugeInc[ud] = 0;
@@ -7959,42 +8022,6 @@ void BaseBattle::leftShiftDeadTriggers(const int currRdfId, RenderFrame* nextRdf
     mNextRdfTriggerCount = aliveI;
 }
 
-void BaseBattle::leftShiftDeadBlImmuneRecords(int currRdfId, CharacterDownsync* nextChd) {
-    int aliveI = 0, candI = 0;
-    while (candI < nextChd->bir_count()) {
-        const BulletImmuneRecord* cand = &(nextChd->bullet_immune_records(candI));
-        if (globalPrimitiveConsts->terminating_bullet_id() == cand->bullet_id()) {
-            break;
-        }
-
-        while (globalPrimitiveConsts->terminating_bullet_id() != cand->bullet_id() && 0 >= cand->remaining_lifetime_rdf_count()) {
-            // meets a dead "BulletImmuneRecord", moves to next
-            candI++;
-            if (candI >= nextChd->bir_count()) break;
-            cand = &(nextChd->bullet_immune_records(candI));
-        }
-
-        if (candI >= nextChd->bir_count() || globalPrimitiveConsts->terminating_bullet_id() == nextChd->bullet_immune_records(candI).bullet_id()) {
-            break;
-        }
-
-        if (candI != aliveI) {
-            const BulletImmuneRecord& src = nextChd->bullet_immune_records(candI);
-            auto dst = nextChd->mutable_bullet_immune_records(aliveI);
-            dst->CopyFrom(src); // Cheap because all fields of "BulletImmuneRecord" are primitive types
-        }
-
-        candI++;
-        aliveI++;
-    }
-
-    if (aliveI < nextChd->bullet_immune_records_size()) {
-        auto* terminatingCand = nextChd->mutable_bullet_immune_records(aliveI);
-        ClearBulletImmuneRecord(terminatingCand);
-    }
-    nextChd->set_bir_count(aliveI);
-}
-
 void BaseBattle::leftShiftDeadBuffs(const int currRdfId, CharacterDownsync* nextChd) {
     int aliveI = 0, candI = 0;
     while (candI < nextChd->buff_count()) {
@@ -8780,6 +8807,62 @@ bool BaseBattle::FillInventoryFromConfig(const CharacterConfig* chConfig, Charac
     return true;
 }
 
+void BaseBattle::refillInventoryFromConfigPreservingAdhoc(const CharacterConfig* chConfig, CharacterDownsync* mutableChd, const CharacterBattleSpecificConfig* characterOverride) {
+    struct SavedAdhocSlot {
+        int slotIdx;
+        InventorySlotStockType stockType;
+        uint32_t quota;
+        int32_t framesToRecover;
+        int32_t gaugeCharged;
+        uint32_t adhocSkillId;
+    };
+    /*
+    Only the logical prefix "[0, ivs_count)" can hold a live adhoc pickup; snapshot just those slots before the
+    configured baseline is rebuilt. The snapshot is local to this respawn job (no shared state, no per-frame work),
+    so rollback replays the same revival deterministically.
+    */
+    const uint32_t noSkillId = globalPrimitiveConsts->no_skill();
+    const int oldSlotCnt = (mutableChd->ivs_count() < mutableChd->inventory_slots_size() ? mutableChd->ivs_count() : mutableChd->inventory_slots_size());
+    std::vector<SavedAdhocSlot> savedAdhocSlots;
+    for (int k = 0; k < oldSlotCnt; k++) {
+        const InventorySlot& slot = mutableChd->inventory_slots(k);
+        if (InventorySlotStockType::NoneIv == slot.stock_type() || noSkillId == slot.adhoc_skill_id()) continue;
+        savedAdhocSlots.push_back({k, slot.stock_type(), slot.quota(), slot.frames_to_recover(), slot.gauge_charged(), slot.adhoc_skill_id()});
+    }
+
+    FillInventoryFromConfig(chConfig, mutableChd, characterOverride);
+    if (savedAdhocSlots.empty()) return;
+
+    int newSlotCnt = mutableChd->ivs_count();
+    for (const SavedAdhocSlot& saved : savedAdhocSlots) {
+        while (mutableChd->inventory_slots_size() <= saved.slotIdx) {
+            ClearInventorySlot(mutableChd->add_inventory_slots());
+        }
+        /*
+        A saved adhoc slot past the configured prefix extends the logical count again; the intervening slots were
+        "NoneIv" capacity before the pickup bumped the count, so clear them instead of letting ring-reuse leftovers
+        feed "ivs_count".
+        */
+        for (int k = newSlotCnt; k < saved.slotIdx; k++) {
+            ClearInventorySlot(mutableChd->mutable_inventory_slots(k));
+        }
+        InventorySlot* restored = mutableChd->mutable_inventory_slots(saved.slotIdx);
+        ClearInventorySlot(restored);
+        restored->set_stock_type(saved.stockType);
+        restored->set_quota(saved.quota);
+        restored->set_frames_to_recover(saved.framesToRecover);
+        restored->set_gauge_charged(saved.gaugeCharged);
+        restored->set_adhoc_skill_id(saved.adhocSkillId);
+        if (newSlotCnt <= saved.slotIdx) {
+            newSlotCnt = saved.slotIdx + 1;
+        }
+    }
+    mutableChd->set_ivs_count(newSlotCnt);
+    if (newSlotCnt < mutableChd->inventory_slots_size()) {
+        ClearInventorySlot(mutableChd->mutable_inventory_slots(newSlotCnt));
+    }
+}
+
 void BaseBattle::CopyBullet(const Bullet* from, Bullet* to) {
     // All primitive
     to->CopyFrom(*from);
@@ -9006,18 +9089,7 @@ bool BaseBattle::useSkill(const int currRdfId, RenderFrame* nextRdf, const Chara
         }
         targetSkillId = cancelTransitIt->second;
 
-        int cancellableStFramesCompensation = 0;
-        const auto& allSkillConfigs = globalConfigConsts->skill_configs();
-        auto targetSkillIt = allSkillConfigs.find(targetSkillId);
-        if (targetSkillIt != allSkillConfigs.end()) {
-            cancellableStFramesCompensation = targetSkillIt->second.cancellable_st_frames_compensation();
-        }
-
-        bool activeSkillHitCancellable = (
-                                            activeBulletConfig->cancellable_st_frame() <= currChd.frames_in_ch_state() + cancellableStFramesCompensation   
-                                            && 
-                                            currChd.frames_in_ch_state() <= activeBulletConfig->cancellable_ed_frame()
-                                         ); 
+        const bool activeSkillHitCancellable = isHitCancellable(activeBulletConfig, currChd.frames_in_ch_state(), targetSkillId, globalConfigConsts->skill_configs());
 
         if (false == activeSkillHitCancellable) {
 /*

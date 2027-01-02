@@ -77,7 +77,7 @@ namespace JoltCSharp {
                 DefaultBoxHalfSizeX = 16.0f,
                 DefaultBoxHalfSizeY = 16.0f,
                 DefaultLinearSpeed = 0,
-                Hp = 200,
+                Hp = 30,
                 AllowsRotationFromPhySys = true,
                 Destructible = true,
                 GravityFactor = 1.0f,

@@ -1436,6 +1436,48 @@ namespace JoltCSharp {
                 AirJumpSkillId = PbPrimitives.DefaultAirJumpSkillId,
             };
 
+            /*
+            [Commented out 2027-01-02 per request — new character from the character/bullet backlog session.]
+            // [CB-05/CB-19] SalamandarWitch: the elemental witch pilot. Baseline numbers cloned from
+            // BlackSaber1 (small humanoid), capsule slightly taller for the ~47px sprite, Flesh iface.
+            CharacterConfig SALAMANDARWITCH = new CharacterConfig {
+                SpeciesId = SPECIES_SALAMANDARWITCH,
+                SpeciesName = "SalamandarWitch",
+                Hp = 40,
+                Mp = 300,
+                LayDownFramesToRecover = 12,
+                GetUpInvincibleFrames = 19,
+                GetUpFramesToRecover = 14,
+                Speed = 0.55f * BATTLE_DYNAMICS_FPS,
+                JumpAccMagY = 4.6f * GRAVITY_Y_MAGNITUDE,
+                JumpStartupFrames = 2,
+                AccMagX = 0.05f * BATTLE_DYNAMICS_FPS * BATTLE_DYNAMICS_FPS,
+                AngYSpeed = StdYAxisAngularSpeedPerRdf * BATTLE_DYNAMICS_FPS,
+                VisionOffsetX = (16.0f),
+                VisionOffsetY = (10.0f),
+                VisionHalfHeight = (96.0f),
+                VisionTopRadius = (32.0f),
+                VisionBottomRadius = (48.0f),
+                HasVisionReaction = true,
+                VisionSearchIntervalPow2Minus1U = VISION_SEARCH_INTERVAL_IMMEDIATE_U - 1,
+                VisionSearchIntervalPow2Minus1 = VISION_SEARCH_INTERVAL_IMMEDIATE - 1,
+                CapsuleRadius = (6.0f),
+                CapsuleHalfHeight = (9.0f),
+                ShrinkedCapsuleRadius = (6.0f),
+                ShrinkedCapsuleHalfHeight = (9.0f),
+                LayDownCapsuleRadius = (6.0f),
+                LayDownCapsuleHalfHeight = (4.0f),
+                DyingCapsuleRadius = (6.0f),
+                DyingCapsuleHalfHeight = (4.0f),
+                Hardness = 6,
+                MinFallingVelY = DEFAULT_MIN_FALLING_VEL_Y * BATTLE_DYNAMICS_FPS,
+                GaugeIncWhenExhausted = 50,
+                Ifc = IfaceCat.Flesh,
+                TransformIntoSpeciesIdUponDeath = SPECIES_NONE_CH,
+                InplacePromptYOffset = (14.0f),
+            };
+            */
+
             // BLADEGIRL
             BLADEGIRL.EncodedPatternSkillTreeClaimMask.Add(EncodePatternForInitSkill(primitiveConsts.PatternA, true, false, false, false, false, false, false, false), primitiveConsts.AirJumpQuotaClaimMask);
             BLADEGIRL.AirJumpQuotaByClaim.Add(primitiveConsts.AirJumpQuotaClaimMask, 1);
@@ -1654,6 +1696,17 @@ namespace JoltCSharp {
             underlying.Add(GOLEM.SpeciesId, GOLEM);
             underlying.Add(DEMONFIRESLIME.SpeciesId, DEMONFIRESLIME);
             underlying.Add(IRONCLAD_CRAB.SpeciesId, IRONCLAD_CRAB);
+
+            /* [Commented out 2027-01-02 per request.]
+            // SALAMANDARWITCH (CB-05 pilot / CB-19): starter skill is the ice freeze carrier.
+            SALAMANDARWITCH.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, false, false, false, false, false, false, false, false), IcePickFreezeId);
+            SALAMANDARWITCH.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternB, true, false, false, false, false, false, false, false), IcePickFreezeId);
+            SALAMANDARWITCH.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternUpB, false, false, false, false, false, false, false, false), BoltHeadParalyzeId);
+            SALAMANDARWITCH.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternUpB, true, false, false, false, false, false, false, false), BoltHeadParalyzeId);
+            SALAMANDARWITCH.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternDownB, false, false, false, false, false, false, false, false), FireBallId);
+            SALAMANDARWITCH.InitSkillTransit.Add(EncodePatternForInitSkill(primitiveConsts.PatternDownB, true, false, false, false, false, false, false, false), FireBallId);
+            underlying.Add(SALAMANDARWITCH.SpeciesId, SALAMANDARWITCH);
+            */
 
             // POLICE characters
             underlying.Add(PARIS_POLICE_CHIEF.SpeciesId, PARIS_POLICE_CHIEF);

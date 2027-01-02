@@ -93,10 +93,10 @@ Design points that matter:
   rdf (5 s) cadence — coarser than the 3 s being fixed — and needs staleness extrapolation.
 - Engage at `RESYNC_ENGAGE_RDF = 120` rdf, release at `freezeRdfLagThreshold = 18` rdf
   (hysteresis; no overlap with the legacy threshold of `freezeIfdLagThreshold = 4` ifd = 16 rdf).
-- 20 s `RESYNC_BRAKE_MAX_RDF` valve logs `LogError ... GIVING UP`, sets `resyncBrakeGaveUp` and falls
+- 20 s `RESYNC_BRAKE_MAX_RDF` valve logs `LogError ... GIVING UP`, sets `resyncGaveUpWaitingForOwner` (a NON-owner-only latch: an owner never waits for itself) and falls
   through; without that latch the next `FixedUpdate` re-engages on the still-present gap, so the clock
   advances 1 rdf per 20 s forever. In the normal resync-no-ack path the 5 s suspicion timeout settles
-  the peer first, so the brake stops through `!resyncPeerConnected` and `resyncBrakeGaveUp` stays
+  the peer first, so the brake stops through `!resyncPeerConnected` and `resyncGaveUpWaitingForOwner` stays
   false; the 20 s valve is the fallback when no settlement happened (for example DaRegulars keep
   arriving while the host front stays stuck).
 
@@ -215,7 +215,9 @@ first two bytes are a fixed probe signature; normal upsync payloads are not C#-p
 native-state writes stay on the main thread; the existing `send` task sees the prefix, parses `SeqNo` with
 its own reused `WsReq`, `Volatile.Read`s the per-peer generation mirror, and sends only while the exact
 generation matches and the peer is still `TransportDisconnected` (a lobby-left/settle/recover/reset disarm
-drops the queued probe). Probes bypass the normal `TransportDisconnected` gate, skip self-loopback, and
+drops the queued probe). The generation counter is reset per battle in `ClearSessionFailureRecoveryCandidates`
+so it is bounded and cannot overflow; it is only a sender-side optimization because receipt is gated by the
+receiver's own candidate set. Probes bypass the normal `TransportDisconnected` gate, skip self-loopback, and
 use channel 0 with `AutoRestartBrokenSession`. `upsyncSnapshotRecv` still polls only channel 0; the
 main-thread `pollAndHandleUdpRecvBuffer` detects and parses the probe prefix before
 `RemoveDisconnectedRecord` and native `FRONTEND_OnUpsyncSnapshotReqReceived`, so a probe never reaches the
@@ -276,6 +278,19 @@ Unity install root, e.g. `C:\Program Files\Unity 6000.1.17f1\Editor\Data`):
      `OnLobbyEnterUnavailable` prompt: the rejoin failure is obsolete once the client is back in the same lobby's
      battle. A failure while still `FRONTEND_REJOINING` must still reach `OnRejoinFailed`, and a failed join to a
      different lobby while in battle must still raise `LobbyEnterUnavailable`.
+   - Rejoin deadline and late callbacks: the rejoin timeout is a main-thread `rejoinDeadlineAtRealtime` (a `System.Threading.Timer` was removed: its callback fires on a ThreadPool thread but touched Unity UI) armed on
+     `JoinRequested` (`AttemptToRejoinBattle`) and refreshed on `OnLobbyEntered`; `Update` expires it to
+     `AWAITING_MANUAL_REJOIN` via `OnRejoinFailed` (which also clears the deadline). A `LobbyEnter_t` (success or
+     failure) arriving after that expiry is abandoned and ignored (`###Ignoring late LobbyEnter_t … (rejoin already
+     retired)###`) rather than half-adopted or surfaced as `OnLobbyEnterUnavailable`. `AttemptToRejoinBattle`
+     returns `AttemptToRejoinBattleResult { NotLive, JoinRequested, AlreadyInTarget }`, so `OnLobbySelfLeft`
+     treats `AlreadyInTarget` as a resume (no manual prompt) instead of clobbering the restored `IN_BATTLE`.
+     The `AlreadyInTarget` resume and the late-success retirement both call `ClearPeerAvailabilityAfterRejoin`
+     (C# suspicion + recovery candidates + native inactive mask + snapshot); the late-success retirement also
+     re-adopts lobby ownership (`AdoptLobbyOwnership`) but only when the callback matches the retired rejoin
+     target or the current lobby (an unrelated pending request is ignored as stale), and the resume restores the P2P
+     session via `startP2PSessionTaskIfNotYet` + `PunchPeers`. A self-left while
+     `localTimerEnded` (finalizing) leaves `IN_BATTLE` so the settlement handler stops the battle.
 
 ## Pitfalls
 
@@ -323,6 +338,10 @@ Unity install root, e.g. `C:\Program Files\Unity 6000.1.17f1\Editor\Data`):
   false `LobbyEnterUnavailable` prompt while the battle is still running (and the peer has already accepted the
   recovered session). Keep the `FRONTEND_REJOINING` branch ahead of it so a real rejoin failure still reaches
   `OnRejoinFailed`, and keep the generic path for a failed join to a different lobby.
+- Treating a `LobbyEnter_t` that lands after the rejoin deadline as still live: `Update` expires the deadline to
+  `AWAITING_MANUAL_REJOIN` before Steam's late callback arrives. `onLobbyEntered` must then abandon and ignore both
+  a late success (which would half-adopt the lobby with no session restart) and a late failure (which would
+  otherwise fall through to `OnLobbyEnterUnavailable`). Guard both on `battleState == AWAITING_MANUAL_REJOIN`.
 - Writing the native inactive bit outside `APP_TrySetPeerInactive`/`APP_TryClearPeerInactive` (the old
   `APP_SetPlayerActive`/`APP_SetPlayerInactive`/`APP_SetInactiveJoinMask` setters were removed): the bit and
   its reason would disagree, so `send`/counts and the reason probe would describe different states. The two
@@ -413,6 +432,14 @@ Unity install root, e.g. `C:\Program Files\Unity 6000.1.17f1\Editor\Data`):
 ## Cross-repo file map
 
 Paths below are relative to the exported JoltDLLMU checkout; only files synced there are listed.
+
+The source of truth is `frontend6/Assets/Scripts/` in this MonsterInsight checkout, NOT the exported copies:
+`SteamP2PCodeSnippets/*` are hand-synced snapshots for the public JoltDLLMU repo, so an API change here (e.g. the
+`AttemptToRejoinBattle` bool->enum return or the `OnRejoinFailed()` signature) compiles against this checkout's callers
+but must be re-synced to the snippets on publish. Also note `SteamOnlineMapController` and `OnlineMapController` are
+SIBLINGS (both derive from `AbstractJoltMapController`): `OnlineMapController.onWsSessionClosed` is the WS/jtbattlesrv
+path and its `FRONTEND_AWAITING_AUTO_REJOIN` is never set in the Steam P2P controller, so Steam-side code that includes
+that state in `IsInRejoinState` does so only for symmetry and can never actually observe it.
 
 | Role | Exported path |
 |---|---|

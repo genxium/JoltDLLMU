@@ -50,6 +50,39 @@ namespace JoltCSharp {
         // "PbSkillsOverride" ids run through 1060, hence 1061.
         public static uint AdhocFreezerBombId = 1061;
 
+        /*
+        [Commented out 2027-01-02 per request — new skills from the character/bullet backlog session.]
+        // [CB-06] Auto two-stage melee lash: hit 0 Melee x FromPrevHitActualOrActiveTimeUp (first
+        // slash hit-confirms immediately; a whiff spawns the follow-up at the end of Active), hit 1
+        // Melee x None. Deliberately not wired to any "CharacterConfig.init_skill_transit" yet.
+        public static uint AutoTwoStageMeleeLashId = 1062;
+
+        // [CB-07] Contact-fused bouncing bomb: hit 0 MechanicalBouncerSpherical x FromPrevHitAnyway
+        // (bounces off terrain, detonates on character/harder-bullet contact), hit 1 MagicalFireball
+        // explosion child. GoblinBomb art after CB-02. Not wired to any character yet.
+        public static uint ContactFusedBombId = 1063;
+
+        // [CB-08] Ballistic arrow: single MechanicalCartridge that arcs under gravity and rotates to
+        // follow velocity. BoltHead art after CB-02. Not wired to any character yet.
+        public static uint BallisticArrowId = 1064;
+
+        // [CB-09] Impact-fan arrow: hit 0 MechanicalCartridge x FromPrevHitAnyway; hits 1-3 a
+        // SimultaneousMultiHitCnt 2/1/0 fan of MechanicalCartridges at -15/0/+15 degrees. Not wired yet.
+        public static uint ImpactFanArrowId = 1065;
+
+        // [CB-10] Contact-burst fireball (a) and bomb arrow (b), sharing one zero-speed burst child.
+        public static uint ContactBurstFireballId = 1066, BombArrowId = 1067;
+
+        // [CB-14] Ice freeze carrier: IcePick projectile with ShortFreezer buff + ice elemental attrs.
+        public static uint IcePickFreezeId = 1068;
+
+        // [CB-19] Thunder paralyze carrier: BoltHead projectile with LongParalyzer buff + thunder attrs.
+        public static uint BoltHeadParalyzeId = 1069;
+
+        // [CB-19] Fire carrier (third spell): MagicalFireball with FireBullet art + fire attrs, no debuff.
+        public static uint FireBallId = 1070;
+        */
+
         // DemonFireSlime's remaining ground-attack skills (the old Smash1/Atk2 entry was removed).
         public static uint DemonFireSlimeCleave1Id = 1045, DemonFireSlimeFireBreath1Id = 1047, DemonFireSlimeCastSpell1Id = 1048;
 
@@ -106,6 +139,9 @@ namespace JoltCSharp {
         // Acrobat1: the 3D rigged jester imported from the Acrobat A FBX; same config and state set as BlackShooter1.
         public const uint SPECIES_ACROBAT1 = 33;
         public const uint SPECIES_IRONCLAD_CRAB = 34;
+        // [Commented out 2027-01-02 per request — new character from the character/bullet backlog session.]
+        // SalamandarWitch: the CB-05 pilot / CB-19 elemental witch. Tagged sheet "SalamandarWitch.aseprite".
+        // public const uint SPECIES_SALAMANDARWITCH = 35;
 
         public const uint SPECIES_BLACKSABER1_TEST_NO_VISION = 2049;
         public const uint SPECIES_BLACKSABER1_TEST_WITH_VISION = 2050;

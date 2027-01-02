@@ -46,6 +46,10 @@ parallel jobs of the same species never share a reaction object's mutable bullet
 typedef struct NpcVisionBulletResult {
     uint64_t oppoBulletUd;
     uint64_t oppoAnyBulletUd;
+    // Set by a species reaction that commits to countering one of the above hostile bullets: the bullet's
+    // offender character ud. BaseBattle copies it into the NPC's "to_revenge_ud", so a shooter outside the
+    // forward vision cone (e.g. behind the NPC) is still acquired, turned toward and chased after the counter.
+    uint64_t counterRevengeOppoUd;
 } NpcVisionBulletResult;
 
 class InputInducedMotionStockCache {
@@ -838,6 +842,24 @@ public:
     virtual void FindTrapConfig(const uint32_t trapSpeciesId, const uint32_t trapId, const std::unordered_map<uint32_t, const TrapConfigFromTiled*> inTrapConfigFromTileDict, const TrapConfig*& outTpConfig, const TrapConfigFromTiled*& outTpConfigFromTiled, const google::protobuf::Map<uint32_t, TrapConfig>& trapConfigs) const = 0;
 
     virtual void FindBulletConfig(const uint32_t skillId, const uint32_t skillHit, const Skill*& outSkill, const BulletConfig*& outBulletConfig, const google::protobuf::Map<uint32_t, Skill>& skillConfigs) const = 0;
+
+    // A dash-cancel window is open at "framesInChState" when cancelling into "cancellerSkillId". The
+    // canceller's "cancellable_st_frames_compensation" opens the window earlier than
+    // "cancellable_st_frame", but it is clamped so the window never opens before the bullet is Active
+    // ("elapse1RdfForBl" leaves StartUp on "frames_in_bl_state > startup_frames", so the first Active
+    // frame is "startup_frames + 1"), and never into negative territory (a negative value would instead
+    // delay a window the config already opens during StartUp).
+    inline bool isHitCancellable(const BulletConfig* bc, const int framesInChState, const uint32_t cancellerSkillId, const google::protobuf::Map<uint32_t, Skill>& skillConfigs) const {
+        if (nullptr == bc) return false;
+        int compensation = 0;
+        const auto cancellerIt = skillConfigs.find(cancellerSkillId);
+        if (cancellerIt != skillConfigs.end()) {
+            compensation = cancellerIt->second.cancellable_st_frames_compensation();
+        }
+        compensation = Clamp(bc->cancellable_st_frame() - bc->startup_frames() - 1, 0, compensation);
+        return bc->cancellable_st_frame() <= framesInChState + compensation
+            && framesInChState <= bc->cancellable_ed_frame();
+    }
 
     inline bool isInBlockStun(const CharacterDownsync& currChd) const {
         return (Def1 == currChd.ch_state() && 0 < currChd.frames_to_recover());

@@ -872,7 +872,7 @@ protected:
     inline void elapse1RdfForPlayerChd(const int currRdfId, PlayerCharacterDownsync* playerChd, const CharacterConfig* cc);
     inline void elapse1RdfForNpcChd(const int currRdfId, NpcCharacterDownsync* npcChd, const CharacterConfig* cc);
     inline void elapse1RdfForChd(const int currRdfId, const uint64_t ud, CharacterDownsync* cd, const CharacterConfig* cc, const CharacterBattleSpecificConfig* chOverride);
-    inline void elapse1RdfForTrap(Trap* tp);
+    inline void elapse1RdfForTrap(const int currRdfId, Trap* tp);
     inline void elapse1RdfForTrigger(Trigger* tr);
     inline void elapse1RdfForPickable(Pickable* pk);
     inline void elapse1RdfForIvSlot(InventorySlot* ivs, const InventorySlotConfig* ivsConfig);
@@ -1539,7 +1539,8 @@ protected:
     void leftShiftDeadTriggers(const int currRdfId, RenderFrame* nextRdf);
     void leftShiftDeadPickables(const int currRdfId, RenderFrame* nextRdf);
 
-    void leftShiftDeadBlImmuneRecords(const int currRdfId, CharacterDownsync* nextChd);
+    template <typename OwnerT>
+    void leftShiftDeadBlImmuneRecords(const int currRdfId, OwnerT* nextOwner);
     void leftShiftDeadBuffs(const int currRdfId, CharacterDownsync* nextChd);
     void leftShiftDeadDebuffs(const int currRdfId, CharacterDownsync* nextChd);
     
@@ -1657,6 +1658,13 @@ protected:
 
     bool FillInventorySlotFromConfig(const InventorySlotConfig* from, InventorySlot* to);
     bool FillInventoryFromConfig(const CharacterConfig* chConfig, CharacterDownsync* mutableChd, const CharacterBattleSpecificConfig* ccOverride);
+    /*
+    Death/revive variant of "FillInventoryFromConfig": the configured slots, magazine and super gauge reset exactly
+    as before, but slots carrying an adhoc pickup ("adhoc_skill_id" set by "grantAdhocSkillToInventory") are written
+    back with their contents, stock type and "ivs_count" coverage. Only the respawn refill uses this; "ResetStartRdf"
+    keeps the plain refill so a level restart/save never carries adhoc items into the next run.
+    */
+    void refillInventoryFromConfigPreservingAdhoc(const CharacterConfig* chConfig, CharacterDownsync* mutableChd, const CharacterBattleSpecificConfig* ccOverride);
 
     void fillKinematicKnobsFromConfig(const CharacterConfig* cc, CharacterDownsync* mutableChd);
 

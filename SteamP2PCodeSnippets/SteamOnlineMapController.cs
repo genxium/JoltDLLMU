@@ -87,7 +87,11 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     protected const float RESYNC_NO_ACK_TIMEOUT_MILLIS = 2000.0f;
     protected int resyncLastObservedUdpLcacIfdId = -2;
     protected float resyncLastUdpLcacAdvanceAtRealtime = 0.0f;
-    protected bool resyncBrakeGaveUp = false;
+    // True once the clock-gap brake gave up waiting for the Lobby owner (host) to catch up within RESYNC_BRAKE_MAX_RDF.
+    // Only a NON-owner peer brakes, so this latch is only meaningful for the non-owner: an owner never waits for itself,
+    // and a peer that never actually left the lobby (AlreadyInTarget) keeps this latch rather than resetting it. Reset on
+    // a real rejoin/ownership change so the brake can re-arm.
+    protected bool resyncGaveUpWaitingForOwner = false;
     // 255 == not observed yet; otherwise 0/1 for the last seen "am I the lobby owner". Host migration changes this without
     // any lobby join/quit event, so it is the only place the clock-gap brake can learn that it should be re-armed.
     protected byte resyncLastObservedSelfIsOwner = 255;
@@ -156,7 +160,19 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     }
 
     public void OnLobbyCreated() {
-
+        // A created lobby is a fresh room; a rejoin prompt/timer left over from the previous battle must not adopt it.
+        DisposeRejoinTimer("OnLobbyCreated");
+        hideRejoinPrompt();
+        // Resetting a rejoin state to IDLE here cannot strand the fresh lobby: CreateLobby is only ever issued when
+        // battleState is already IDLE (GO resets to IDLE before FindAvailableLobbies; the LobbyEnter-failure fallback
+        // requires IDLE >= battleState). The created lobby's self-enter LobbyEnter_t (which may arrive before
+        // LobbyCreated_t) then hits OnLobbyEntered at IDLE and adopts the room as WAITING, so this branch is purely
+        // defensive against a stale rejoin state that survived from a previous battle. IsInRejoinState's
+        // AWAITING_AUTO_REJOIN is the WS backend's state, never set here, so this can never abandon a WS rejoin.
+        if (IsInRejoinState) {
+            Debug.LogWarning($"OnLobbyCreated: cancelling pending rejoin state (was battleState={battleState}); adopting the new lobby as a fresh room.");
+            battleState = PbPrimitivesOverride.ROOM_STATE_IDLE;
+        }
     }
 
     public void OnLobbyCreateFailed() {
@@ -164,15 +180,35 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         characterSelectPanel.TogglePlayerInput(true);
     }
 
-    private Timer rejoinTimer = null;
+    // Rejoin deadline on the main thread. The previous System.Threading.Timer fired its callback on a ThreadPool
+    // thread (touching Unity UI via rejoinPrompt.OnCancel) and carried no per-attempt identity, so a surviving timer
+    // could abort a later rejoin attempt. A single deadline checked in Update avoids both; -1 means "not armed".
+    private float rejoinDeadlineAtRealtime = -1.0f;
     public bool DisposeRejoinTimer(in string motivation) {
-        if (null == rejoinTimer) {
+        if (-1.0f == rejoinDeadlineAtRealtime) {
             return false;
         }
-        rejoinTimer.Dispose();
-        rejoinTimer = null;
+        rejoinDeadlineAtRealtime = -1.0f;
         //Debug.Log($"{motivation}: DisposeRejoinTimer");
         return true;
+    }
+
+    // True while the client is mid-rejoin. The only states this Steam P2P controller actually enters are
+    // FRONTEND_REJOINING and AWAITING_MANUAL_REJOIN; FRONTEND_AWAITING_AUTO_REJOIN is set only by the sibling
+    // OnlineMapController (WS backend, OnlineMapController.onWsSessionClosed), never by this controller, so it is
+    // dead here and included only for symmetry -- the DaRegular guard and OnLobbyCreated cannot interact with it.
+    protected bool IsInRejoinState =>
+        PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING == battleState
+        || PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_AUTO_REJOIN == battleState
+        || PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_MANUAL_REJOIN == battleState;
+
+    private void hideRejoinPrompt() {
+        if (null == rejoinPrompt) {
+            return;
+        }
+        rejoinPrompt.ToggleUIInteractability(false);
+        rejoinPrompt.TogglePlayerInput(false);
+        rejoinPrompt.gameObject.SetActive(false);
     }
 
     protected bool startP2PSessionTaskIfNotYet() {
@@ -209,16 +245,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 Debug.Log($"Started/restarted p2pSessionTask in OnLobbyEntered rejoin branch at battleState={battleState}, currentLobbyId={p2pSessionManager.GetCurrentLobbyId()}");
             }
             p2pSessionManager.PunchPeers();
-            DisposeRejoinTimer("OnLobbyEntered/PotentialRejoin");
-            long timeoutMillis = 10000;
-            rejoinTimer = new Timer(new TimerCallback((object s) => {
-                if (PbPrimitivesOverride.ROOM_STATE_IN_BATTLE == battleState) {
-                    //Debug.Log($"RejoinTimer ignored at csharpTimerRdfId={csharpTimerRdfId} with battleState=ROOM_STATE_IN_BATTLE, lastSentIfdId={lastSentIfdId}, lcacIfdId={newLcacIfdId}, newUdpLcacIfdId={newUdpLcacIfdId}");
-                    rejoinPrompt.OnCancel(null);
-                } else {
-                    OnRejoinFailed(battleState);
-                }
-            }), this, timeoutMillis, Timeout.Infinite);
+            // Refresh the deadline: LobbyEnter just succeeded, so the RefRdf (DaRegular) gets a fresh 10s. It is armed
+            // on JoinRequested (AttemptToRejoinBattle) and cleared on DirectSnatch recovery, OnRejoinFailed, and cancel.
+            rejoinDeadlineAtRealtime = Time.realtimeSinceStartup + 10.0f;
         } else if (PbPrimitivesOverride.ROOM_STATE_WAITING >= battleState) {
             characterSelectPanel.ToggleUIInteractability(false);
             characterSelectPanel.gameObject.SetActive(false);
@@ -279,6 +308,14 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
     public void OnLobbySelfLeft(in string motivation) {
         if (PbPrimitivesOverride.ROOM_STATE_IN_BATTLE == battleState) {
+            if (localTimerEnded) {
+                // Finalizing: the FixedUpdate settlement handler stops the battle after the <=10s confirmation timeout.
+                // Do NOT rejoin here -- FRONTEND_REJOINING would make FixedUpdate early-return (it only steps IN_BATTLE),
+                // so the settlement would never run and the client would strand if the rejoin cannot complete (the host
+                // may have already stopped broadcasting after match end).
+                Debug.Log($"OnLobbySelfLeft with selfJoinIndex={selfJoinIndex}, battleState={battleState}, autoRejoinQuota={autoRejoinQuota} finalizing battle, leaving IN_BATTLE to settle: {motivation}");
+                return;
+            }
             int timerRdfId = -1, chaserRdfIdLowerBound = -1, lcacIfdId = -1, udpLcacIfdId = -1, toGenIfdId = -1, localRequiredIfdId = -1;
             bool inFrozenGracePeriod = (frozenRdfCount >= frozenRdfCountLimit);
             ifdFrontShouldFreeze = false;
@@ -294,9 +331,15 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 // [REMINDER] By the time "LobbyChatUpdate_t" reaches "onLobbyChatUpdated" -> "OnLobbySelfLeft", P2P packet transmission usually still works via "SteamNetworkingMessages SDK" -- in that case we shouldn't rejoin, or it causes lagging noise.
                 Debug.Log($"OnLobbySelfLeft with selfJoinIndex={selfJoinIndex}, battleState={battleState}, autoRejoinQuota={autoRejoinQuota} but no need to rejoin either automatically or manually because (csharpTimerRdfId={csharpTimerRdfId} < chaserRdfIdLowerBound={chaserRdfIdLowerBound}), (toGenIfdId={toGenIfdId}, lcacIfdId={lcacIfdId}): {motivation}");
             } else {
-                if (0 < autoRejoinQuota && AttemptToRejoinBattle()) {
+                AttemptToRejoinBattleResult rejoinResult = AttemptToRejoinBattleResult.NotLive;
+                if (0 < autoRejoinQuota) {
+                    rejoinResult = AttemptToRejoinBattle();
+                }
+                if (AttemptToRejoinBattleResult.JoinRequested == rejoinResult) {
                     Debug.Log($"OnLobbySelfLeft with selfJoinIndex={selfJoinIndex}, battleState={battleState}, autoRejoinQuota={autoRejoinQuota} need auto rejoin because (csharpTimerRdfId={csharpTimerRdfId} >= chaserRdfIdLowerBound={chaserRdfIdLowerBound}), (toGenIfdId={toGenIfdId}, lcacIfdId={lcacIfdId}): {motivation}");
                     --autoRejoinQuota;
+                } else if (AttemptToRejoinBattleResult.AlreadyInTarget == rejoinResult) {
+                    Debug.Log($"OnLobbySelfLeft with selfJoinIndex={selfJoinIndex}, battleState={battleState}, autoRejoinQuota={autoRejoinQuota} already in target, battle resumed (csharpTimerRdfId={csharpTimerRdfId} >= chaserRdfIdLowerBound={chaserRdfIdLowerBound}), (toGenIfdId={toGenIfdId}, lcacIfdId={lcacIfdId}): {motivation}");
                 } else {
                     Debug.Log($"OnLobbySelfLeft with selfJoinIndex={selfJoinIndex}, battleState={battleState}, autoRejoinQuota={autoRejoinQuota} need manual rejoin because (csharpTimerRdfId={csharpTimerRdfId} >= chaserRdfIdLowerBound={chaserRdfIdLowerBound}), (toGenIfdId={toGenIfdId}, lcacIfdId={lcacIfdId}): {motivation}");
                     battleState = PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_MANUAL_REJOIN;
@@ -435,13 +478,14 @@ public class SteamOnlineMapController : AbstractJoltMapController {
 
         startFrozenGracePeriod($"[PEER REJOINED] joinIndex={joinIndex}"); // [REMINDER] After "RemoveDisconnectedRecord(joinIndex)", all will be awaiting the first "UpsyncSnapshot" from this rejoined peer after it handles "[REJOIN SNATCH] due to `RejoinRefRdf`"
         /*
-        A re-established session deserves a fresh clock-gap brake. Without this the "gave up" latch survives the reconnect,
-        and a peer that was left seconds ahead of the new host (the usual outcome of a Wi-Fi switch during host migration)
-        never waits again -- its clock stays divergent for the rest of the match with no freezing at all.
+        A re-established session deserves a fresh clock-gap brake. Without this the "gave up waiting for the owner" latch
+        survives the reconnect, and a non-owner peer that was left seconds ahead of the new host (the usual outcome of a
+        Wi-Fi switch during host migration) never waits again -- its clock stays divergent for the rest of the match with
+        no freezing at all.
         */
-        if (resyncBrakeGaveUp) {
+        if (resyncGaveUpWaitingForOwner) {
             Debug.LogWarning($"OnLobbyMemberRejoined: re-arming the clock-gap brake, it had given up after resyncBrakeRdfCnt={resyncBrakeRdfCnt} rdf.");
-            resyncBrakeGaveUp = false;
+            resyncGaveUpWaitingForOwner = false;
             resyncBrakeRdfCnt = 0;
         }
         if (isCurrentLobbyOwner) {
@@ -466,6 +510,14 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 break;
             case DownsyncAct.DaRegular:
                 // [REMINDER] When the "Lobby owner" handles a "DaRegular" (produced by its own frontend and looped back via the owner-signal self-loopback) by "FRONTEND_OnDownsyncSnapshotReceived(...)", the fields "lcacIfdId" and "udpLcacIfdId" will be incremented and thus break "lag-induced-freezing".   
+                if (UIntPtr.Zero == battle || 0 > csharpTimerRdfId) {
+                    // A late DaRegular from a previous battle (after onBattleStopped set csharpTimerRdfId == -1) can sit
+                    // in the queue while battleState is IDLE/WAITING/PREPARE, which Update does NOT early-return for.
+                    // FRONTEND_OnDownsyncSnapshotReceived below would apply it to a cleared battle, so skip it. This
+                    // cannot drop a rejoin RefRdf: a Steam rejoin never has csharpTimerRdfId < 0 (the battle stays
+                    // live), and the only other rejoin state AWAITING_AUTO_REJOIN is the WS backend's, never set here.
+                    return;
+                }
                 var ifdBatch = downsyncSnapshotHolder.IfdBatch;
                 /*
                 if (null != downsyncSnapshotHolder.RefRdf && PbPrimitivesOverride.Instance.getUnderlying().TerminatingRenderFrameId != downsyncSnapshotHolder.RefRdfId) {
@@ -492,7 +544,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                 if (!p2pSessionManager.GetIsCurrentLobbyOwner()) {
                     uint debugOwnerJoinIndex = p2pSessionManager.GetJoinIndexInLobby(p2pSessionManager.GetCurrentLobbyOwnerId().m_SteamID);
                     if (PbPrimitivesOverride.Instance.getUnderlying().MagicJoinIndexInvalid != debugOwnerJoinIndex) {
-                        Debug.Log($"[RESYNC-TRACE] DaRegular applied from ownerJoinIndex={debugOwnerJoinIndex}: lcac {debugPrevLcacIfdId}->{newLcacIfdId}, udpLcac {debugPrevUdpLcacIfdId}->{newUdpLcacIfdId}, settled={p2pSessionManager.IsPeerSettled(debugOwnerJoinIndex)}, disconnected={p2pSessionManager.IsPeerDisconnected(debugOwnerJoinIndex)}, brake={resyncTimerGapBrake}, gaveUp={resyncBrakeGaveUp}");
+                        Debug.Log($"[RESYNC-TRACE] DaRegular applied from ownerJoinIndex={debugOwnerJoinIndex}: lcac {debugPrevLcacIfdId}->{newLcacIfdId}, udpLcac {debugPrevUdpLcacIfdId}->{newUdpLcacIfdId}, settled={p2pSessionManager.IsPeerSettled(debugOwnerJoinIndex)}, disconnected={p2pSessionManager.IsPeerDisconnected(debugOwnerJoinIndex)}, brake={resyncTimerGapBrake}, gaveUp={resyncGaveUpWaitingForOwner}");
                     }
                 }
 #endif
@@ -515,11 +567,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     }
                     readyGoPanel.hideReady();
                     readyGoPanel.hideGo();
-                    if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING == battleState
-                        || PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_AUTO_REJOIN == battleState
-                        || PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_MANUAL_REJOIN == battleState) {
+                    if (IsInRejoinState) {
                         autoRejoinQuota = DEFAULT_AUTO_REJOIN_QUOTA;
                         rejoinPrompt.OnCancel(null);
+                        DisposeRejoinTimer("RefRdf/DirectSnatch recovery"); // rejoin succeeded: no more timeout
                         var prevCsharpTimerRdfId = csharpTimerRdfId;
                         if (FRONTEND_DirectSnatch(battle)) {
                             skipInterpolation = true;
@@ -528,6 +579,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                             startFrozenGracePeriod($"[REJOIN SNATCH] @csharpTimerRdfId={prevCsharpTimerRdfId}->{csharpTimerRdfId}, chaserRdfIdLowerBound={downsyncSnapshotHolder.RefRdfId}, lcacIfdId={newLcacIfdId}, lastSentIfdId={lastSentIfdId}, udpLcacIfdId={newUdpLcacIfdId}");
                         }
                     }
+                    // Safe because the DaRegular case is guarded by (battle != 0 && csharpTimerRdfId >= 0) at its top,
+                    // so a late snapshot from a previous battle cannot reach this write.
                     battleState = PbPrimitivesOverride.ROOM_STATE_IN_BATTLE;
                     enableBattleInput(true);
                 }
@@ -696,6 +749,10 @@ public class SteamOnlineMapController : AbstractJoltMapController {
     public void onCharacterSelectGoAction(uint speciesId) {
         Debug.Log($"Executing {GetType()}.onCharacterSelectGoAction with selectedSpeciesId={speciesId}, battleState={battleState}");
 
+        // GO starts a fresh room search. The previous-match rejoin prompt/timer must not outlive that intent: its
+        // async match-list callback would otherwise create a lobby while a stale rejoin state controls adoption.
+        DisposeRejoinTimer($"{GetType()}.onCharacterSelectGoAction");
+        hideRejoinPrompt();
         battleState = PbPrimitivesOverride.ROOM_STATE_IDLE;
 
         JoltWsSessionManager.Instance.SetSpeciesId(speciesId);
@@ -878,27 +935,69 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         return battleState;
     }
 
-    public bool AttemptToRejoinBattle() {
-        bool res = p2pSessionManager.JoinTargetLobby(p2pSessionManager.GetCurrentLobbyId(), "AttemptToRejoinBattle");
-        if (res) {
-            battleState = PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING;
-            // Same reasoning as "OnLobbyMemberRejoined": a rejoining client must be allowed to brake again, otherwise a
-            // clock gap that made the previous attempt give up is never waited out after the rejoin completes.
-            resyncBrakeGaveUp = false;
-            resyncBrakeRdfCnt = 0;
-        } else {
-            rejoinPrompt.ToggleUIInteractability(false);
-            rejoinPrompt.TogglePlayerInput(false);
-            rejoinPrompt.gameObject.SetActive(false);
-            battleState = PbPrimitivesOverride.ROOM_STATE_IN_BATTLE;
-        }
-        return res;
+    public enum AttemptToRejoinBattleResult {
+        NotLive,          // battle dead or target Nil: cannot rejoin
+        JoinRequested,    // FRONTEND_REJOINING: a fresh rejoin is in flight
+        AlreadyInTarget,  // Steam still lists self: IN_BATTLE restored (session + peers restored)
     }
 
-    public void OnRejoinFailed(in long expectedOldBattleState) {
-        long origBattleBattle = Interlocked.CompareExchange(ref battleState, PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_MANUAL_REJOIN, expectedOldBattleState);
-        if (expectedOldBattleState == origBattleBattle) {
-            Debug.Log($"rejoinTimer ticked with battleState={origBattleBattle}, about to re-enable SteamRejoinPrompt UI");
+    public AttemptToRejoinBattleResult AttemptToRejoinBattle() {
+        CSteamID targetLobbyId = p2pSessionManager.GetCurrentLobbyId();
+        bool battleStillLive = (UIntPtr.Zero != battle) && (0 <= csharpTimerRdfId);
+        if (CSteamID.Nil == targetLobbyId || !battleStillLive) {
+            // csharpTimerRdfId == -1 is the dead-battle signal: onBattleStopped sets it and it only advances once the
+            // next battle runs Update. localTimerEnded is deliberately NOT used -- it is already true during the
+            // end-of-match confirmation window (still IN_BATTLE, waiting <=10s for the last downsync confirmations),
+            // and OnBattleStopped/resetCurrentMatch clear it. Treating localTimerEnded as dead here would strand that
+            // still-live window in AWAITING_MANUAL_REJOIN instead of letting the rejoin settle it.
+            Debug.LogWarning($"AttemptToRejoinBattle skipped: targetLobbyId={targetLobbyId}, battleStillLive={battleStillLive}, csharpTimerRdfId={csharpTimerRdfId}, localTimerEnded={localTimerEnded}, battleState={battleState}.");
+            hideRejoinPrompt();
+            if (!battleStillLive && IsInRejoinState) {
+                battleState = PbPrimitivesOverride.ROOM_STATE_IDLE;
+            }
+            return AttemptToRejoinBattleResult.NotLive;
+        }
+
+        SteamP2PSessionManager.JoinTargetLobbyResult joinResult = p2pSessionManager.JoinTargetLobby(targetLobbyId, "AttemptToRejoinBattle");
+        if (SteamP2PSessionManager.JoinTargetLobbyResult.JoinRequested == joinResult) {
+            battleState = PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING;
+            // Arm here (not only in OnLobbyEntered) so a LobbyEnter_t that never arrives still times out, and so each
+            // new attempt gets a fresh 10s instead of inheriting a stale deadline from the previous attempt.
+            rejoinDeadlineAtRealtime = Time.realtimeSinceStartup + 10.0f;
+            // Same reasoning as "OnLobbyMemberRejoined": a rejoining client must be allowed to brake again, otherwise a
+            // clock gap that made the previous attempt give up is never waited out after the rejoin completes.
+            resyncGaveUpWaitingForOwner = false;
+            resyncBrakeRdfCnt = 0;
+            return AttemptToRejoinBattleResult.JoinRequested;
+        }
+
+        hideRejoinPrompt();
+        if (SteamP2PSessionManager.JoinTargetLobbyResult.AlreadyInTarget == joinResult) {
+            // AlreadyInTarget means Steam still lists self here: a spurious self-left, or a late LobbyEnter_t success
+            // after the deadline retired the join. Resume the battle and restore the P2P session + peer availability,
+            // since the rejoin branch (which does this) was bypassed. Deliberately do NOT reset the resync brake
+            // (resyncGaveUpWaitingForOwner/resyncBrakeRdfCnt): the client never actually left the lobby, so its "gave
+            // up waiting for the owner" state is still the truth -- unlike JoinRequested, which re-arms it.
+            battleState = PbPrimitivesOverride.ROOM_STATE_IN_BATTLE;
+            DisposeRejoinTimer($"{GetType()}.AttemptToRejoinBattle/AlreadyInTarget"); // defensive: no deadline should be live here, but clear any stray one
+            startP2PSessionTaskIfNotYet();
+            p2pSessionManager.ClearPeerAvailabilityAfterRejoin($"{GetType()}.AttemptToRejoinBattle/AlreadyInTarget");
+            p2pSessionManager.PunchPeers();
+            return AttemptToRejoinBattleResult.AlreadyInTarget;
+        }
+        Debug.LogWarning($"AttemptToRejoinBattle could not join targetLobbyId={targetLobbyId}, result={joinResult}, battleState={battleState}.");
+        return AttemptToRejoinBattleResult.NotLive;
+    }
+
+    public void OnRejoinFailed() {
+        // The rejoin attempt is over either way (deadline expiry or a failed LobbyEnter_t): clear the deadline so a
+        // later attempt starts fresh instead of being aborted by a stale value.
+        DisposeRejoinTimer("OnRejoinFailed");
+        long origBattleBattle = Interlocked.CompareExchange(ref battleState, PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_MANUAL_REJOIN, PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING);
+        if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING == origBattleBattle) {
+            Debug.Log($"rejoin failed at battleState={origBattleBattle}, about to re-enable SteamRejoinPrompt UI");
+        } else {
+            Debug.LogWarning($"OnRejoinFailed: state already advanced past FRONTEND_REJOINING (battleState={origBattleBattle}); ignoring the late failure.");
         }
     }
 
@@ -928,6 +1027,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         autoRejoinQuota = DEFAULT_AUTO_REJOIN_QUOTA;
         cleanupNetworkSessionsReentrantSafe(); // Make sure that all resources are properly deallocated
         base.onBattleStopped();
+        // Only the next match preparation resets this normally; clearing it here stops a stray IN_BATTLE from ending instantly.
+        localTimerEnded = false;
         p2pSessionManager?.ResetPeerInactiveSnapshot();
         if (null != readyGoPanel) {
             readyGoPanel.resetCountdown();
@@ -936,11 +1037,8 @@ public class SteamOnlineMapController : AbstractJoltMapController {
             bgmSource.Stop();
         }
 
-        if (null != rejoinPrompt) {
-            rejoinPrompt.ToggleUIInteractability(false);
-            rejoinPrompt.TogglePlayerInput(false);
-            rejoinPrompt.gameObject.SetActive(false);
-        }
+        DisposeRejoinTimer($"{GetType()}.OnBattleStopped");
+        hideRejoinPrompt();
 
         Debug.LogWarning($"Ending {GetType()}.OnBattleStopped: thread ud={Thread.CurrentThread.ManagedThreadId}.");
     }
@@ -1054,9 +1152,18 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         }
 
         if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_MANUAL_REJOIN == battleState) {
-            rejoinPrompt.gameObject.SetActive(true);
-            rejoinPrompt.ToggleUIInteractability(true);
-            rejoinPrompt.TogglePlayerInput(true);
+            if (null != rejoinPrompt) {
+                rejoinPrompt.gameObject.SetActive(true);
+                rejoinPrompt.ToggleUIInteractability(true);
+                rejoinPrompt.TogglePlayerInput(true);
+            }
+            return;
+        }
+
+        if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING == battleState
+            && 0.0f <= rejoinDeadlineAtRealtime
+            && Time.realtimeSinceStartup >= rejoinDeadlineAtRealtime) {
+            OnRejoinFailed();
             return;
         }
 
@@ -1177,9 +1284,9 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                     byte selfIsOwnerAsByte = (byte)(resyncSelfIsOwner ? 1 : 0);
                     if (resyncLastObservedSelfIsOwner != selfIsOwnerAsByte) {
                         if (255 != resyncLastObservedSelfIsOwner) {
-                            if (resyncBrakeGaveUp) {
+                            if (resyncGaveUpWaitingForOwner) {
                                 Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC] lobby ownership changed (selfIsOwner={resyncSelfIsOwner}): re-arming the clock-gap brake after it had given up at resyncBrakeRdfCnt={resyncBrakeRdfCnt} rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}");
-                                resyncBrakeGaveUp = false;
+                                resyncGaveUpWaitingForOwner = false;
                                 resyncBrakeRdfCnt = 0;
                             } else if (resyncLogEnabled) {
                                 Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC] lobby ownership changed (selfIsOwner={resyncSelfIsOwner}): keeping the clock-gap brake state (braking={resyncTimerGapBrake}, resyncBrakeRdfCnt={resyncBrakeRdfCnt} rdf)");
@@ -1206,7 +1313,7 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                                 --resyncWaitLogRdfCnt;
                             }
                         }
-                    } else if (!resyncTimerGapBrake && !resyncBrakeGaveUp && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
+                    } else if (!resyncTimerGapBrake && !resyncGaveUpWaitingForOwner && ifdLagInRdf >= RESYNC_ENGAGE_RDF) {
                         resyncTimerGapBrake = true;
                         resyncBrakeRdfCnt = 0;
                         resyncWaitLogRdfCnt = 0;
@@ -1225,13 +1332,13 @@ public class SteamOnlineMapController : AbstractJoltMapController {
                             Debug.LogWarning($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] RESUMED, host caught up after waitedRdf={resyncBrakeRdfCnt}: ifdLag={ifdLag}ifd == {ifdLagInRdf}rdf <= freezeRdfLagThreshold={freezeRdfLagThreshold}rdf, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}, retransmit(sent={resyncRetransmitSentCnt}, empty={resyncRetransmitEmptyCnt}, lastBytes={resyncRetransmitLastBytes}, lastIfd=[{resyncRetransmitLastStIfdId}, {resyncRetransmitLastEdIfdId}])");
                         }
                         resyncTimerGapBrake = false;
-                        resyncBrakeGaveUp = false;
+                        resyncGaveUpWaitingForOwner = false;
                     }
                     ifdFrontShouldFreeze = (ifdFrontShouldFreeze || resyncTimerGapBrake);
                     if (resyncTimerGapBrake && RESYNC_BRAKE_MAX_RDF <= resyncBrakeRdfCnt) {
                         Debug.LogError($"@csharpTimerRdfId={csharpTimerRdfId} [RESYNC-WAIT] GIVING UP after resyncBrakeRdfCnt={resyncBrakeRdfCnt} >= RESYNC_BRAKE_MAX_RDF={RESYNC_BRAKE_MAX_RDF}: proceeding with a divergent clock rather than freezing forever, {formatResyncDiagnostics(localRequiredIfdId, toGenIfdId, chaserRdfIdLowerBound)}, retransmit(sent={resyncRetransmitSentCnt}, empty={resyncRetransmitEmptyCnt}, lastBytes={resyncRetransmitLastBytes}, lastIfd=[{resyncRetransmitLastStIfdId}, {resyncRetransmitLastEdIfdId}])");
                         resyncTimerGapBrake = false;
-                        resyncBrakeGaveUp = true;
+                        resyncGaveUpWaitingForOwner = true;
                         ifdFrontShouldFreeze = false;
                     }
 
@@ -1548,13 +1655,14 @@ public class SteamOnlineMapController : AbstractJoltMapController {
         resyncTimerGapBrake = false;
         resyncBrakeRdfCnt = 0;
         resyncLastRetransmitAtRealtime = -1.0f;
-        resyncBrakeGaveUp = false;
+        resyncGaveUpWaitingForOwner = false;
         resyncLastObservedSelfIsOwner = 255;
         resyncLastObservedUdpLcacIfdId = -2;
         resyncLastUdpLcacAdvanceAtRealtime = Time.realtimeSinceStartup;
         frozenRdfCount = 0;
         frozenGracingRdfCnt = 0;
         localTimerEnded = false;
+        rejoinDeadlineAtRealtime = -1.0f; // no rejoin is in flight at match start; also cleared by OnBattleStopped/DisposeRejoinTimer
         lastSentIfdId = -1;
         newLcacIfdId = -1;
         newUdpLcacIfdId = -1;

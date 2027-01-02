@@ -417,6 +417,9 @@ message CharacterConfig {
     bool sliding_omit_soft_pushback = 283;
     bool dashing_omit_soft_pushback = 284;
     bool air_dashing_omit_soft_pushback = 285;
+    // Hides the short-lived in-place HP bar spawned when this species takes damage. Presentation only: it does not
+    // affect the simulation or rollback state. Default false; the runtime override enables it for low-HP trash.
+    bool hide_inplace_hp_bar = 286;
 
     int32 hardness = 50;
     float vision_offset_x = 51;
@@ -1023,6 +1026,12 @@ message BulletConfig {
     optional float vision_offset_y = 95;
     optional float vision_size_x = 96;
     optional float vision_size_y = 97;
+
+    // [DODGE WINDOW] Absolute end frame (exclusive) of a dash/slide/air-dash's dodge window, in
+    // "frames_in_ch_state". The start is always 0, so the window is [0, dodgeable_ed_frame).
+    // When unset (0), the engine falls back to "startup_frames + active_frames / 2". Set it to a
+    // positive value to override that default end frame (e.g. to dodge the full startup + active).
+    int32 dodgeable_ed_frame = 98;
 
     BuffConfig buff_config = 1031;
 

@@ -87,6 +87,13 @@ public:
     virtual void onTargetLockReleased(CharacterDownsync* nextChd) const { }
 
     /*
+    Reusable free-aim helper: latches "nextChd->aiming_q" toward the locked opponent's offset, clamped to a
+    +/-45 degree elevation band and mirrored into the NPC's facing frame. Shared by BlackShooter2/DefenseTower1
+    today; a new ranged species (e.g. FlyingDemon) reuses it instead of duplicating the quaternion math.
+    */
+    static void clampAimQAtTarget(const BaseBattleCollisionFilter* baseBattleFilter, CharacterDownsync* nextChd, const Vec3& currChdFacing, const Vec3& selfPositionDiffForOppoChUd);
+
+    /*
     [LOCK CHANGE GRACE] While the incumbent lock is alive and was changed less than "LOCK_CHANGE_GRACE_RDF_CNT"
     rdfs ago, keep it as the effective opponent even if the vision pass currently selects another one. After the
     grace expires the normal vision selection is free to switch targets again. A dead/removed incumbent does not

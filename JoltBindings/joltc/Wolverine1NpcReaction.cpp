@@ -185,21 +185,8 @@ int Wolverine1NpcReaction::deriveNpcVisionReactionAgainstOppoChUd(int rdfId, con
             const auto& cancelTransitDict = activeBlConfig->cancel_transit();
             auto cancelTransitIt = cancelTransitDict.find(proposedEncodedPattern);
             if (cancelTransitIt != cancelTransitDict.end()) {
-                uint32_t candSkillId = cancelTransitIt->second;
-                int cancellableStFramesCompensation = 0;
-                const auto& allSkillConfigs = globalConfigConsts->skill_configs();
-                auto candSkillIt = allSkillConfigs.find(candSkillId);
-                if (candSkillIt != allSkillConfigs.end()) {
-                    cancellableStFramesCompensation = candSkillIt->second.cancellable_st_frames_compensation();
-                }
-
-                bool activeSkillHitCancellable = (
-                    activeBlConfig->cancellable_st_frame() <= currChd.frames_in_ch_state() + cancellableStFramesCompensation
-                                                    && 
-                                                    currChd.frames_in_ch_state() <= activeBlConfig->cancellable_ed_frame()
-                                                 ); 
-
-                if (activeSkillHitCancellable) {
+                const uint32_t candSkillId = cancelTransitIt->second;
+                if (baseBattleFilter->isHitCancellable(activeBlConfig, currChd.frames_in_ch_state(), candSkillId, globalConfigConsts->skill_configs())) {
                     toUseSkillId = candSkillId;
                     baseBattleFilter->FindBulletConfig(toUseSkillId, 1, toUseSkill, toUseBlConfig, globalConfigConsts->skill_configs());
                 }

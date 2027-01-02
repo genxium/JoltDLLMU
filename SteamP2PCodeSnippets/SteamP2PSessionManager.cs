@@ -22,6 +22,12 @@ public class SteamP2PSessionManager {
     protected const int UPSYNC_SNAPSHOT_BUFFER_PREALLOCATE_COUNT = 8;
     protected const int RECOVERY_PROBE_INTERVAL_MILLIS = 2000;
 
+    public enum JoinTargetLobbyResult {
+        InvalidTarget = 0,
+        AlreadyInTarget = 1,
+        JoinRequested = 2,
+    }
+
     public CSteamID GetCurrentLobbyId() {
         return m_currentLobbyId;
     }
@@ -64,29 +70,35 @@ public class SteamP2PSessionManager {
         m_LobbyMatchList.Set(steamCall);
     }
 
-    public bool JoinTargetLobby(CSteamID targetLobbyId, in string motivation) {
+    public JoinTargetLobbyResult JoinTargetLobby(CSteamID targetLobbyId, in string motivation) {
+        if (CSteamID.Nil == targetLobbyId) {
+            Debug.LogWarning($"JoinTargetLobby ignored: targetLobbyId=Nil, motivation={motivation}.");
+            return JoinTargetLobbyResult.InvalidTarget;
+        }
+
         int lobbyMembersCnt = SteamMatchmaking.GetNumLobbyMembers(targetLobbyId);
-        bool isArealdyInTargetLobby = false;
+        bool isAlreadyInTargetLobby = false;
+        // Check the target lobby's members, not m_currentLobbyId: joining another room while already in one must proceed.
         for (int i = 0; i < lobbyMembersCnt; i++) {
-            CSteamID memberSteamID = SteamMatchmaking.GetLobbyMemberByIndex(m_currentLobbyId, i);
+            CSteamID memberSteamID = SteamMatchmaking.GetLobbyMemberByIndex(targetLobbyId, i);
             if (CSteamID.Nil == memberSteamID) {
                 break;
             }
             if (memberSteamID == SteamUser.GetSteamID()) {
-                isArealdyInTargetLobby = true;
+                isAlreadyInTargetLobby = true;
                 break;
             }
         }
 
-        if (isArealdyInTargetLobby) {
+        if (isAlreadyInTargetLobby) {
             Debug.Log($"Self is already in targetLobbyId={targetLobbyId} with existingNumLobbyMembers={lobbyMembersCnt}, motivation={motivation}...");
-            return false;
+            return JoinTargetLobbyResult.AlreadyInTarget;
         }
 
         Debug.Log($"Joining targetLobbyId={targetLobbyId} with motivation={motivation}...");
         lastJoinTargetLobbyId = targetLobbyId;
         SteamMatchmaking.JoinLobby(targetLobbyId);
-        return true;
+        return JoinTargetLobbyResult.JoinRequested;
     }
 
     public void LeaveCurrentLobbyReentrantSafe() {
@@ -294,6 +306,9 @@ public class SteamP2PSessionManager {
     // queued probe whose candidacy is gone.
     protected const int MAX_RECOVERY_CANDIDATE_SLOTS = 64; // matches native MAX_PEER_INACTIVE_REASON_SLOTS
     protected readonly int[] sessionFailureRecoveryCandidateGenerations = new int[MAX_RECOVERY_CANDIDATE_SLOTS + 1];
+    // Per-battle nonce, reset in ClearSessionFailureRecoveryCandidates. It stamps queued probes so the send task
+    // can drop one whose candidate was disarmed; receipt is gated by the receiver's own candidate set and the send
+    // path checks IsTransportDisconnected, so a value reused across battles is harmless.
     protected int sessionFailureRecoveryCandidateGenerationCounter = 0;
     protected long lastRecoveryProbeEnqueuedAtMillis = 0;
     protected int recoveryProbeEnqueuedCount = 0;
@@ -385,6 +400,23 @@ public class SteamP2PSessionManager {
             }
         }
         sessionFailureRecoveryCandidateJoinIndices.Clear();
+        // Reset the nonce each battle so it is bounded by the arm count within one battle and cannot overflow. A
+        // stale queued probe from a previous battle (which teardown normally drains) would at worst cause a harmless
+        // extra probe, because receipt is gated by the receiver's own candidate set.
+        sessionFailureRecoveryCandidateGenerationCounter = 0;
+    }
+
+    // Clear stale peer-availability state after a rejoin that bypassed the onLobbyEntered success path: a late
+    // LobbyEnter_t success retired by the deadline, or an AlreadyInTarget resume. Mirrors the inline cleanup in
+    // onLobbyEntered (C# suspicion + recovery candidates + native inactive mask + snapshot).
+    public void ClearPeerAvailabilityAfterRejoin(in string motivation) {
+        suspectedDisconnectingSinceTick.Clear();
+        ClearSessionFailureRecoveryCandidates();
+        if (null != map) {
+            map.ClearAllPeerInactive(motivation);
+        } else {
+            ResetPeerInactiveSnapshot();
+        }
     }
 
     // Low-rate recovery attempt for peers whose SessionFailure suspicion timed out into TransportDisconnected.
@@ -971,11 +1003,40 @@ public class SteamP2PSessionManager {
         }
     }
 
+    // Adopt a lobby's ownership state: the owner may have migrated while this client was outside the lobby (e.g.
+    // during a rejoin timeout), so re-query it instead of trusting the stale m_currentLobbyOwnerId.
+    private void AdoptLobbyOwnership(in CSteamID lobbyId) {
+        m_currentLobbyId = lobbyId;
+        CSteamID lobbyOwner = SteamMatchmaking.GetLobbyOwner(lobbyId);
+        m_currentLobbyOwnerId = lobbyOwner;
+        m_isCurrentLobbyOwner = (m_currentLobbyOwnerId == SteamUser.GetSteamID());
+    }
+
     protected void onLobbyEntered(LobbyEnter_t callback) {
         EChatRoomEnterResponse resp = (EChatRoomEnterResponse)((int)callback.m_EChatRoomEnterResponse);
         var battleState = map.GetBattleState();
         CSteamID targetLobbyId = new CSteamID(callback.m_ulSteamIDLobby);
         if (EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess == resp) {
+            if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_MANUAL_REJOIN == battleState) {
+                // LobbyEnter_t carries no request id: only a success for the retired rejoin target (or the current
+                // lobby) may refresh ownership; an unrelated pending request (older join, pending creation) must not
+                // switch m_currentLobbyId/ownership away from the battle lobby.
+                bool matchesRetiredRejoin = (CSteamID.Nil != lastJoinTargetLobbyId && lastJoinTargetLobbyId == targetLobbyId)
+                    || m_currentLobbyId == targetLobbyId;
+                if (!matchesRetiredRejoin) {
+                    Debug.LogWarning($"###Ignoring stale LobbyEnter_t success for targetLobbyId={targetLobbyId} at battleState={battleState} (unrelated lobby), currentLobbyId={m_currentLobbyId}, lastJoinTargetLobbyId={lastJoinTargetLobbyId}###");
+                    return;
+                }
+                // The rejoin attempt already timed out (or failed) and the player is being prompted. A late success
+                // for the retired target must not half-adopt the lobby: OnLobbyEntered has no AWAITING_MANUAL_REJOIN
+                // branch, so the P2P session task would never be restarted. Refresh ownership + clear stale peer
+                // availability (the client is back in the lobby) so the later manual Rejoin resumes cleanly.
+                lastJoinTargetLobbyId = CSteamID.Nil;
+                AdoptLobbyOwnership(targetLobbyId);
+                ClearPeerAvailabilityAfterRejoin($"onLobbyEntered/late-success/battleState={battleState}");
+                Debug.LogWarning($"###Ignoring late LobbyEnter_t success for targetLobbyId={targetLobbyId} at battleState={battleState} (rejoin already retired)###");
+                return;
+            }
             bool isPendingJoinSuccess = (CSteamID.Nil != lastJoinTargetLobbyId) && (lastJoinTargetLobbyId == targetLobbyId);
             bool isPendingCreateEnter = (CSteamID.Nil == lastJoinTargetLobbyId) && createLobbyPending && (m_currentLobbyId != targetLobbyId);
             bool isCurrentLobbyEnter = (CSteamID.Nil == lastJoinTargetLobbyId) && (m_currentLobbyId == targetLobbyId);
@@ -986,7 +1047,6 @@ public class SteamP2PSessionManager {
                 Debug.LogWarning($"###Ignoring stale LobbyEnter_t success for targetLobbyId={targetLobbyId} at battleState={battleState}, latest requested={lastJoinTargetLobbyId}, currentLobbyId={m_currentLobbyId}###");
                 return;
             }
-            m_currentLobbyId = targetLobbyId;
             lastJoinTargetLobbyId = CSteamID.Nil;
             if (isPendingCreateEnter) {
                 createLobbyPending = false;
@@ -994,9 +1054,7 @@ public class SteamP2PSessionManager {
 
             // Hand off to your underlying P2P Network Transport layer here
             // The host's SteamID can be discovered by querying the lobby owner
-            CSteamID lobbyOwner = SteamMatchmaking.GetLobbyOwner(m_currentLobbyId);
-            m_currentLobbyOwnerId = lobbyOwner;
-            m_isCurrentLobbyOwner = (m_currentLobbyOwnerId == SteamUser.GetSteamID());
+            AdoptLobbyOwnership(targetLobbyId);
             int lobbyMembersCnt = SteamMatchmaking.GetNumLobbyMembers(targetLobbyId);
 
             if (m_isCurrentLobbyOwner) {
@@ -1023,7 +1081,12 @@ public class SteamP2PSessionManager {
             // successful rejoin while containing none of that battle.
             Debug.LogWarning($"###Failed to re-enter targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp}, NOT creating a fallback lobby###");
             lastJoinTargetLobbyId = CSteamID.Nil;
-            map.OnRejoinFailed(PbPrimitivesOverride.ROOM_STATE_FRONTEND_REJOINING);
+            map.OnRejoinFailed();
+        } else if (PbPrimitivesOverride.ROOM_STATE_FRONTEND_AWAITING_MANUAL_REJOIN == battleState) {
+            // Late failure for a rejoin that already timed out: abandon and ignore instead of raising
+            // OnLobbyEnterUnavailable on top of the existing manual-rejoin prompt.
+            lastJoinTargetLobbyId = CSteamID.Nil;
+            Debug.LogWarning($"###Ignoring late LobbyEnter_t failure for targetLobbyId={targetLobbyId} at battleState={battleState} due to {resp} (rejoin already retired)###");
         } else if (PbPrimitivesOverride.ROOM_STATE_IDLE >= battleState) {
             // The only case that fabricates a lobby: a stale room id picked while this client is in no room and no
             // battle, where there is nothing else to fall back to.

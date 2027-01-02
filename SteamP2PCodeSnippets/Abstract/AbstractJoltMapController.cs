@@ -2427,7 +2427,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
     }
 
     public void showInplaceHpBar(int rdfId, CharacterDownsync currCharacterDownsync, float wx, float wy, ulong lookupKey, CharacterConfig chConfig) {
-        if (hideInplaceHpBars) return;
+        if (hideInplaceHpBars || chConfig.HideInplaceHpBar) return;
 
         var (inplaceHpBarAnimCtrl, oldUd) = inplaceHpBarAnimPool.GetOrCreateAnimNode(lookupKey, chConfig.SpeciesId, chConfig, underlyingMap.transform);
 
@@ -2457,7 +2457,7 @@ public abstract class AbstractJoltMapController : MonoBehaviour {
         observeFirstHitProbe(rdfId, currCharacterDownsync, lookupKey, isNpc, isActiveBoss, in hitStopDecision);
 
         if (!hideInplaceHpBars) {
-            if (!isActiveBoss && lookupKey != Bindings.APP_CalcPlayerUserData(selfPlayerInfo.JoinIndex) && CharacterState.Dying != currCharacterDownsync.ChState && 0 < currCharacterDownsync.DamagedHintRdfCountdown) {
+            if (!isActiveBoss && !chConfig.HideInplaceHpBar && lookupKey != Bindings.APP_CalcPlayerUserData(selfPlayerInfo.JoinIndex) && CharacterState.Dying != currCharacterDownsync.ChState && 0 < currCharacterDownsync.DamagedHintRdfCountdown) {
                 showInplaceHpBar(rdfId, currCharacterDownsync, wx, wy, lookupKey, chConfig);
             }
         }

@@ -16,6 +16,31 @@ std::atomic<int32_t> gNpcReactionLiveCnt{0};
 #include "DebugLog.h"
 #endif
 
+void BaseNpcReaction::clampAimQAtTarget(const BaseBattleCollisionFilter* baseBattleFilter, CharacterDownsync* nextChd, const Vec3& currChdFacing, const Vec3& selfPositionDiffForOppoChUd) {
+    const float xfac = (0 < currChdFacing.GetX()) ? 1.0f : -1.0f;
+    Vec3 aimN(xfac*selfPositionDiffForOppoChUd.GetX(), xfac*selfPositionDiffForOppoChUd.GetY(), 0);
+    const float aimLength = aimN.Length();
+    const float lengthEps = globalPrimitiveConsts->length_eps();
+    if (lengthEps < aimLength) {
+        aimN = aimN / aimLength;
+        const float kSin45 = 0.70710678f;
+        if (kSin45 < std::abs(aimN.GetY())) {
+            aimN = Vec3(0 <= aimN.GetX() ? kSin45 : -kSin45, 0 < aimN.GetY() ? kSin45 : -kSin45, 0);
+        }
+        Quat aimQ;
+        if (aimN.GetX() < 0 && std::abs(aimN.GetY()) <= lengthEps) {
+            aimQ = Quat(0, 0, 1, 0);
+        } else {
+            aimQ = Quat::sFromTo(Vec3(1, 0, 0), aimN);
+        }
+        baseBattleFilter->clampRotatedXAxisToXOYPlane(aimQ);
+        nextChd->set_aiming_q_x(aimQ.GetX());
+        nextChd->set_aiming_q_y(aimQ.GetY());
+        nextChd->set_aiming_q_z(aimQ.GetZ());
+        nextChd->set_aiming_q_w(aimQ.GetW());
+    }
+}
+
 void BaseNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, const Vec3& mvIntentionNorm, const Vec3& antiGravityNorm, const float gravityMagnitude, ReusableHashMap<uint64_t, const Bullet*>& currBulletsMap, const BodyInterface* biNoLock, const NarrowPhaseQuery* narrowPhaseQuery, const BaseBattleCollisionFilter* baseBattleFilter, const DefaultBroadPhaseLayerFilter& bplf, const DefaultObjectLayerFilter& olf, const NpcCharacterDownsync* nextself, const CH_COLLIDER_T* selfCollider, const BodyID& selfBodyID, const uint64_t selfUd, const NpcGoal currNpcGoal, const uint64_t currNpcCachedCueCmd, const CharacterDownsync& currChd, const MassProperties& massProps, const Vec3& currChdFacing, const CharacterConfig* cc, CharacterDownsync* nextChd, const bool cvSupported, const bool cvInAir, const bool cvOnWall, const bool currNotDashing, const bool currEffInAir, const bool currIsFlying, const bool oldNextNotDashing, const bool oldNextEffInAir, const bool inJumpStartupOrJustEnded, CharacterBase::EGroundState cvGroundState, NpcGoal& outNextNpcGoal, uint64_t& outCmd, int& outLastFledRdfId) {
     Vec3 initVisionOffset(cc->vision_offset_x(), cc->vision_offset_y(), 0);
     auto visionInitTransform = cTurn90DegsAroundZAxisMat.PostTranslated(initVisionOffset); // Rotate, and then translate
@@ -530,6 +555,7 @@ void BaseNpcReaction::extractKeyEntitiesInVision(int currRdfId, const Vec3& mvIn
     if (nullptr != visionBulletResult) {
         visionBulletResult->oppoBulletUd = 0;
         visionBulletResult->oppoAnyBulletUd = 0;
+        visionBulletResult->counterRevengeOppoUd = 0;
     }
     uint64_t fallbackVisionOppoBulletUd = 0, fallbackVisionOppoAnyBulletUd = 0;
 

@@ -186,11 +186,23 @@ void DemonFireSlimeNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, c
     const auto leapSlamSkillIt = allSkillConfigs.find(dDfsLeapSlamAscendingSkillId);
     const bool leapSlamAffordable = leapSlamSkillIt != allSkillConfigs.end()
         && currChd.mp() >= leapSlamSkillIt->second.mp_delta();
-    const NpcVisionBulletResult* visionBulletResult = (nullptr != baseBattleFilter ? baseBattleFilter->mutableNpcVisionBulletResult(selfUd) : nullptr);
+    NpcVisionBulletResult* visionBulletResult = (nullptr != baseBattleFilter ? baseBattleFilter->mutableNpcVisionBulletResult(selfUd) : nullptr);
     const uint64_t visionOppoBulletUd = (nullptr != visionBulletResult ? visionBulletResult->oppoBulletUd : 0);
     const uint64_t visionOppoAnyBulletUd = (nullptr != visionBulletResult ? visionBulletResult->oppoAnyBulletUd : 0);
+    // Committing to counter a bullet also makes its offender the revenge target: the base pass re-acquires
+    // that character even when it is outside the forward vision cone, turns toward it and chases it.
+    const auto requestRevengeOnBulletOffender = [&](const uint64_t bulletUd) {
+        if (nullptr == visionBulletResult || 0 == bulletUd) return;
+        auto bulletIt = currBulletsMap.find(bulletUd);
+        if (bulletIt == currBulletsMap.end() || nullptr == bulletIt->second) return;
+        const uint64_t offenderUd = bulletIt->second->offender_ud();
+        const uint64_t offenderUdt = BaseBattleCollisionFilter::getUDT(offenderUd);
+        if (UDT_PLAYER != offenderUdt && UDT_NPC != offenderUdt) return;
+        visionBulletResult->counterRevengeOppoUd = offenderUd;
+    };
     if (hasFrontOppo && leapSlamAffordable && 0 != visionOppoBulletUd) {
         // Bullet vision reaction: leap at an approaching hostile projectile and slam back down.
+        requestRevengeOnBulletOffender(visionOppoBulletUd);
         dfsEncodeAction(DfsAction::LeapSlam, outCmd);
         return;
     }
@@ -198,6 +210,7 @@ void DemonFireSlimeNpcReaction::postStepDeriveNpcVisionReaction(int currRdfId, c
         // In-vision anti-bullet path: any hostile non-Melee/non-TerrainMelee/non-Summon bullet that entered
         // vision triggers the leap regardless of target lock, target facing or the bullet's heading. This is
         // the fallback for bullets that never satisfy the approaching-bullet path above.
+        requestRevengeOnBulletOffender(visionOppoAnyBulletUd);
         dfsEncodeAction(DfsAction::LeapSlam, outCmd);
         return;
     }

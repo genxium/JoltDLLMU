@@ -270,6 +270,7 @@ namespace JoltCSharp {
             BAT1.VisionHalfHeight = (32.0f);
             BAT1.VisionTopRadius = (12.0f);
             BAT1.VisionBottomRadius = (16.0f);
+            var FIRE_BAT1 = underlying[PbPrimitivesOverride.SPECIES_FIRE_BAT1];
 
             var BLACKTHROWER1 = underlying[PbPrimitivesOverride.SPECIES_BLACKTHROWER1];
             BLACKTHROWER1.Hp = 60;
@@ -514,13 +515,14 @@ namespace JoltCSharp {
             - Bat1 is the cheapest and most numerous mob, so it pays on only 1 kill in 3;
             - Wolf1 is summoned by Wolverine1's super, and a coin faucet on a summon rewards farming that super,
               hence mostly "None" with an occasional heal;
-            - Wolverine1 and Golem are the two elites, and the chapter's only DragonCrystal sources;
+            - Wolverine1 and Golem are the chapter's only DragonCrystal sources (Wolverine1 is a confirmed boss
+              of DestroyedAvalon; Golem is a non-boss elite);
             - Headquarter1 is a structure and always pays, split between coin and one crystal;
             - Police/ShieldGuard are mid-role chaff.
             - every non-boss NPC also carries a FreezerBomb chance: the authored weights are scaled to total 100
               and "(pkts.FreezerBomb, N)" is appended -- weight 1 (about 1%) for the general roster, weight 5
               (exactly 5%) for the cheapest/most numerous mobs Bat1 and Wolf1. Acrobat1, which had no table,
-              gets a FreezerBomb/None table. Bosses, elites (Wolverine1, Golem, DemonFireSlime), structures
+              gets a FreezerBomb/None table. Bosses (Wolverine1, DemonFireSlime), Golem, the structures
               (Headquarter1, DefenseTower1) and the unused species stay without the bomb.
 
             [WARNING] Both peers resolve drops -- "calcDeterministicExhaustedDropPkt" runs client- and server-side and
@@ -542,7 +544,7 @@ namespace JoltCSharp {
             BAT1.DropOptions = PbDropTable((pkts.Coin, 32u), (pkts.None, 63u), (pkts.FreezerBomb, 5u));
             // [M2-5] The shaft FireBats guard the climb before the roof exam and are easy to skip without a reward;
 // make clearing them a rest-beat choice: a heal (HpSmall effective = 15 via PbPickablesOverride) or a coin, never a dry kill.
-            underlying[PbPrimitivesOverride.SPECIES_FIRE_BAT1].DropOptions = PbDropTable((pkts.HpSmall, 50u), (pkts.Coin, 50u), (pkts.FreezerBomb, 1u));
+            FIRE_BAT1.DropOptions = PbDropTable((pkts.HpSmall, 50u), (pkts.Coin, 50u), (pkts.FreezerBomb, 1u));
 
             WOLF1.DropOptions = PbDropTable((pkts.HpSmall, 24u), (pkts.None, 71u), (pkts.FreezerBomb, 5u));
 
@@ -628,6 +630,24 @@ namespace JoltCSharp {
             ACROBAT1.InitSkillTransit[PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, false, false, false, false)] = PbPrimitivesOverride.ThunderBoltId;
             ACROBAT1.InitSkillTransit[PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, false, false, false, false, true, false, false, false)] = PbPrimitivesOverride.ThunderBoltId;
             ACROBAT1.InitSkillTransit[PbBuilders.EncodePatternForInitSkill(primitiveConstsUnderlying.PatternB, true, false, false, false, false, false, false, false)] = PbPrimitivesOverride.ThunderBoltId;
+
+            /*
+            [In-place HP bar] The floating damage bar is sized at 100 HP per 32 px, so the low-HP species below would
+            show only a 2-19 px sliver. Hide it for them and let hit sparks, hitstop and the death animation carry
+            the hit feedback. "hide_inplace_hp_bar" is presentation-only and does not affect the simulation. Bosses
+            already use the top-centre heading, and the 150+ HP units (Police, DefenseTower1, DemonFireSlime,
+            IroncladCrab, Golem) keep the bar as their only HP readout. ShieldGuard1 keeps it too: its Def1 guard
+            state is drawn as a shield beside the bar, so the bar must be there to carry it.
+            */
+            BAT1.HideInplaceHpBar = true;
+            FIRE_BAT1.HideInplaceHpBar = true;
+            BLACKSABER1.HideInplaceHpBar = true;
+            BLACKSABER2.HideInplaceHpBar = true;
+            BLACKTHROWER1.HideInplaceHpBar = true;
+            BLACKSHOOTER1.HideInplaceHpBar = true;
+            BLACKSHOOTER2.HideInplaceHpBar = true;
+            WOLF1.HideInplaceHpBar = true;
+            ACROBAT1.HideInplaceHpBar = true;
 
             rectifyByPPU();
 

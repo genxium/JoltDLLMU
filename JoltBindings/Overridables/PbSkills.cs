@@ -14,6 +14,11 @@ namespace JoltCSharp {
 
         public static System.Numerics.Quaternion cTurn45DegsWrtZAxis = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitZ, 0.7853981625f);
         public static System.Numerics.Quaternion cTurn60DegsWrtZAxis = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitZ, 1.0472f);
+        /* [Commented out 2027-01-02 per request.]
+        public static System.Numerics.Quaternion cTurn22_5DegsWrtZAxis = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitZ, 0.3927f);
+        public static System.Numerics.Quaternion cTurn15DegsWrtZAxis = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitZ, 0.2618f);
+        public static System.Numerics.Quaternion cTurnNeg15DegsWrtZAxis = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitZ, -0.2618f);
+        */
 
         protected MapField<uint, Skill>? underlying;
        
@@ -1674,6 +1679,377 @@ namespace JoltCSharp {
                 BoundChState = CharacterState.Atk4,
             }.AddHit(DemonFireSlimeCastSpellHit1).AddHit(DemonFireSlimeCastSpellHit2);
 
+            /*
+            [Commented out 2027-01-02 per request — new skills from the character/bullet backlog session.]
+            // [CB-06] Auto two-stage melee lash (Succubus two-crack pattern, no legacy cancel-transit).
+            // Hit 0 hit-confirms immediately; a whiff spawns the follow-up at the end of Active.
+            BulletConfig AutoTwoStageMeleeLashHit1 = new BulletConfig {
+                StartupFrames = 5,
+                              StartupInvincibleFrames = 3,
+                              ActiveFrames = 12,
+                              HitStunFrames = 18,
+                              BlockStunFrames = 8,
+                              CooldownFrames = 30,
+                              Damage = 10,
+                              PushbackVelX = 0.3f * BATTLE_DYNAMICS_FPS,
+                              PushbackVelY = primitiveConsts.NoLockVel,
+                              SelfLockVelX = 0,
+                              SelfLockVelY = primitiveConsts.NoLockVel,
+                              SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                              HitboxOffsetX = 11f,
+                              HitboxOffsetY = 17f,
+                              HitboxHalfSizeX = 12f,
+                              HitboxHalfSizeY = 17f,
+                              CancellableStFrame = 10,
+                              CancellableEdFrame = 21,
+                              AnimName = "MeleeSlash1",
+                              HitAnimRdfCnt = 45,
+                              VanishingAnimRdfCnt = 25,
+                              BType = BulletType.Melee,
+                              Hardness = 5,
+                              GuardBreakerExtraHitCnt = 1,
+                              ReflectFireballXIfNotHarder = true,
+                              CharacterEmitSfxName = "SlashEmitSpd1",
+                              HitSfxName = "Melee_Hit2",
+                              MhType = MultiHitType.FromPrevHitActualOrActiveTimeUp,
+                              RemainsUponHit = false,
+            };
+
+            BulletConfig AutoTwoStageMeleeLashHit2 = new BulletConfig {
+                StartupFrames = 6,
+                              ActiveFrames = 10,
+                              HitStunFrames = 20,
+                              BlockStunFrames = 8,
+                              CooldownFrames = 8,
+                              Damage = 8,
+                              PushbackVelX = 0.5f * BATTLE_DYNAMICS_FPS,
+                              PushbackVelY = primitiveConsts.NoLockVel,
+                              SelfLockVelX = 0.1f * BATTLE_DYNAMICS_FPS,
+                              SelfLockVelY = primitiveConsts.NoLockVel,
+                              SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                              HitboxOffsetX = 12f,
+                              HitboxOffsetY = 17f,
+                              HitboxHalfSizeX = 13f,
+                              HitboxHalfSizeY = 18f,
+                              AnimName = "MeleeSlash1",
+                              HitAnimRdfCnt = 45,
+                              VanishingAnimRdfCnt = 25,
+                              BType = BulletType.Melee,
+                              Hardness = 6,
+                              GuardBreakerExtraHitCnt = 1,
+                              ReflectFireballXIfNotHarder = true,
+                              CharacterEmitSfxName = "SlashEmitSpd2",
+                              HitSfxName = "Melee_Hit2",
+                              MhType = MultiHitType.None,
+                              RemainsUponHit = true,
+            };
+
+            Skill AutoTwoStageMeleeLash = new Skill {
+                Id = AutoTwoStageMeleeLashId,
+                RecoveryFrames = AutoTwoStageMeleeLashHit1.StartupFrames + AutoTwoStageMeleeLashHit1.CooldownFrames,
+                RecoveryFramesOnBlock = AutoTwoStageMeleeLashHit1.StartupFrames + AutoTwoStageMeleeLashHit1.CooldownFrames,
+                RecoveryFramesOnHit = AutoTwoStageMeleeLashHit1.StartupFrames + AutoTwoStageMeleeLashHit1.CooldownFrames,
+                MpDelta = 100,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(AutoTwoStageMeleeLashHit1).AddHit(AutoTwoStageMeleeLashHit2);
+
+            // [CB-07] Contact-fused bouncing bomb. Reuse the timed-bomb throw/bounce physics and the
+            // explosion child, but detonate ONLY on character/harder-bullet contact (FromPrevHitAnyway):
+            // terrain contact bounces and never self-detonates, and the long ActiveFrames means no
+            // timeout spawn.
+            BulletConfig ContactFusedBombHit1 = new BulletConfig(BasicTimedBombHit1)
+                .SetAnimName("GoblinBomb")
+                .SetMhType(MultiHitType.FromPrevHitAnyway);
+
+            BulletConfig ContactFusedBombHit2 = new BulletConfig(BasicTimedBombHit2);
+
+            Skill ContactFusedBomb = new Skill {
+                Id = ContactFusedBombId,
+                RecoveryFrames = ContactFusedBombHit1.StartupFrames + ContactFusedBombHit1.CooldownFrames,
+                RecoveryFramesOnBlock = ContactFusedBombHit1.StartupFrames + ContactFusedBombHit1.CooldownFrames,
+                RecoveryFramesOnHit = ContactFusedBombHit1.StartupFrames + ContactFusedBombHit1.CooldownFrames,
+                MpDelta = 220,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(ContactFusedBombHit1).AddHit(ContactFusedBombHit2);
+
+            // [CB-08] Ballistic arrow: hard cartridge lobbed on a 22.5-degree upward arc that falls
+            // under gravity and rotates to follow its velocity along the parabola.
+            BulletConfig BallisticArrowHit1 = new BulletConfig {
+                StartupFrames = 6,
+                              ActiveFrames = 240,
+                              HitStunFrames = 12,
+                              BlockStunFrames = 7,
+                              CooldownFrames = 11,
+                              Damage = 12,
+                              PushbackVelX = primitiveConsts.NoLockVel,
+                              PushbackVelY = primitiveConsts.NoLockVel,
+                              SelfLockVelX = primitiveConsts.NoLockVel,
+                              SelfLockVelY = primitiveConsts.NoLockVel,
+                              SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                              HitboxOffsetX = 16f,
+                              HitboxOffsetY = 0f,
+                              HitboxHalfSizeX = 2,
+                              HitboxHalfSizeY = 2,
+                              AnimName = "BoltHead",
+                              Speed = 11.0f * BATTLE_DYNAMICS_FPS,
+                              Hardness = 5,
+                              HitAnimRdfCnt = 45,
+                              VanishingAnimRdfCnt = 25,
+                              BType = BulletType.MechanicalCartridge,
+                              FireballEmitSfxName = "PistolEmit",
+                              HitSfxName = "Piercing",
+                              HitOnRockSfxName = "Vanishing7",
+                              MhType = MultiHitType.None,
+                              RenderRotationAlongVelocity = true,
+                              GravityFactor = 0.55f,
+                              AirLinearDamping = 0.2f,
+                              InitQ = new PbQuat {
+                                  X = cTurn22_5DegsWrtZAxis.X,
+                                  Y = cTurn22_5DegsWrtZAxis.Y,
+                                  Z = cTurn22_5DegsWrtZAxis.Z,
+                                  W = cTurn22_5DegsWrtZAxis.W,
+                              },
+            };
+
+            Skill BallisticArrow = new Skill {
+                Id = BallisticArrowId,
+                RecoveryFrames = BallisticArrowHit1.StartupFrames + BallisticArrowHit1.CooldownFrames,
+                RecoveryFramesOnBlock = BallisticArrowHit1.StartupFrames + BallisticArrowHit1.CooldownFrames,
+                RecoveryFramesOnHit = BallisticArrowHit1.StartupFrames + BallisticArrowHit1.CooldownFrames,
+                MpDelta = 120,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(BallisticArrowHit1);
+
+            // [CB-09] Impact-fan arrow: the arrow detonates on wall/enemy into a 3-arrow fan at the
+            // impact point (-15 / 0 / +15 degrees), all staged by SimultaneousMultiHitCnt on one RDF.
+            BulletConfig ImpactFanArrowHit0 = new BulletConfig {
+                StartupFrames = 6,
+                              ActiveFrames = 240,
+                              HitStunFrames = 10,
+                              BlockStunFrames = 7,
+                              CooldownFrames = 11,
+                              Damage = 10,
+                              PushbackVelX = primitiveConsts.NoLockVel,
+                              PushbackVelY = primitiveConsts.NoLockVel,
+                              SelfLockVelX = primitiveConsts.NoLockVel,
+                              SelfLockVelY = primitiveConsts.NoLockVel,
+                              SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                              HitboxOffsetX = 16f,
+                              HitboxOffsetY = 0f,
+                              HitboxHalfSizeX = 2,
+                              HitboxHalfSizeY = 2,
+                              AnimName = "BoltHead",
+                              Speed = 11.0f * BATTLE_DYNAMICS_FPS,
+                              Hardness = 5,
+                              HitAnimRdfCnt = 45,
+                              VanishingAnimRdfCnt = 25,
+                              BType = BulletType.MechanicalCartridge,
+                              FireballEmitSfxName = "PistolEmit",
+                              HitSfxName = "Piercing",
+                              HitOnRockSfxName = "Vanishing7",
+                              MhType = MultiHitType.FromPrevHitAnyway,
+            };
+
+            BulletConfig ImpactFanArrowHit1 = new BulletConfig(ImpactFanArrowHit0) {
+                MhType = MultiHitType.None,
+                StartupFrames = 0,
+                ActiveFrames = 60,
+                SimultaneousMultiHitCnt = 2,
+                Speed = 10.0f * BATTLE_DYNAMICS_FPS,
+                InitQ = new PbQuat {
+                    X = cTurnNeg15DegsWrtZAxis.X,
+                    Y = cTurnNeg15DegsWrtZAxis.Y,
+                    Z = cTurnNeg15DegsWrtZAxis.Z,
+                    W = cTurnNeg15DegsWrtZAxis.W,
+                },
+            };
+
+            BulletConfig ImpactFanArrowHit2 = new BulletConfig(ImpactFanArrowHit0) {
+                MhType = MultiHitType.None,
+                StartupFrames = 0,
+                ActiveFrames = 60,
+                SimultaneousMultiHitCnt = 1,
+            };
+
+            BulletConfig ImpactFanArrowHit3 = new BulletConfig(ImpactFanArrowHit0) {
+                MhType = MultiHitType.None,
+                StartupFrames = 0,
+                ActiveFrames = 60,
+                SimultaneousMultiHitCnt = 0,
+                Speed = 10.0f * BATTLE_DYNAMICS_FPS,
+                InitQ = new PbQuat {
+                    X = cTurn15DegsWrtZAxis.X,
+                    Y = cTurn15DegsWrtZAxis.Y,
+                    Z = cTurn15DegsWrtZAxis.Z,
+                    W = cTurn15DegsWrtZAxis.W,
+                },
+            };
+
+            Skill ImpactFanArrow = new Skill {
+                Id = ImpactFanArrowId,
+                RecoveryFrames = ImpactFanArrowHit0.StartupFrames + ImpactFanArrowHit0.CooldownFrames,
+                RecoveryFramesOnBlock = ImpactFanArrowHit0.StartupFrames + ImpactFanArrowHit0.CooldownFrames,
+                RecoveryFramesOnHit = ImpactFanArrowHit0.StartupFrames + ImpactFanArrowHit0.CooldownFrames,
+                MpDelta = 160,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(ImpactFanArrowHit0).AddHit(ImpactFanArrowHit1).AddHit(ImpactFanArrowHit2).AddHit(ImpactFanArrowHit3);
+
+            // [CB-10] Contact-burst fireball (a) and bomb arrow (b), sharing one zero-speed burst child.
+            // The burst is a stationary MagicalFireball at the impact point (Speed unset => 0), no BlowUp.
+            BulletConfig ContactBurstChild = new BulletConfig {
+                StartupFrames = 0,
+                              ActiveFrames = 8,
+                              HitStunFrames = 20,
+                              BlockStunFrames = 12,
+                              CooldownFrames = 10,
+                              Damage = 16,
+                              PushbackVelX = 2.0f * BATTLE_DYNAMICS_FPS,
+                              PushbackVelY = 2.5f * BATTLE_DYNAMICS_FPS,
+                              SelfLockVelX = primitiveConsts.NoLockVel,
+                              SelfLockVelY = primitiveConsts.NoLockVel,
+                              SelfLockVelYWhenFlying = primitiveConsts.NoLockVel,
+                              HitboxOffsetX = 0f,
+                              HitboxOffsetY = 0f,
+                              HitboxHalfSizeX = 14f,
+                              HitboxHalfSizeY = 14f,
+                              Hardness = 6,
+                              HitAnimRdfCnt = 45,
+                              VanishingAnimRdfCnt = 25,
+                              AnimName = "Explosion31",
+                              BType = BulletType.MagicalFireball,
+                              HitSfxName = "Piercing",
+                              HitOnRockSfxName = "Vanishing8",
+                              MhType = MultiHitType.None,
+            };
+
+            BulletConfig ContactBurstFireballHit0 = new BulletConfig(BasicPistolBulletAir) {
+                ActiveFrames = 240,
+                Damage = 14,
+                AnimName = "FireBullet",
+                Speed = 8.0f * BATTLE_DYNAMICS_FPS,
+                BType = BulletType.MagicalFireball,
+                MhType = MultiHitType.FromPrevHitAnyway,
+            };
+
+            Skill ContactBurstFireball = new Skill {
+                Id = ContactBurstFireballId,
+                RecoveryFrames = ContactBurstFireballHit0.StartupFrames + ContactBurstFireballHit0.CooldownFrames,
+                RecoveryFramesOnBlock = ContactBurstFireballHit0.StartupFrames + ContactBurstFireballHit0.CooldownFrames,
+                RecoveryFramesOnHit = ContactBurstFireballHit0.StartupFrames + ContactBurstFireballHit0.CooldownFrames,
+                MpDelta = 140,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(ContactBurstFireballHit0).AddHit(ContactBurstChild);
+
+            BulletConfig BombArrowHit0 = new BulletConfig(BasicPistolBulletAir) {
+                ActiveFrames = 240,
+                Damage = 12,
+                AnimName = "BoltHead",
+                Speed = 9.0f * BATTLE_DYNAMICS_FPS,
+                CooldownFrames = 30,
+                MhType = MultiHitType.FromPrevHitActualOrActiveTimeUp,
+            };
+
+            Skill BombArrow = new Skill {
+                Id = BombArrowId,
+                RecoveryFrames = BombArrowHit0.StartupFrames + BombArrowHit0.CooldownFrames,
+                RecoveryFramesOnBlock = BombArrowHit0.StartupFrames + BombArrowHit0.CooldownFrames,
+                RecoveryFramesOnHit = BombArrowHit0.StartupFrames + BombArrowHit0.CooldownFrames,
+                MpDelta = 130,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(BombArrowHit0).AddHit(ContactBurstChild);
+
+            // [CB-14] Ice freeze carrier: IcePick projectile that freezes on hit (ShortFreezer) and
+            // carries ice elemental attrs (bit 1 == 2; thunder is bit 2 == 4). Mirrors AdhocFreezerBomb.
+            BuffConfig IcePickShortFreezer = new BuffConfig {
+                SpeciesId = 1,
+                StockType = BuffStockType.Timed,
+                Stock = 480,
+                XformChSpeciesId = primitiveConsts.ChSpecies.None,
+            }.AddAssociatedDebuff(primitiveConsts.DebuffSpecies.ShortFrozen);
+
+            BulletConfig IcePickFreezeHit = new BulletConfig(BasicPistolBulletAir) {
+                ActiveFrames = 240,
+                Damage = 8,
+                AnimName = "IcePick",
+                HitVfxAnimName = "IceSpark",
+                Speed = 8.0f * BATTLE_DYNAMICS_FPS,
+                BType = BulletType.MechanicalCartridge,
+                MhType = MultiHitType.None,
+                ElementalAttrs = 2,
+                BuffConfig = IcePickShortFreezer,
+            };
+
+            Skill IcePickFreeze = new Skill {
+                Id = IcePickFreezeId,
+                RecoveryFrames = IcePickFreezeHit.StartupFrames + IcePickFreezeHit.CooldownFrames,
+                RecoveryFramesOnBlock = IcePickFreezeHit.StartupFrames + IcePickFreezeHit.CooldownFrames,
+                RecoveryFramesOnHit = IcePickFreezeHit.StartupFrames + IcePickFreezeHit.CooldownFrames,
+                MpDelta = 150,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(IcePickFreezeHit);
+
+            // [CB-19] Thunder paralyze carrier: BoltHead projectile that paralyzes on hit, symmetric to IcePickFreeze.
+            BuffConfig BoltHeadLongParalyzer = new BuffConfig {
+                SpeciesId = 7,
+                StockType = BuffStockType.Timed,
+                Stock = 480,
+                XformChSpeciesId = primitiveConsts.ChSpecies.None,
+            }.AddAssociatedDebuff(primitiveConsts.DebuffSpecies.LongParalyzed);
+
+            BulletConfig BoltHeadParalyzeHit = new BulletConfig(BasicPistolBulletAir) {
+                ActiveFrames = 240,
+                Damage = 10,
+                AnimName = "BoltHead",
+                HitVfxAnimName = "BoltHit",
+                Speed = 9.0f * BATTLE_DYNAMICS_FPS,
+                BType = BulletType.MechanicalCartridge,
+                MhType = MultiHitType.None,
+                ElementalAttrs = 4,
+                BuffConfig = BoltHeadLongParalyzer,
+            };
+
+            Skill BoltHeadParalyze = new Skill {
+                Id = BoltHeadParalyzeId,
+                RecoveryFrames = BoltHeadParalyzeHit.StartupFrames + BoltHeadParalyzeHit.CooldownFrames,
+                RecoveryFramesOnBlock = BoltHeadParalyzeHit.StartupFrames + BoltHeadParalyzeHit.CooldownFrames,
+                RecoveryFramesOnHit = BoltHeadParalyzeHit.StartupFrames + BoltHeadParalyzeHit.CooldownFrames,
+                MpDelta = 160,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(BoltHeadParalyzeHit);
+
+            // [CB-19] Fire carrier (third spell): a MagicalFireball with FireBullet art and fire attrs,
+            // no debuff (fire is pure damage vs the ice/thunder status carriers).
+            BulletConfig FireBallHit = new BulletConfig(BasicPistolBulletAir) {
+                ActiveFrames = 240,
+                Damage = 16,
+                AnimName = "FireBullet",
+                HitVfxAnimName = "Explosion31",
+                Speed = 8.0f * BATTLE_DYNAMICS_FPS,
+                BType = BulletType.MagicalFireball,
+                MhType = MultiHitType.None,
+                ElementalAttrs = 1,
+                RenderRotationAlongVelocity = true,
+            };
+
+            Skill FireBall = new Skill {
+                Id = FireBallId,
+                RecoveryFrames = FireBallHit.StartupFrames + FireBallHit.CooldownFrames,
+                RecoveryFramesOnBlock = FireBallHit.StartupFrames + FireBallHit.CooldownFrames,
+                RecoveryFramesOnHit = FireBallHit.StartupFrames + FireBallHit.CooldownFrames,
+                MpDelta = 140,
+                InvocationType = SkillInvocation.RisingEdge,
+                BoundChState = CharacterState.Atk1,
+            }.AddHit(FireBallHit);
+            */
+
             underlying = new MapField<uint, Skill> {
                 { BladeGirlAirSlash1Id, BladeGirlAirSlash1 },
                 { BladeGirlGroundSlash1Id, BladeGirlGroundSlash1 },
@@ -1732,6 +2108,17 @@ namespace JoltCSharp {
                 { DemonFireSlimeCleave1Id, DemonFireSlimeCleave1 },
                 { DemonFireSlimeFireBreath1Id, DemonFireSlimeFireBreath1 },
                 { DemonFireSlimeCastSpell1Id, DemonFireSlimeCastSpell1 },
+                /* [Commented out 2027-01-02 per request.]
+                { AutoTwoStageMeleeLashId, AutoTwoStageMeleeLash },
+                { ContactFusedBombId, ContactFusedBomb },
+                { BallisticArrowId, BallisticArrow },
+                { ImpactFanArrowId, ImpactFanArrow },
+                { ContactBurstFireballId, ContactBurstFireball },
+                { BombArrowId, BombArrow },
+                { IcePickFreezeId, IcePickFreeze },
+                { BoltHeadParalyzeId, BoltHeadParalyze },
+                { FireBallId, FireBall },
+                */
             };
 
             return true;

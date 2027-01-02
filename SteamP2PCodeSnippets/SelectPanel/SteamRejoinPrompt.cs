@@ -18,7 +18,7 @@ public class SteamRejoinPrompt : AbstractSingleSelectGroup.AbstractSingleSelectP
             var selectedIdx = selectedCell.GetSelectedIdx();
             switch (selectedIdx) {
                 case 0:
-                    if (map.AttemptToRejoinBattle()) {
+                    if (map.AttemptToRejoinBattle() == SteamOnlineMapController.AttemptToRejoinBattleResult.JoinRequested) {
                         ToggleUIInteractability(false);
                         TogglePlayerInput(false);
                     }
